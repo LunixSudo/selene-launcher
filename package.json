@@ -27,20 +27,20 @@
     "@tauri-apps/plugin-notification": "^2.8.1",
     "@tauri-apps/plugin-opener": "^2",
     "dompurify": "^3.5.1",
-    "marked": "^18.4.0",
+    "marked": "^18.4.1",
     "skinview-utils": "0.7.1",
     "skinview3d": "3.4.2"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",
     "@sveltejs/adapter-static": "^4.0.1",
-    "@sveltejs/kit": "^3.5.0",
+    "@sveltejs/kit": "^3.5.2",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tauri-apps/cli": "2.13.0",
     "@types/node": "^26.6.11",
     "svelte": "^5.60.2",
     "svelte-check": "^4.7.9",
     "typescript": "~6.0.3",
-    "vite": "^8.4.1"
+    "vite": "^8.4.2"
   }
 }
