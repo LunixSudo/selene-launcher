@@ -398,10 +398,9 @@ pub fn set_option(game_dir: &Path, key: &str, value: &str) -> Result<()> {
 
 /// Versions before snapshot 16w32a (1.11) spell the region in capitals: `ru_RU`.
 fn language_for(version: &VersionInfo, language: &str) -> String {
-    if version
-        .release_time
-        .is_some_and(|released| released.to_zoned(TimeZone::UTC).date() < date(2016, 8, 10))
-        && let Some((code, region)) = language.split_once('_')
+    if version.release_time.is_some_and(|released| {
+        released.to_zoned_datetime(TimeZone::UTC).date() < date(2016, 8, 10)
+    }) && let Some((code, region)) = language.split_once('_')
     {
         return format!("{code}_{}", region.to_ascii_uppercase());
     }
