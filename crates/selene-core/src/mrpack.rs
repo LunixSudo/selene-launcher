@@ -109,16 +109,23 @@ impl PackIndex {
     }
 }
 
-pub fn read_index(pack: &Path) -> Result<PackIndex> {
+pub(crate) fn read_pack_json<T: serde::de::DeserializeOwned>(pack: &Path, name: &str) -> Result<T> {
+    // Both supported formats describe files and dependencies in a small JSON index.
+    const MAX_INDEX_BYTES: u64 = 8 * 1024 * 1024;
     let mut archive = open(pack)?;
-    let mut entry = archive
-        .by_name(INDEX_FILE)
-        .map_err(|_| Error::InvalidPack(format!("{INDEX_FILE} is missing")))?;
-    let mut json = String::new();
-    entry
-        .read_to_string(&mut json)
-        .map_err(|err| Error::io(pack, err))?;
-    let index: PackIndex = serde_json::from_str(&json)?;
+    let entry = archive
+        .by_name(name)
+        .map_err(|_| Error::InvalidPack(format!("{name} is missing")))?;
+    if entry.size() > MAX_INDEX_BYTES {
+        return Err(Error::InvalidPack(format!("{name} is too large")));
+    }
+    let bytes =
+        crate::fs::read_limited(entry, MAX_INDEX_BYTES).map_err(|err| Error::io(pack, err))?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+pub fn read_index(pack: &Path) -> Result<PackIndex> {
+    let index: PackIndex = read_pack_json(pack, INDEX_FILE)?;
     if index.game != "minecraft" {
         return Err(Error::InvalidPack(format!("made for {}", index.game)));
     }
@@ -147,9 +154,11 @@ pub async fn install(
             skipped.push(file.path.clone());
             continue;
         };
+        let relative = safe_relative_path(&file.path)?;
+        crate::fs::check_unlinked(game_dir, &relative)?;
         downloads.push(Download {
             url: url.clone(),
-            path: game_dir.join(safe_relative_path(&file.path)?),
+            path: game_dir.join(relative),
             sha1: file.hashes.sha1.clone(),
             size: file.file_size,
         });
@@ -329,30 +338,36 @@ fn write_archive(
     copied: Vec<PathBuf>,
     folders: &[String],
 ) -> Result<()> {
-    let file = File::create(out).map_err(|err| Error::io(out, err))?;
-    let mut zip = ZipWriter::new(file);
+    let mut entries = copied;
+    for folder in folders {
+        let relative = safe_relative_path(folder)?;
+        crate::fs::check_unlinked(game_dir, &relative)?;
+        collect_files(&game_dir.join(relative), game_dir, &mut entries)?;
+    }
+    let parent = out.parent().unwrap_or_else(|| Path::new("."));
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|err| Error::io(out, err))?;
+    let mut zip = ZipWriter::new(temp.as_file_mut());
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     let zip_err = |err: zip::result::ZipError| Error::io(out, err.into());
 
     zip.start_file(index_name, options).map_err(zip_err)?;
     zip.write_all(index).map_err(|err| Error::io(out, err))?;
-
-    let mut entries = copied;
-    for folder in folders {
-        collect_files(
-            &game_dir.join(safe_relative_path(folder)?),
-            game_dir,
-            &mut entries,
-        )?;
-    }
+    let previous = out.canonicalize().ok();
     for relative in entries {
+        crate::fs::check_unlinked(game_dir, &relative)?;
         let source = game_dir.join(&relative);
+        if let Some(previous) = &previous
+            && source.canonicalize().is_ok_and(|path| &path == previous)
+        {
+            continue;
+        }
         let name = format!("{OVERRIDES}/{}", zip_path(&relative));
         zip.start_file(name, options).map_err(zip_err)?;
         let mut input = File::open(&source).map_err(|err| Error::io(&source, err))?;
         std::io::copy(&mut input, &mut zip).map_err(|err| Error::io(&source, err))?;
     }
     zip.finish().map_err(zip_err)?;
+    temp.persist(out).map_err(|err| Error::io(out, err.error))?;
     Ok(())
 }
 
@@ -364,9 +379,17 @@ fn collect_files(dir: &Path, root: &Path, out: &mut Vec<PathBuf>) -> Result<()> 
     };
     for entry in entries {
         let path = entry.map_err(|err| Error::io(dir, err))?.path();
-        if path.is_dir() {
+        let meta = path
+            .symlink_metadata()
+            .map_err(|err| Error::io(&path, err))?;
+        if crate::fs::is_link(&meta) {
+            continue;
+        }
+        if meta.is_dir() {
             collect_files(&path, root, out)?;
-        } else if let Ok(relative) = path.strip_prefix(root) {
+        } else if meta.is_file()
+            && let Ok(relative) = path.strip_prefix(root)
+        {
             out.push(relative.to_owned());
         }
     }
@@ -381,12 +404,14 @@ pub(crate) fn extract_overrides(
     game_dir: &Path,
     folders: &[&str],
 ) -> Result<Vec<PathBuf>> {
+    const MAX_OVERRIDES_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+    let mut remaining = MAX_OVERRIDES_BYTES;
     let mut archive = open(pack)?;
     let mut written = Vec::new();
     for folder in folders {
         let prefix = format!("{folder}/");
         for index in 0..archive.len() {
-            let mut entry = archive
+            let entry = archive
                 .by_index(index)
                 .map_err(|err| Error::io(pack, err.into()))?;
             let name = entry
@@ -400,12 +425,26 @@ pub(crate) fn extract_overrides(
                 continue;
             }
             let relative = safe_relative_path(relative)?;
+            crate::fs::check_unlinked(game_dir, &relative)?;
             let target = game_dir.join(&relative);
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent).map_err(|err| Error::io(parent, err))?;
+            let size = entry.size();
+            if size > remaining || entry.is_symlink() {
+                return Err(Error::InvalidPack("unsupported archive entry".into()));
             }
-            let mut out = File::create(&target).map_err(|err| Error::io(&target, err))?;
-            std::io::copy(&mut entry, &mut out).map_err(|err| Error::io(&target, err))?;
+            let parent = target
+                .parent()
+                .ok_or_else(|| Error::InvalidPack("missing parent".into()))?;
+            std::fs::create_dir_all(parent).map_err(|err| Error::io(parent, err))?;
+            let mut temp =
+                tempfile::NamedTempFile::new_in(parent).map_err(|err| Error::io(parent, err))?;
+            let bytes = std::io::copy(&mut entry.take(size + 1), &mut temp)
+                .map_err(|err| Error::io(&target, err))?;
+            if bytes != size {
+                return Err(Error::InvalidPack("incorrect size in archive".into()));
+            }
+            remaining -= bytes;
+            temp.persist(&target)
+                .map_err(|err| Error::io(&target, err.error))?;
             written.push(relative);
         }
     }
@@ -414,13 +453,19 @@ pub(crate) fn extract_overrides(
 
 pub(crate) fn open(pack: &Path) -> Result<ZipArchive<File>> {
     let file = File::open(pack).map_err(|err| Error::io(pack, err))?;
-    ZipArchive::new(file).map_err(|_| Error::InvalidPack("not a zip archive".into()))
+    let archive =
+        ZipArchive::new(file).map_err(|_| Error::InvalidPack("not a zip archive".into()))?;
+    if archive.len() > 250_000 {
+        return Err(Error::InvalidPack("too many entries in archive".into()));
+    }
+    Ok(archive)
 }
 
 /// Paths in a pack come from strangers: only plain relative paths inside the game folder.
 fn safe_relative_path(path: &str) -> Result<PathBuf> {
+    let portable = path.split('/').all(crate::fs::portable_name);
     let path = Path::new(path);
-    if crate::fs::is_plain_relative(path) {
+    if portable && crate::fs::is_plain_relative(path) {
         Ok(path.to_owned())
     } else {
         Err(Error::InvalidPack(format!(

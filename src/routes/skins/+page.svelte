@@ -1,6 +1,7 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
   import { inferModelType, loadImage, loadSkinToCanvas } from "skinview-utils";
+  import { untrack } from "svelte";
   import {
     api,
     type CommandError,
@@ -18,25 +19,36 @@
   import { scrollFade } from "#lib/scroll-fade.ts";
   import { activeAccount, loadAccounts } from "#lib/state/accounts.svelte.ts";
   import { SKIN_ANIMATIONS, settings } from "#lib/state/settings.svelte.ts";
+  import {
+    currentSkinProfile,
+    refreshSkinProfile,
+    rememberSkinProfile,
+  } from "#lib/state/skin-profile.svelte.ts";
   import { tooltip } from "#lib/tooltip.ts";
 
-  let profile = $state<SkinProfile | null>(null);
   let profileError = $state<CommandError | null>(null);
   let library = $state<SavedSkin[]>([]);
   let selected = $state<string | null>(null);
   let busy = $state(false);
   let actionError = $state<CommandError | null>(null);
   let hoveredCape = $state<string | null>(null);
+  let focusedCape = $state<string | null>(null);
   let saving = $state(false);
   let savedUrl = $state<string | null>(null);
 
   const account = $derived(activeAccount());
+  const accountId = $derived(account?.id);
+  const profile = $derived(currentSkinProfile(accountId));
   const preview = $derived(library.find((skin) => skin.id === selected));
+  const shownSkin = $derived(preview?.image ?? (profile ? profile.skin?.url : account?.skin));
   const activeCape = $derived(profile?.capes.find((cape) => cape.active) ?? null);
+  const capeOptions = $derived([
+    { id: "none", name: t("skins.noCape"), url: null, active: !activeCape },
+    ...(profile?.capes ?? []),
+  ]);
+  const previewCape = $derived(hoveredCape ?? focusedCape);
   const shownCape = $derived(
-    hoveredCape === "none"
-      ? null
-      : (profile?.capes.find((cape) => cape.id === hoveredCape)?.url ?? activeCape?.url ?? null),
+    (capeOptions.find((cape) => cape.id === previewCape) ?? activeCape)?.url ?? null,
   );
   const savedCurrent = $derived(savedUrl !== null && savedUrl === profile?.skin?.url);
   const animationOptions = $derived(
@@ -58,23 +70,30 @@
 
   // Keyed by id: reloading the account list after each change hands out new objects, and
   // reacting to those would ask Mojang for the profile again and again.
-  const accountId = $derived(account?.id);
-
   $effect(() => {
-    if (!accountId) {
-      profile = null;
-      return;
-    }
+    const id = accountId;
     profileError = null;
-    api
-      .skinProfile()
-      .then((loaded) => {
-        profile = loaded;
-        void loadAccounts();
+    savedUrl = null;
+    hoveredCape = null;
+    focusedCape = null;
+    if (!id) return;
+    let active = true;
+    untrack(() => refreshSkinProfile(id))
+      .then(() => {
+        if (!active || account?.id !== id) return;
+        if (
+          profile &&
+          (account.name !== profile.name || account.skin !== (profile.skin?.url ?? null))
+        ) {
+          return loadAccounts();
+        }
       })
       .catch((error) => {
-        profileError = asError(error);
+        if (active) profileError = asError(error);
       });
+    return () => {
+      active = false;
+    };
   });
 
   function asError(error: unknown): CommandError {
@@ -85,7 +104,9 @@
     busy = true;
     actionError = null;
     try {
-      profile = await request();
+      const changed = await request();
+      if (activeAccount()?.id !== changed.id) return;
+      rememberSkinProfile(changed);
       selected = null;
       await loadAccounts();
     } catch (error) {
@@ -124,11 +145,17 @@
     }
   }
 
-  /** The capes sit in one row; the mouse wheel moves along it. */
+  /** Let the page scroll again when the pointer reaches either end of the cape row. */
   function scrollCapes(event: WheelEvent & { currentTarget: HTMLElement }) {
-    if (event.deltaY !== 0 && event.currentTarget.scrollWidth > event.currentTarget.clientWidth) {
+    const row = event.currentTarget;
+    if (event.ctrlKey || event.deltaX || !event.deltaY) {
+      return;
+    }
+    const step = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? row.clientWidth : 1;
+    const before = row.scrollLeft;
+    row.scrollLeft += event.deltaY * step;
+    if (before !== row.scrollLeft) {
       event.preventDefault();
-      event.currentTarget.scrollBy({ left: event.deltaY, behavior: "smooth" });
     }
   }
 
@@ -168,12 +195,14 @@
 
   <div class="layout">
     <aside class="stage" {@attach scrollFade}>
-      <SkinViewer
-        skin={preview?.image ?? profile?.skin?.url ?? null}
-        variant={preview?.variant ?? profile?.skin?.variant ?? "classic"}
-        cape={shownCape}
-        animation={settings.skinAnimation}
-      />
+      {#if shownSkin}
+        <SkinViewer
+          skin={shownSkin}
+          variant={preview?.variant ?? profile?.skin?.variant}
+          cape={shownCape}
+          animation={settings.skinAnimation}
+        />
+      {/if}
       <fieldset class="animations">
         <legend class="sr-only">{t("skins.animation")}</legend>
         {#each animationOptions as option (option.value)}
@@ -221,39 +250,33 @@
             {savedCurrent ? t("skins.saved") : saving ? t("skins.saving") : t("skins.saveCurrent")}
           </button>
         {/if}
-      {:else if !library.length}
+      {:else if !account && !library.length}
         <p class="caption">{t("skins.empty")}</p>
       {/if}
-      {#if profile && (profile.capes.length || activeCape)}
-        <fieldset class="capes" onwheel={scrollCapes} onpointerleave={() => (hoveredCape = null)}>
+      {#if profile?.capes.length}
+        <fieldset class="capes" onwheel={scrollCapes}>
           <legend class="sr-only">{t("skins.cape")}</legend>
-          <button
-            type="button"
-            class="cape"
-            class:selected={!activeCape}
-            disabled={busy}
-            aria-label={t("skins.noCape")}
-            {@attach tooltip(t("skins.noCape"))}
-            onpointerenter={() => (hoveredCape = "none")}
-            onpointerleave={() => (hoveredCape = null)}
-            onclick={() => change(() => api.setCape(null))}
-          >
-            <span class="cape-art none" aria-hidden="true"></span>
-          </button>
-          {#each profile.capes as cape (cape.id)}
+          {#each capeOptions as cape (cape.id)}
             <button
               type="button"
               class="cape"
               class:selected={cape.active}
+              aria-pressed={cape.active}
               disabled={busy}
               aria-label={cape.name}
               {@attach tooltip(cape.name)}
               onpointerenter={() => (hoveredCape = cape.id)}
               onpointerleave={() => (hoveredCape = null)}
-              onclick={() => change(() => api.setCape(cape.id))}
+              onfocus={(event) => {
+                if (event.currentTarget.matches(":focus-visible")) focusedCape = cape.id;
+              }}
+              onblur={() => (focusedCape = null)}
+              onclick={() => change(() => api.setCape(cape.id === "none" ? null : cape.id))}
             >
-              <span class="cape-art">
-                <TextureCrop src={cape.url} x={1} y={1} width={10} height={16} />
+              <span class="cape-art" class:none={!cape.url} aria-hidden="true">
+                {#if cape.url}
+                  <TextureCrop src={cape.url} x={1} y={1} width={10} height={16} />
+                {/if}
               </span>
             </button>
           {/each}
@@ -280,7 +303,12 @@
           <div class="skins">
             {#each library as skin (skin.id)}
               <div class="tile" class:selected={skin.id === selected}>
-                <button type="button" class="pick" onclick={() => (selected = skin.id)}>
+                <button
+                  type="button"
+                  class="pick"
+                  aria-pressed={selected === skin.id}
+                  onclick={() => (selected = skin.id)}
+                >
                   <PlayerHead skin={skin.image} name={skin.name} size={44} />
                   <span class="tile-name">{skin.name}</span>
                 </button>
@@ -324,6 +352,10 @@
 </section>
 
 <style>
+  .page {
+    container-type: inline-size;
+  }
+
   header {
     display: grid;
     gap: 4px;
@@ -341,9 +373,10 @@
   .stage {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: max-content;
     align-content: start;
     justify-items: center;
-    gap: 12px;
+    gap: 10px;
     min-height: 0;
     padding: 16px;
     overflow-y: auto;
@@ -356,7 +389,11 @@
         transparent 70%
       ),
       var(--surface);
-    backdrop-filter: blur(24px) saturate(1.4);
+    backdrop-filter: var(--glass);
+  }
+
+  .stage:has(:global(.viewer-slot)) {
+    grid-template-rows: minmax(112px, 1fr);
   }
 
   .caption {
@@ -460,6 +497,7 @@
 
   .animations label:hover span {
     color: var(--text);
+    box-shadow: inset 0 0 0 1px var(--border);
   }
 
   .animations input:checked + span {
@@ -479,10 +517,10 @@
     /* A fieldset is as wide as its content unless told otherwise, which kept the row from
        scrolling. */
     min-width: 0;
-    padding: 14px 4px 6px;
+    padding: 8px 4px 6px;
     overflow-x: auto;
     overflow-y: hidden;
-    overscroll-behavior: contain;
+    overscroll-behavior-x: contain;
     border-top: 1px solid var(--border);
     scrollbar-width: thin;
   }
@@ -503,16 +541,7 @@
     background: var(--field);
     transition:
       border-color 150ms var(--ease),
-      transform 150ms var(--ease);
-  }
-
-  .cape:hover:enabled {
-    border-color: var(--border);
-    transform: translateY(-5px);
-  }
-
-  .cape.selected {
-    border-color: var(--accent);
+      background 150ms var(--ease);
   }
 
   .pick {
@@ -527,8 +556,14 @@
     transition: border-color 150ms var(--ease);
   }
 
-  .pick:hover {
-    border-color: var(--border);
+  .cape:where(:hover, :focus-visible):enabled,
+  .pick:is(:hover, :focus-visible) {
+    border-color: var(--text-muted);
+    background: var(--surface-hover);
+  }
+
+  .cape.selected {
+    border-color: var(--accent);
   }
 
   .selected .pick {
@@ -553,7 +588,7 @@
   }
 
   .tile:hover .remove,
-  .remove:focus-visible {
+  .tile:focus-within .remove {
     opacity: 1;
   }
 
@@ -586,5 +621,28 @@
     margin: 2px 0 0;
     color: var(--text-muted);
     font-size: 12px;
+  }
+
+  @container (max-width: 640px) {
+    .layout {
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+    }
+
+    .stage,
+    .content {
+      flex: none;
+      overflow: visible;
+    }
+
+    .stage:has(:global(.viewer-slot)) {
+      grid-template-rows: clamp(140px, 34vh, 240px);
+    }
+
+    .actions,
+    .row {
+      flex-wrap: wrap;
+    }
   }
 </style>

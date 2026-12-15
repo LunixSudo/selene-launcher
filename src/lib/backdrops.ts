@@ -1,3 +1,5 @@
+import { detectGpu } from "./gpu";
+
 export type ShaderBackdrop = "halo" | "rays" | "aurora" | "liquid" | "bokeh" | "waves";
 
 export const SHADER_BACKDROPS: ShaderBackdrop[] = [
@@ -16,61 +18,58 @@ const RENDER_SCALE = 0.5;
 const FRAME_MS = 1000 / 30;
 /** When frames come this late the PC is busy, so the background asks for half as many. */
 const BUSY_FRAME_MS = 50;
-const BUSY_STEP = 2;
 
-/**
- * Calls `draw` up to 30 times a second, fewer when the PC cannot keep up, and not at all
- * while the window is in the background, such as while the game is played. Returns a
- * function that stops it.
- */
 export function animationLoop(draw: (now: number) => void): () => void {
+  const baseline = detectGpu()?.weak ? FRAME_MS * 2 : FRAME_MS;
   let frame = 0;
-  let last = 0;
-  let late = 0;
-  let step = FRAME_MS;
-  let focused = document.hasFocus();
+  let lastDraw = 0;
+  let previousTick = 0;
+  let step = baseline;
+  let lateFrames = 0;
+  let smoothFrames = 0;
 
   const tick = (now: number) => {
     frame = requestAnimationFrame(tick);
-    const since = now - last;
-    if (since < step - 1) {
-      return;
+    // Measure the webview's frames, independently of how often we draw the background.
+    const interval = previousTick ? now - previousTick : 0;
+    previousTick = now;
+    lateFrames = interval > BUSY_FRAME_MS ? lateFrames + 1 : 0;
+    smoothFrames = interval < FRAME_MS ? smoothFrames + 1 : 0;
+    if (lateFrames >= 10) {
+      step = Math.min(step * 2, FRAME_MS * 4);
+      lateFrames = 0;
+    } else if (smoothFrames >= 120) {
+      step = Math.max(step / 2, baseline);
+      smoothFrames = 0;
     }
-    // A few late frames in a row, not one hiccup, slow it down.
-    late = since > BUSY_FRAME_MS && last > 0 ? late + 1 : 0;
-    if (late > 10) {
-      step = Math.min(step * BUSY_STEP, FRAME_MS * 4);
-      late = 0;
+    if (!lastDraw || now - lastDraw >= step - 1) {
+      lastDraw = now;
+      draw(now);
     }
-    last = now;
-    draw(now);
   };
-  const start = () => {
+  const sync = () => {
     cancelAnimationFrame(frame);
-    last = 0;
-    frame = requestAnimationFrame(tick);
+    lastDraw = 0;
+    previousTick = 0;
+    lateFrames = 0;
+    smoothFrames = 0;
+    if (!document.hidden && document.hasFocus()) {
+      frame = requestAnimationFrame(tick);
+    }
   };
-  const onFocus = () => {
-    focused = true;
-    start();
-  };
-  const onBlur = () => {
-    focused = false;
-    cancelAnimationFrame(frame);
-  };
-
-  addEventListener("focus", onFocus);
-  addEventListener("blur", onBlur);
-  if (focused) {
-    start();
-  } else {
-    // One frame, so the background is not blank until the window is focused.
+  addEventListener("focus", sync);
+  addEventListener("blur", sync);
+  document.addEventListener("visibilitychange", sync);
+  sync();
+  if (!frame && !document.hidden) {
     frame = requestAnimationFrame(draw);
   }
+
   return () => {
     cancelAnimationFrame(frame);
-    removeEventListener("focus", onFocus);
-    removeEventListener("blur", onBlur);
+    removeEventListener("focus", sync);
+    removeEventListener("blur", sync);
+    document.removeEventListener("visibilitychange", sync);
   };
 }
 
@@ -405,12 +404,16 @@ function createRenderer(canvas: HTMLCanvasElement, kind: ShaderBackdrop): Render
  * Draws an animated background into `canvas` until the returned function is called. Returns
  * null when the PC has no WebGL.
  */
-export function startShader(canvas: HTMLCanvasElement, kind: ShaderBackdrop): (() => void) | null {
+export function startShader(
+  canvas: HTMLCanvasElement,
+  kind: ShaderBackdrop,
+  still: boolean,
+): (() => void) | null {
   const renderer = createRenderer(canvas, kind);
   if (!renderer) {
     return null;
   }
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const scale = detectGpu()?.weak ? 1 / 3 : RENDER_SCALE;
   // Each start picks up somewhere else in the animation, so it never opens on the same frame.
   const offset = Math.random() * 300;
   let drawn = 0;
@@ -421,10 +424,15 @@ export function startShader(canvas: HTMLCanvasElement, kind: ShaderBackdrop): ((
   };
   let frame = 0;
   const resize = () => {
-    canvas.width = Math.max(1, Math.round(canvas.clientWidth * RENDER_SCALE));
-    canvas.height = Math.max(1, Math.round(canvas.clientHeight * RENDER_SCALE));
+    const width = Math.max(1, Math.round(canvas.clientWidth * scale));
+    const height = Math.max(1, Math.round(canvas.clientHeight * scale));
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
     // Resizing clears the canvas, and a still picture is not redrawn on its own.
     if (still) {
+      cancelAnimationFrame(frame);
       frame = requestAnimationFrame(draw);
     }
   };

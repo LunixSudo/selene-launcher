@@ -1,6 +1,47 @@
 import type { Messages } from "./index.svelte";
 
 export const de: Messages = {
+  workbench: {
+    openEditor: "Im Editor öffnen",
+    openWindow: "In eigenem Fenster öffnen",
+    openFiles: "Offene Dateien",
+    pickFile: "Links eine Datei auswählen",
+    draftError:
+      "Der Entwurf konnte nicht gesichert werden. Lass das Fenster offen und speichere die Datei.",
+    editorTitle: "Editor",
+    restore: "Welt aus ZIP wiederherstellen",
+    restoreAsk: "Die aktuelle Welt sichern und die Welt aus „{archive}“ wiederherstellen?",
+    restored: "Welt wiederhergestellt",
+    backups: "Sicherungskopien",
+    title: "Serverdateien",
+    newFile: "Neue Datei",
+    fileName: "Dateiname",
+    content: "Dateiinhalt",
+    up: "Übergeordneter Ordner",
+    empty: "Leerer Ordner",
+    dirty: "Ungespeicherte Änderungen",
+    discard: "Änderungen verwerfen",
+    discardAsk: "Ungespeicherte Änderungen in „{path}“ verwerfen?",
+    stop: "Stoppe den Server, um seine Dateien zu ändern.",
+    exportZip: "ZIP exportieren",
+    importZip: "ZIP importieren",
+    importAsk:
+      "Projektdateien durch den Inhalt von „{archive}“ ersetzen? Die alten Dateien bleiben unter „Sicherungskopien“ verfügbar.",
+    reset: "Welt zurücksetzen",
+    resetAsk:
+      "Die aktuelle Welt und ihre Dimensionen archivieren und beim nächsten Start eine neue Welt erzeugen?",
+    saved: "Gespeichert",
+    exported: "Archiv exportiert",
+    imported: "Archiv importiert",
+    archived: "Welt archiviert",
+    editConflict:
+      "Die Datei wurde geändert. Kopiere deine Änderungen, bevor du sie verwirfst und die aktuelle Version lädst.",
+    fileTooLarge: "Der Editor unterstützt UTF-8-Textdateien bis 1 MiB.",
+    invalidPath: "Wähle einen unterstützten Textdateinamen in diesem Ordner.",
+    incompatibleArchive: "Das Archiv ist mit diesem Server nicht kompatibel.",
+    noWorlds: "Keine Serverwelt gefunden.",
+    exportHint: "Exportiert werden die auf der Festplatte gespeicherten Dateien.",
+  },
   window: {
     minimize: "Minimieren",
     maximize: "Maximieren",
@@ -66,8 +107,12 @@ export const de: Messages = {
     empty: "Noch keine Instanzen",
     emptyHint: "Erstelle deine erste Instanz oder lege hier eine .mrpack- oder .zip-Datei ab.",
     play: "Spielen",
+    gameMenu: "Hauptmenü",
+    playTarget: "Minecraft starten: {target}",
     stop: "Beenden",
     stopping: "Speichern und beenden…",
+    stopFailed:
+      "Das Spiel konnte nicht beendet werden. Versuche es erneut oder beende es über das Spielmenü.",
     delete: "Löschen",
     open: "Öffnen",
     openFolder: "Ordner öffnen",
@@ -402,6 +447,10 @@ export const de: Messages = {
     emptyHint: "Finde welche im Tab „Katalog“.",
     details: "Details",
     changeVersion: "Version ändern",
+    chooseWorld: "Welt auswählen",
+    installedFailed: "Installierte Inhalte konnten nicht geprüft werden.",
+    optifineCheckFailed: "OptiFine konnte nicht geprüft werden.",
+    watchFailed: "Änderungen im Ordner werden nicht automatisch angezeigt.",
     requires: "Benötigt {title}",
     requiresInstall: "Benötigt {title} · Installieren",
     installMissing: "Fehlende installieren ({count})",
@@ -491,6 +540,8 @@ export const de: Messages = {
     empty: "Hier erscheint die Ausgabe des Spiels, sobald es startet.",
   },
   updates: {
+    checkFailed: "Nicht alle Updates konnten geprüft werden.",
+    resumePack: "Fortsetzen",
     pack: "Modpack: {from} → {to}",
     title: "Updates verfügbar",
     none: "Alles ist aktuell",
@@ -653,7 +704,7 @@ export const de: Messages = {
     skipHint:
       "Ohne Anmeldung kannst du Instanzen anlegen und Skins anprobieren; zum Spielen brauchst du ein Konto.",
     hello: "Hallo, {name}!",
-    helloLead: "Deine Anmeldung liegt in der Windows-Anmeldeinformationsverwaltung.",
+    helloLead: "Dein Konto ist auf diesem Gerät gespeichert.",
     retry: "Erneut versuchen",
     packTitle: "Womit fangen wir an?",
     packLead: "Weitere Instanzen kannst du später beliebig hinzufügen.",
@@ -720,6 +771,7 @@ export const de: Messages = {
     reset: "Standard-Skin",
     resetHint: "Zurück zu dem Skin, den Minecraft dem Konto gegeben hat.",
     resetButton: "Zurücksetzen",
+    textureError: "Die Skin-Textur konnte nicht geladen werden.",
     noPreview: "Die 3D-Vorschau braucht eine Grafikkarte mit WebGL, die dieser PC nicht bietet.",
   },
   discord: {
@@ -755,6 +807,7 @@ export const de: Messages = {
     },
   },
   errors: {
+    packIncomplete: "Die Installation des Modpacks ist unvollständig.",
     needsPlayerName: "Wähle einen Spielernamen, um die Anmeldung abzuschließen.",
     nameTaken: "Dieser Spielername ist vergeben.",
     nameNotAllowed: "Dieser Spielername ist nicht erlaubt.",
@@ -793,6 +846,17 @@ export const de: Messages = {
     spawn: "Das Spiel konnte nicht gestartet werden.",
     network: "Die Server sind nicht erreichbar. Prüfe deine Verbindung.",
     core: "Etwas ist schiefgelaufen.",
+  },
+  social: {
+    servers: "Lokale Server",
+    friends: "Freunde",
+    invitations: "Einladungen",
+    add: "Freund hinzufügen",
+    invite: "Freund einladen",
+    requires: "Für Freunde und Einladungen brauchst du eine Selene ID.",
+    account:
+      "Dein Microsoft-Konto bestätigt deine Minecraft-Lizenz. Sobald der Dienst startet, kannst du eine Selene ID verbinden.",
+    inbox: "Hier erscheinen Einladungen zu Welten und Servern deiner Freunde.",
   },
   nav: {
     title: "Bereiche",

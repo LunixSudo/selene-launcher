@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod cache;
 pub mod cfpack;
+pub mod content;
 pub mod crash;
 pub mod curseforge;
 pub mod download;
@@ -21,6 +22,7 @@ pub mod mrpack;
 pub mod names;
 pub mod rules;
 pub mod saves;
+pub mod server;
 pub mod skins;
 pub mod update;
 pub mod version;

@@ -4,6 +4,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use reqwest::Client;
+use selene_core::content::{Content, ContentCache};
 use selene_core::crash::CrashReport;
 use selene_core::curseforge::CurseForge;
 use selene_core::download;
@@ -20,9 +21,11 @@ use crate::discord::Discord;
 use crate::error::{CommandError, CommandResult};
 
 pub struct Launcher {
+    pub servers: crate::local_servers::Servers,
     pub data_dir: PathBuf,
     pub client: Client,
-    pub curseforge: Option<CurseForge>,
+    curseforge: Option<CurseForge>,
+    content_cache: ContentCache,
     pub accounts: Accounts,
     pub config: ConfigFile,
     pub discord: Discord,
@@ -57,13 +60,24 @@ pub struct LogSnapshot {
     pub end: u64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Operation {
+    Prepare,
+    Import,
+    Launch,
+}
+
 struct Run {
     /// Cancels the download, or stops the game once it has started.
     stop: Option<oneshot::Sender<()>>,
-    /// The game will start once the download is done; a plain download does not keep the
-    /// launcher open.
-    launch: bool,
+    operation: Operation,
     playing: bool,
+}
+
+#[derive(Serialize)]
+pub struct RunningGame {
+    id: String,
+    stopping: bool,
 }
 
 /// How long a deletion waits for a cancelled download to let go of the files.
@@ -78,8 +92,10 @@ impl Launcher {
     pub fn new(data_dir: &Path, startup_launch: Option<String>) -> selene_core::Result<Self> {
         let client = selene_core::http::client()?;
         Ok(Self {
+            servers: crate::local_servers::Servers::default(),
             data_dir: data_dir.to_path_buf(),
             curseforge: curseforge(&client),
+            content_cache: ContentCache::default(),
             client,
             accounts: Accounts::load(data_dir.join("accounts.json")),
             config: ConfigFile::load(data_dir.join("settings.json")),
@@ -108,16 +124,22 @@ impl Launcher {
 
     /// The game folder of an existing instance. Ids come from the UI, so they are checked here.
     pub fn game_dir(&self, id: &str) -> CommandResult<PathBuf> {
-        if self.instances.exists(id) {
-            Ok(self.instances.game_dir(id))
-        } else {
-            Err(CommandError::UnknownInstance(id.to_owned()))
+        Ok(self.instances.checked_game_dir(id)?)
+    }
+
+    pub fn content(&self) -> Content<'_> {
+        Content {
+            client: &self.client,
+            curseforge: self.curseforge.as_ref(),
+            instances: &self.instances,
+            dirs: &self.dirs,
+            cache: &self.content_cache,
         }
     }
 
     /// Marks an instance as being prepared. Returns `None` if it already was busy, otherwise
     /// a receiver that fires when the download is cancelled.
-    pub fn start_running(&self, id: &str, launch: bool) -> Option<oneshot::Receiver<()>> {
+    pub fn start_running(&self, id: &str, operation: Operation) -> Option<oneshot::Receiver<()>> {
         let mut running = self.running_map();
         if running.contains_key(id) {
             return None;
@@ -127,18 +149,18 @@ impl Launcher {
             id.to_owned(),
             Run {
                 stop: Some(stop),
-                launch,
+                operation,
                 playing: false,
             },
         );
         Some(stopped)
     }
 
-    /// Whether the instance is downloading without anyone waiting to play it.
+    /// Only game preparation can give way to a start. An import still owns its files.
     pub fn is_preparing_in_background(&self, id: &str) -> bool {
         self.running_map()
             .get(id)
-            .is_some_and(|run| !run.launch && !run.playing)
+            .is_some_and(|run| run.operation == Operation::Prepare && !run.playing)
     }
 
     /// Remembers how to stop the game once its process exists.
@@ -151,7 +173,7 @@ impl Launcher {
         download::set_in_game(running.values().any(|run| run.playing));
     }
 
-    /// Asks a running game to stop; returns `false` if it was not running.
+    /// Returns whether a new stop request was sent to the game.
     pub fn stop_game(&self, id: &str) -> bool {
         self.running_map()
             .get_mut(id)
@@ -198,19 +220,24 @@ impl Launcher {
     }
 
     /// Instances whose game process is up, not just being prepared.
-    pub fn running_games(&self) -> Vec<String> {
+    pub fn running_games(&self) -> Vec<RunningGame> {
         self.running_map()
             .iter()
-            .filter(|(_, run)| run.playing && run.stop.is_some())
-            .map(|(id, _)| id.clone())
+            .filter(|(_, run)| run.playing)
+            .map(|(id, run)| RunningGame {
+                id: id.clone(),
+                stopping: run.stop.is_none(),
+            })
             .collect()
     }
 
     /// Whether a game is running or about to start.
     pub fn any_running(&self) -> bool {
-        self.running_map()
-            .values()
-            .any(|run| run.launch || run.playing)
+        self.servers.any_running()
+            || self
+                .running_map()
+                .values()
+                .any(|run| run.operation == Operation::Launch || run.playing)
     }
 
     pub fn miss_crash(&self, id: &str, crash: CrashReport) {
@@ -236,14 +263,14 @@ impl Launcher {
     }
 
     /// Adds a line and returns its number.
-    pub fn push_log(&self, id: &str, line: String) -> u64 {
+    pub fn push_log(&self, id: &str, line: String, loaded: bool) -> u64 {
         let mut logs = self.log_map();
         let log = logs.entry(id.to_owned()).or_default();
         if log.lines.len() == LOG_LINES {
             log.lines.pop_front();
         }
         log.in_world |= WORLD_MARKERS.iter().any(|marker| line.contains(marker));
-        log.loaded |= crate::game_window::is_loaded_marker(&line);
+        log.loaded |= loaded;
         log.lines.push_back(line);
         log.end += 1;
         log.end - 1
@@ -301,13 +328,77 @@ pub(crate) fn total_memory_mb() -> u64 {
     system.total_memory() / 1024 / 1024
 }
 
-/// Release builds get the CurseForge key from CI. Debug builds without a key still try,
-/// for development behind a proxy that adds the key itself.
+/// Local Windows previews can use a developer credential without embedding it in the binary.
+#[cfg(all(windows, debug_assertions, not(test)))]
+fn development_key() -> Option<String> {
+    let result = keyring::Entry::new("io.github.lunixsudo.selene.dev", "curseforge")
+        .and_then(|entry| entry.get_password());
+    match result {
+        Ok(key) => Some(key),
+        Err(keyring::Error::NoEntry) => None,
+        Err(_) => {
+            log::warn!("could not read the development CurseForge credential");
+            None
+        }
+    }
+}
+
 fn curseforge(client: &Client) -> Option<CurseForge> {
-    let api_key = option_env!("CURSEFORGE_API_KEY").map(str::to_owned);
-    (api_key.is_some() || cfg!(debug_assertions)).then(|| CurseForge::new(client.clone(), api_key))
+    let key = option_env!("CURSEFORGE_API_KEY")
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    #[cfg(all(windows, debug_assertions, not(test)))]
+    let key = key.or_else(development_key);
+
+    // Debug builds also work behind a proxy that adds the key itself.
+    if key.is_none() && !cfg!(debug_assertions) {
+        return None;
+    }
+    CurseForge::new(client.clone(), key.as_deref())
+        .inspect_err(|_| log::warn!("invalid CurseForge API key format"))
+        .ok()
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_game_remains_visible_while_it_stops() {
+        let data =
+            std::env::temp_dir().join(format!("selene-running-games-{}", std::process::id()));
+        let launcher = Launcher::new(&data, None).unwrap();
+        let _preparing = launcher
+            .start_running("preparing", Operation::Prepare)
+            .unwrap();
+        let _importing = launcher.start_running("pack", Operation::Import).unwrap();
+        assert!(launcher.is_preparing_in_background("preparing"));
+        assert!(!launcher.is_preparing_in_background("pack"));
+        assert!(launcher.start_running("pack", Operation::Launch).is_none());
+        let _starting = launcher.start_running("game", Operation::Launch).unwrap();
+        assert!(launcher.running_games().is_empty());
+
+        let (stop, mut stopped) = oneshot::channel();
+        launcher.set_stopper("game", stop);
+        let running = launcher.running_games();
+        assert_eq!(running.len(), 1);
+        assert_eq!(running[0].id, "game");
+        assert!(!running[0].stopping);
+
+        assert!(launcher.stop_game("game"));
+        assert_eq!(stopped.try_recv(), Ok(()));
+        let running = launcher.running_games();
+        assert_eq!(running.len(), 1);
+        assert_eq!(running[0].id, "game");
+        assert!(running[0].stopping);
+        assert!(launcher.start_running("game", Operation::Launch).is_none());
+        assert!(!launcher.stop_game("game"));
+
+        launcher.stop_running("game");
+        assert!(launcher.running_games().is_empty());
+    }
 }

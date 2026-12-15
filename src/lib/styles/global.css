@@ -284,6 +284,10 @@ button {
     transform 260ms var(--spring);
 }
 
+.pill-button:disabled {
+  opacity: 0.6;
+}
+
 .pill-button:hover:enabled {
   background: var(--surface-hover);
 }
@@ -303,10 +307,6 @@ button {
 .pill-button.primary:hover:enabled {
   background: var(--accent);
   filter: brightness(1.08);
-}
-
-.pill-button:disabled {
-  opacity: 0.6;
 }
 
 .icon-button {
@@ -374,12 +374,6 @@ option {
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-
-/* Fields often sit at the edge of a scrolling area, which would cut off an outer ring. */
-input:not([type="checkbox"], [type="radio"]):focus-visible,
-textarea:focus-visible {
-  outline-offset: -2px;
 }
 
 :root[data-style="solid"] body {
@@ -572,6 +566,12 @@ textarea:focus-visible {
 /* The mask hides what lies behind the area from blur inside it, which would then only cost the GPU. */
 :root:not([data-scroll-fade="off"]) .scroll-fade > * {
   --glass: none;
+}
+
+/* Fields often sit at the edge of a scrolling area, which would cut off an outer ring. */
+input:not([type="checkbox"], [type="radio"]):focus-visible,
+textarea:focus-visible {
+  outline-offset: -2px;
 }
 
 .sr-only {

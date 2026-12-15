@@ -157,14 +157,14 @@
     text-align: left;
   }
 
-  button:hover:enabled,
-  button:focus-visible {
-    outline: none;
-    background: var(--field);
-  }
-
   button:disabled {
     opacity: 0.45;
+  }
+
+  button:focus-visible,
+  button:hover:enabled {
+    outline: none;
+    background: var(--field);
   }
 
   .danger {

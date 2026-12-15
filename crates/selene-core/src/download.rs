@@ -330,11 +330,7 @@ async fn fetch_with_retry(client: &Client, download: &Download) -> Result<()> {
                 tokio::time::sleep(RETRY_DELAY * 2u32.pow(attempt - 1)).await;
                 attempt += 1;
             }
-            Err(err) => {
-                let _ = fs::remove_file(partial_path(&download.path)).await;
-                return Err(err);
-            }
-            Ok(()) => return Ok(()),
+            result => return result,
         }
     }
 }
@@ -355,27 +351,6 @@ fn is_retryable(err: &Error) -> bool {
 
 async fn fetch(client: &Client, download: &Download) -> Result<()> {
     let path = &download.path;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .await
-            .map_err(|err| Error::io(parent, err))?;
-    }
-
-    // Write next to the target and rename at the end, so a crash never leaves a truncated
-    // file that looks complete.
-    let partial = partial_path(path);
-    let result = fetch_into(client, download, &partial).await;
-    if result.is_err() {
-        let _ = fs::remove_file(&partial).await;
-    }
-    result
-}
-
-async fn fetch_into(client: &Client, download: &Download, partial: &Path) -> Result<()> {
-    let path = &download.path;
-    let mut file = File::create(partial)
-        .await
-        .map_err(|err| Error::io(partial, err))?;
     let mut hasher = Sha1::new();
     let response = http::get(client, &download.url).await?.error_for_status()?;
     let source = response.url().to_string();
@@ -393,6 +368,19 @@ async fn fetch_into(client: &Client, download: &Download, partial: &Path) -> Res
             reason: "a web page",
         });
     }
+    // The guard owns this attempt even when cancellation drops the future mid-stream.
+    let parent = path.parent().unwrap_or_else(|| Path::new(".")).to_owned();
+    let staged = tokio::task::spawn_blocking(move || {
+        std::fs::create_dir_all(&parent)?;
+        tempfile::Builder::new()
+            .suffix(".part")
+            .make_in(parent, |name| std::fs::File::create_new(name))
+    })
+    .await
+    .map_err(|err| Error::io(path, std::io::Error::other(err)))?
+    .map_err(|err| Error::io(path, err))?;
+    let (file, mut partial) = staged.into_parts();
+    let mut file = File::from_std(file);
     let mut written = 0;
     let mut body = response.bytes_stream();
 
@@ -408,9 +396,11 @@ async fn fetch_into(client: &Client, download: &Download, partial: &Path) -> Res
         hasher.update(&chunk);
         file.write_all(&chunk)
             .await
-            .map_err(|err| Error::io(partial, err))?;
+            .map_err(|err| Error::io(&*partial, err))?;
     }
-    file.flush().await.map_err(|err| Error::io(partial, err))?;
+    file.flush()
+        .await
+        .map_err(|err| Error::io(&*partial, err))?;
     drop(file);
 
     let actual = hex(&hasher.finalize());
@@ -443,16 +433,9 @@ async fn fetch_into(client: &Client, download: &Download, partial: &Path) -> Res
         );
     }
 
-    crate::fs::rename(partial, path).await
-}
-
-/// A name of its own for every download, so two installs fetching the same file at once do not
-/// write into each other.
-fn partial_path(path: &Path) -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".{}.part", NEXT.fetch_add(1, Ordering::Relaxed)));
-    path.with_file_name(name)
+    crate::fs::rename(&partial, path).await?;
+    partial.disable_cleanup(true);
+    Ok(())
 }
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
@@ -602,13 +585,49 @@ mod tests {
         );
     }
 
-    #[test]
-    fn partial_paths_differ() {
-        let first = partial_path(Path::new("libs/lwjgl-3.3.3.jar"));
-        let second = partial_path(Path::new("libs/lwjgl-3.3.3.jar"));
-        assert_ne!(first, second);
-        assert_eq!(first.parent(), Some(Path::new("libs")));
-        let name = first.file_name().unwrap().to_string_lossy();
-        assert!(name.starts_with("lwjgl-3.3.3.jar.") && name.ends_with(".part"));
+    #[tokio::test]
+    async fn cancelling_a_partial_download_only_removes_its_own_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file.jar");
+        let other = dir.path().join("other.part");
+        fs::write(&path, b"old").await.unwrap();
+        fs::write(&other, b"other").await.unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let download = Download {
+            url: format!("http://{}/file.jar", listener.local_addr().unwrap()),
+            path: path.clone(),
+            sha1: String::new(),
+            size: 6,
+        };
+        let client = Client::builder().no_proxy().build().unwrap();
+        let task = tokio::spawn(async move { fetch(&client, &download).await });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            assert!(socket.read(&mut [0; 1024]).await.unwrap() > 0);
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nabc")
+                .await
+                .unwrap();
+            loop {
+                let mut entries = fs::read_dir(dir.path()).await.unwrap();
+                while let Some(entry) = entries.next_entry().await.unwrap() {
+                    if entry.path() != path
+                        && entry.path() != other
+                        && fs::read(entry.path()).await.unwrap() == b"abc"
+                    {
+                        task.abort();
+                        assert!(task.await.unwrap_err().is_cancelled());
+                        return;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(fs::read(path).await.unwrap(), b"old");
+        assert_eq!(fs::read(other).await.unwrap(), b"other");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 }

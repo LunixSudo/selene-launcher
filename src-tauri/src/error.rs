@@ -19,32 +19,23 @@ pub enum CommandError {
     #[error("unknown version {0}")]
     UnknownVersion(String),
 
-    #[error("unknown instance {0}")]
-    UnknownInstance(String),
-
-    #[error("this instance has no mod loader")]
-    NoLoader,
-
-    #[error("data packs need a world to go into")]
-    NoWorld,
-
-    #[error("no version of this mod runs on this instance")]
-    NoCompatibleVersion,
-
     #[error("instance {0} is already running")]
     AlreadyRunning(String),
 
     #[error("the download was cancelled")]
     Cancelled,
 
+    #[error("{source}")]
+    PackInstall {
+        instance_id: String,
+        source: Box<CommandError>,
+    },
+
     #[error("a game is running or installing")]
     GameRunning,
 
     #[error("not a settings file of this launcher")]
     InvalidSettingsFile,
-
-    #[error("java not found at {}", .0.display())]
-    JavaNotFound(std::path::PathBuf),
 
     #[error("could not start the game: {0}")]
     Spawn(#[source] std::io::Error),
@@ -66,15 +57,17 @@ impl CommandError {
             Self::NeedsPlayerName => "needsPlayerName",
             Self::Keyring(_) => "keyring",
             Self::UnknownVersion(_) => "unknownVersion",
-            Self::UnknownInstance(_) => "unknownInstance",
-            Self::NoLoader => "noLoader",
-            Self::NoWorld => "noWorld",
-            Self::NoCompatibleVersion => "noCompatibleVersion",
+            Self::Core(selene_core::Error::UnknownInstance(_)) => "unknownInstance",
+            Self::Core(selene_core::Error::PackIncomplete) => "packIncomplete",
+            Self::Core(selene_core::Error::NoLoader) => "noLoader",
+            Self::Core(selene_core::Error::NoWorld) => "noWorld",
+            Self::Core(selene_core::Error::NoCompatibleVersion) => "noCompatibleVersion",
             Self::AlreadyRunning(_) => "alreadyRunning",
-            Self::JavaNotFound(_) => "javaNotFound",
+            Self::Core(selene_core::Error::JavaNotFound(_)) => "javaNotFound",
             Self::GameRunning => "gameRunning",
             Self::InvalidSettingsFile => "invalidSettingsFile",
             Self::Cancelled => "cancelled",
+            Self::PackInstall { source, .. } => source.kind(),
             Self::Spawn(_) => "spawn",
             Self::Io(err) | Self::Core(selene_core::Error::Io { source: err, .. }) => io_kind(err),
             Self::Core(
@@ -116,9 +109,51 @@ impl Serialize for CommandError {
         if !matches!(self, Self::Cancelled | Self::SignInCancelled) {
             log::warn!("{}: {self}", self.kind());
         }
-        let mut state = serializer.serialize_struct("CommandError", 2)?;
+        let instance_id = match self {
+            Self::PackInstall { instance_id, .. } => Some(instance_id),
+            _ => None,
+        };
+        let mut state =
+            serializer.serialize_struct("CommandError", 2 + usize::from(instance_id.is_some()))?;
         state.serialize_field("kind", self.kind())?;
         state.serialize_field("message", &self.to_string())?;
+        if let Some(id) = instance_id {
+            state.serialize_field("instanceId", id)?;
+        }
         state.end()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use selene_core::Error;
+
+    #[test]
+    fn interrupted_pack_identifies_the_new_instance_without_losing_the_error() {
+        let error = CommandError::PackInstall {
+            instance_id: "demo".into(),
+            source: Box::new(CommandError::from(Error::InvalidPack(
+                "broken archive".into(),
+            ))),
+        };
+        let value = serde_json::to_value(error).unwrap();
+        assert_eq!(value["kind"], "invalidPack");
+        assert_eq!(value["instanceId"], "demo");
+    }
+
+    #[test]
+    fn content_errors_keep_their_ui_translation_keys() {
+        for (error, kind) in [
+            (Error::UnknownInstance("demo".into()), "unknownInstance"),
+            (Error::PackIncomplete, "packIncomplete"),
+            (Error::NoWorld, "noWorld"),
+            (Error::NoLoader, "noLoader"),
+            (Error::NoCompatibleVersion, "noCompatibleVersion"),
+        ] {
+            let value = serde_json::to_value(CommandError::from(error)).unwrap();
+            assert_eq!(value["kind"], kind);
+            assert!(value["message"].is_string());
+        }
     }
 }

@@ -18,11 +18,17 @@ pub struct FolderWatch(Mutex<Option<Debouncer<RecommendedWatcher>>>);
 impl FolderWatch {
     pub fn start(&self, app: &AppHandle, dir: &Path) -> notify_debouncer_mini::notify::Result<()> {
         let app = app.clone();
-        let mut debouncer = new_debouncer(QUIET, move |result: DebounceEventResult| {
-            if result.is_ok_and(|events| !events.is_empty()) {
-                let _ = app.emit("content-changed", ());
-            }
-        })?;
+        let mut debouncer =
+            new_debouncer(QUIET, move |result: DebounceEventResult| match result {
+                Ok(events) if events.is_empty() => {}
+                Ok(_) => {
+                    let _ = app.emit("content-changed", ());
+                }
+                Err(error) => {
+                    log::warn!("content watcher stopped reporting changes: {error}");
+                    let _ = app.emit("content-watch-error", ());
+                }
+            })?;
         debouncer
             .watcher()
             .watch(dir, RecursiveMode::NonRecursive)?;

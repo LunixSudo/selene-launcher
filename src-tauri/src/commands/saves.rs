@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use selene_core::saves::{self, Screenshot, Server, World};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::error::{CommandError, CommandResult};
@@ -9,11 +9,18 @@ use crate::state::Launcher;
 
 #[tauri::command]
 pub async fn worlds(
+    app: AppHandle,
     launcher: State<'_, Launcher>,
     instance_id: String,
 ) -> CommandResult<Vec<World>> {
     let game_dir = launcher.game_dir(&instance_id)?;
-    blocking(move || saves::worlds(&game_dir)).await
+    let worlds = blocking(move || saves::worlds(&game_dir)).await?;
+    for path in worlds.iter().filter_map(|world| world.icon.as_ref()) {
+        app.asset_protocol_scope()
+            .allow_file(path)
+            .map_err(std::io::Error::other)?;
+    }
+    Ok(worlds)
 }
 
 #[tauri::command]
@@ -98,11 +105,18 @@ pub async fn save_servers(
 
 #[tauri::command]
 pub async fn screenshots(
+    app: AppHandle,
     launcher: State<'_, Launcher>,
     instance_id: String,
 ) -> CommandResult<Vec<Screenshot>> {
     let game_dir = launcher.game_dir(&instance_id)?;
-    blocking(move || saves::screenshots(&game_dir)).await
+    let shots = blocking(move || saves::screenshots(&game_dir)).await?;
+    for path in shots.iter().map(|shot| &shot.path) {
+        app.asset_protocol_scope()
+            .allow_file(path)
+            .map_err(std::io::Error::other)?;
+    }
+    Ok(shots)
 }
 
 #[tauri::command]
@@ -132,7 +146,7 @@ pub(crate) fn open_path(app: &AppHandle, path: &Path) -> CommandResult<()> {
         .map_err(|err| CommandError::Io(std::io::Error::other(err)))
 }
 
-async fn move_to_trash(path: PathBuf) -> CommandResult<()> {
+pub(crate) async fn move_to_trash(path: PathBuf) -> CommandResult<()> {
     tokio::task::spawn_blocking(move || trash::delete(&path))
         .await
         .map_err(std::io::Error::other)?

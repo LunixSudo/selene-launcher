@@ -1,14 +1,10 @@
-<script lang="ts" module>
-  // Hidden until the launcher restarts, so the notice does not come back on every visit.
-  const dismissed = $state<Record<string, boolean>>({});
-</script>
-
 <script lang="ts">
-  import { api, type ContentKind, type Instance, type PackVersion } from "#lib/api.ts";
+  import type { Instance } from "#lib/api.ts";
   import { describeError } from "#lib/errors.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
-  import { LOADER_NAMES, preferredRelease } from "#lib/loaders.ts";
-  import { isPreparing, prepare, replaceInstance } from "#lib/state/instances.svelte.ts";
+  import { LOADER_NAMES } from "#lib/loaders.ts";
+  import { InstanceUpdates } from "#lib/state/instance-updates.svelte.ts";
+  import { library } from "#lib/state/instances.svelte.ts";
 
   let {
     instance,
@@ -25,193 +21,126 @@
     onupdated: () => void;
   } = $props();
 
-  let loaderTarget = $state<string | null>(null);
-  let packTarget = $state<PackVersion | null>(null);
-  let counts = $state<Partial<Record<ContentKind, number>>>({});
-  let skipped = $state<Record<string, boolean>>({});
-  let working = $state(false);
-  let error = $state<string | null>(null);
-  // Installing from the catalog adds the newest builds, so only an update here calls for a
-  // new check.
-  let updated = $state(0);
-
-  // Saving any setting replaces the instance object; only these fields call for a new check.
-  const id = $derived(instance.id);
-  const version = $derived(instance.version);
-  const loaderId = $derived(instance.loader?.loader ?? null);
-  const loaderVersion = $derived(instance.loader?.version ?? null);
-  const kinds = $derived<ContentKind[]>(
-    loaderId ? ["mod", "resourcePack", "shaderPack"] : ["resourcePack"],
+  const updates = new InstanceUpdates();
+  updates.watch(
+    () => instance,
+    () => recheck,
   );
-  const pending = $derived(kinds.filter((kind) => (counts[kind] ?? 0) > 0));
-  const pack = $derived(instance.pack);
-  const packSource = $derived(pack?.source ?? null);
-  const packProject = $derived(pack?.projectId ?? null);
-  const packVersion = $derived(pack?.versionId ?? null);
-  const chosen = $derived(
-    (packTarget !== null && !skipped.pack) ||
-      (loaderTarget !== null && !skipped.loader) ||
-      pending.some((kind) => !skipped[kind]),
+  const packError = $derived(library.packErrors[instance.id]);
+  const incomplete = $derived(
+    instance.pack?.installing && !library.tasks[instance.id] && !library.updatingPacks[instance.id],
   );
-  const found = $derived(packTarget !== null || loaderTarget !== null || pending.length > 0);
-  const visible = $derived(
-    !dismissed[instance.id] && (found || error !== null || (recheck > 0 && !checking)),
-  );
-
   $effect(() => {
-    const loader = loaderId && loaderVersion ? { loader: loaderId, version: loaderVersion } : null;
-    const checked = kinds;
-    void updated;
-    if (recheck > 0) {
-      delete dismissed[id];
-    }
-    let stale = false;
-    checking = true;
-    loaderTarget = null;
-    packTarget = null;
-    counts = {};
-    // Moving to another version of the pack can replace mods, so it waits to be asked for.
-    skipped = { pack: true };
-    error = null;
-
-    const checks: Promise<void>[] = [];
-    if (packSource && packProject) {
-      const current = packVersion;
-      const check = api
-        .modpackVersions(packSource, packProject)
-        .then((versions) => {
-          const newest = versions.find((version) => version.release) ?? versions[0];
-          if (!stale && newest && newest.id !== current) {
-            packTarget = newest;
-          }
-        })
-        .catch(() => {});
-      checks.push(check);
-    }
-    if (loader) {
-      const check = api
-        .loaderVersions(loader.loader, version)
-        .then((releases) => {
-          const preferred = preferredRelease(releases);
-          const current = releases.findIndex((release) => release.version === loader.version);
-          // Newest first, so an earlier index is a newer build.
-          if (!stale && preferred && current > releases.indexOf(preferred)) {
-            loaderTarget = preferred.version;
-          }
-        })
-        .catch(() => {});
-      checks.push(check);
-    }
-    for (const kind of checked) {
-      const check = api
-        .checkUpdates(id, kind, null)
-        .then((updates) => {
-          if (!stale) {
-            counts[kind] = updates.length;
-          }
-        })
-        .catch(() => {});
-      checks.push(check);
-    }
-    void Promise.all(checks).then(() => {
-      if (!stale) {
-        checking = false;
-      }
-    });
-    return () => {
-      stale = true;
-    };
+    checking = updates.checking || updates.working;
   });
-
-  async function update() {
-    working = true;
-    error = null;
-    try {
-      if (packTarget && !skipped.pack) {
-        const result = await api.updateModpack(instance.id, packTarget.id);
-        replaceInstance(result.instance);
-        prepare(instance.id);
-      }
-      if (instance.loader && loaderTarget && !skipped.loader) {
-        // Changing the build stops the game download, which then goes on with the new one.
-        const downloading = isPreparing(instance.id);
-        replaceInstance(await api.changeLoaderBuild(instance.id, loaderTarget));
-        if (downloading) {
-          prepare(instance.id);
-        }
-      }
-      for (const kind of pending.filter((kind) => !skipped[kind])) {
-        await api.updateContent(instance.id, kind, null);
-      }
-      updated++;
-      onupdated();
-    } catch (err) {
-      error = describeError(err);
-    } finally {
-      working = false;
-    }
-  }
 </script>
 
-{#if visible}
+{#if incomplete}
+  <div class="notice" role="alert">
+    <div class="text">
+      <strong>{t("errors.packIncomplete")}</strong>
+      {#if packError}
+        <p class="error">{describeError(packError)}</p>
+      {/if}
+    </div>
+  </div>
+{:else if !instance.pack?.installing && updates.visible(instance.id, recheck > 0)}
   <div class="notice" role="status">
     <span class="mark" aria-hidden="true">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6M6.5 11.5 12 6l5.5 5.5" /></svg>
     </span>
     <div class="text">
-      <strong>{found ? t("updates.title") : t("updates.none")}</strong>
-      {#if instance.pack && packTarget}
+      {#if updates.found}
+        <strong>{t("updates.title")}</strong>
+      {:else if !updates.checkFailed && !updates.error}
+        <strong>{t("updates.none")}</strong>
+      {/if}
+      {#if instance.pack && updates.packTarget}
         <label class="toggle">
           <input
             type="checkbox"
-            bind:checked={() => !skipped.pack, (checked) => (skipped.pack = !checked)}
+            disabled={updates.working || disabled}
+            bind:checked={
+              () => !updates.skipped.pack,
+              (checked) => (updates.skipped.pack = !checked)
+            }
           >
           <span>
-            {t("updates.pack", { from: instance.pack.versionName, to: packTarget.name })}
+            {t("updates.pack", { from: instance.pack.versionName, to: updates.packTarget.name })}
           </span>
         </label>
       {/if}
-      {#if instance.loader && loaderTarget}
-        <label class="toggle">
-          <input
-            type="checkbox"
-            bind:checked={() => !skipped.loader, (checked) => (skipped.loader = !checked)}
-          >
-          <span>
-            {t("updates.loader", {
-              loader: LOADER_NAMES[instance.loader.loader],
-              from: instance.loader.version,
-              to: loaderTarget,
-            })}
-          </span>
-        </label>
+      {#if updates.changingPack}
+        <p>{t("modpacks.updateHint")}</p>
+      {:else}
+        {#if instance.loader && updates.loaderTarget}
+          <label class="toggle">
+            <input
+              type="checkbox"
+              disabled={updates.working || disabled}
+              bind:checked={
+                () => !updates.skipped.loader,
+                (checked) => (updates.skipped.loader = !checked)
+              }
+            >
+            <span>
+              {t("updates.loader", {
+                loader: LOADER_NAMES[instance.loader.loader],
+                from: instance.loader.version,
+                to: updates.loaderTarget,
+              })}
+            </span>
+          </label>
+        {/if}
+        {#each updates.pending as kind (kind)}
+          <label class="toggle">
+            <input
+              type="checkbox"
+              disabled={updates.working || disabled}
+              bind:checked={
+                () => !updates.skipped[kind],
+                (checked) => (updates.skipped[kind] = !checked)
+              }
+            >
+            <span>{t(`updates.kinds.${kind}`, { count: updates.counts[kind] ?? 0 })}</span>
+          </label>
+        {/each}
       {/if}
-      {#each pending as kind (kind)}
-        <label class="toggle">
-          <input
-            type="checkbox"
-            bind:checked={() => !skipped[kind], (checked) => (skipped[kind] = !checked)}
-          >
-          <span>{t(`updates.kinds.${kind}`, { count: counts[kind] ?? 0 })}</span>
-        </label>
-      {/each}
-      {#if error}
-        <p class="error" role="alert">{error}</p>
+      {#if updates.checkFailed}
+        <p class="error" role="alert">{t("updates.checkFailed")}</p>
+      {/if}
+      {#if updates.error}
+        <p class="error" role="alert">{updates.error}</p>
       {/if}
     </div>
     <div class="actions">
-      {#if found}
+      {#if updates.checkFailed}
+        <button
+          type="button"
+          class="pill-button"
+          disabled={updates.working}
+          onclick={() => updates.check(instance)}
+        >
+          {t("account.retry")}
+        </button>
+      {/if}
+      {#if updates.found}
         <button
           type="button"
           class="pill-button primary"
-          disabled={disabled || working || !chosen}
-          onclick={update}
+          disabled={disabled || updates.working || !updates.chosen}
+          onclick={() => updates.apply(instance, onupdated)}
         >
-          {working ? t("updates.working") : t("updates.update")}
+          {updates.working ? t("updates.working") : t("updates.update")}
         </button>
       {/if}
-      <button type="button" class="pill-button" onclick={() => (dismissed[instance.id] = true)}>
-        {found ? t("updates.later") : t("account.dismiss")}
+      <button
+        type="button"
+        class="pill-button"
+        disabled={updates.working}
+        onclick={() => updates.dismiss(instance.id)}
+      >
+        {updates.found ? t("updates.later") : t("account.dismiss")}
       </button>
     </div>
   </div>
@@ -220,6 +149,7 @@
 <style>
   .notice {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 14px;
     padding: 14px 16px 14px 14px;
@@ -255,7 +185,7 @@
 
   .text {
     display: grid;
-    flex: 1;
+    flex: 1 1 240px;
     gap: 6px;
     min-width: 0;
   }
@@ -276,7 +206,8 @@
 
   .actions {
     display: flex;
-    flex: none;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 8px;
   }
 </style>

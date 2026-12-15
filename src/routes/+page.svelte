@@ -17,6 +17,7 @@
   import { shortcutIcon } from "#lib/shortcut-icon.ts";
   import {
     deleteInstance,
+    duplicateInstance,
     importPack,
     library,
     loadInstances,
@@ -40,6 +41,8 @@
   let sharing = $state(false);
   let deleting = $state(false);
   let query = $state("");
+  let ungroupedCollapsed = $state(false);
+  const searching = $derived(query.trim() !== "");
 
   const menu = $derived.by((): MenuItem[] => {
     const instance = selected;
@@ -81,7 +84,8 @@
         label: t("instances.duplicate"),
         icon: UI_ICONS.copy,
         disabled: busy,
-        action: () => duplicate(instance),
+        action: () =>
+          duplicateInstance(instance.id, t("instances.copyName", { name: instance.name })),
       },
       { label: t("instance.share"), icon: UI_ICONS.share, action: () => (sharing = true) },
       {
@@ -120,7 +124,7 @@
   const featured = $derived(
     settings.instanceView === "grid" &&
       settings.sort === "lastPlayed" &&
-      !query.trim() &&
+      !searching &&
       visible[0]?.lastPlayed
       ? visible[0].id
       : null,
@@ -168,18 +172,14 @@
     }
   }
 
-  function toggleGroup(name: string) {
+  function toggleGroup(name: string | null) {
+    if (name === null) {
+      ungroupedCollapsed = !ungroupedCollapsed;
+      return;
+    }
     settings.collapsedGroups = settings.collapsedGroups.includes(name)
       ? settings.collapsedGroups.filter((group) => group !== name)
       : [...settings.collapsedGroups, name];
-  }
-
-  async function duplicate(instance: Instance) {
-    const copy = await api.duplicateInstance(
-      instance.id,
-      t("instances.copyName", { name: instance.name }),
-    );
-    library.instances = [...library.instances, copy];
   }
 
   function showMenu(instance: Instance, x: number, y: number) {
@@ -201,7 +201,12 @@
   }
 </script>
 
-<section class="page">
+{#snippet groupLabel(name: string | null, count: number)}
+  {name ?? t("instances.ungrouped")}
+  <span class="count">{count}</span>
+{/snippet}
+
+<section class="page" class:wallpaper={settings.backdrop !== "none"}>
   <header>
     <div class="heading">
       <h1 class="page-title">{t("instances.title")}</h1>
@@ -292,17 +297,22 @@
         <p class="status">{t("instances.nothingFound")}</p>
       {/if}
       {#each groups as [name, instances] (name)}
-        {@const collapsed = name !== null && settings.collapsedGroups.includes(name)}
-        {#if name !== null || groups.length > 1}
+        {@const collapsed =
+          !searching &&
+          (name === null ? ungroupedCollapsed : settings.collapsedGroups.includes(name))}
+        {#if searching}
+          <div class="group group-heading">
+            {@render groupLabel(name, instances.length)}
+          </div>
+        {:else}
           <button
             type="button"
             class="group"
             aria-expanded={!collapsed}
-            onclick={() => name !== null && toggleGroup(name)}
+            onclick={() => toggleGroup(name)}
           >
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
-            {name ?? t("instances.ungrouped")}
-            <span>{instances.length}</span>
+            {@render groupLabel(name, instances.length)}
           </button>
         {/if}
         {#if !collapsed}
@@ -342,12 +352,34 @@
 {/if}
 
 <style>
+  .page {
+    --home-control-surface: var(--surface);
+    container: home / inline-size;
+    padding-inline: 4px 8px;
+  }
+
+  .page.wallpaper {
+    --home-control-surface: var(--surface-solid);
+    --home-control-hover: var(--surface-solid-hover);
+  }
+
+  :global(:root:not([data-style="solid"])) .page.wallpaper {
+    /* Keep the controls legible even when a bright part of the wallpaper passes behind them. */
+    --home-control-surface: color-mix(in srgb, var(--surface-solid) 88%, transparent);
+    --home-control-hover: color-mix(in srgb, var(--surface-solid-hover) 88%, transparent);
+  }
+
   header {
     display: flex;
     align-items: flex-end;
     justify-content: space-between;
-    gap: 16px;
-    padding-top: 8px;
+    gap: 24px;
+    padding-top: 12px;
+  }
+
+  .page-title {
+    font-size: 42px;
+    line-height: 1.05;
   }
 
   .actions {
@@ -363,6 +395,14 @@
     height: 42px;
     padding: 0 20px;
     font-size: 14.5px;
+  }
+
+  .wallpaper .actions .pill-button:not(.primary) {
+    background: var(--home-control-surface);
+  }
+
+  .wallpaper .actions .pill-button:not(.primary):hover:enabled {
+    background: var(--home-control-hover);
   }
 
   .actions svg,
@@ -385,7 +425,7 @@
     margin: 6px 0 0;
     overflow: hidden;
     color: var(--text-2);
-    font-size: 14px;
+    font-size: 15px;
     font-weight: 650;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -435,11 +475,12 @@
     flex: 1;
     align-items: center;
     gap: 10px;
+    min-width: 0;
     max-width: 390px;
     height: 42px;
     padding: 0 8px 0 16px;
     border-radius: 999px;
-    background: var(--surface);
+    background: var(--home-control-surface);
     box-shadow:
       inset 0 1px 0 var(--edge-top),
       inset 0 0 0 1px var(--border);
@@ -456,6 +497,11 @@
     font: inherit;
     font-weight: 650;
     outline: none;
+  }
+
+  .search input::placeholder {
+    color: var(--text-2);
+    opacity: 1;
   }
 
   .search input::-webkit-search-cancel-button {
@@ -489,7 +535,7 @@
     padding: 0 14px 0 18px;
     border: none;
     border-radius: 999px;
-    background: var(--surface);
+    background: var(--home-control-surface);
     box-shadow:
       inset 0 1px 0 var(--edge-top),
       inset 0 0 0 1px var(--border);
@@ -509,7 +555,7 @@
     padding: 4px;
     border: none;
     border-radius: 999px;
-    background: var(--surface);
+    background: var(--home-control-surface);
     box-shadow:
       inset 0 1px 0 var(--edge-top),
       inset 0 0 0 1px var(--border);
@@ -551,30 +597,42 @@
   .group {
     display: flex;
     align-items: center;
-    gap: 6px;
-    margin: 10px 0 12px;
+    gap: 8px;
+    min-height: 24px;
+    margin: 0 0 10px;
     padding: 0;
     border: none;
     background: none;
     color: var(--text-2);
-    font-size: 14px;
-    font-weight: 750;
+    font-size: 15px;
+    font-weight: 800;
   }
 
-  .group:first-child {
-    margin-top: 0;
+  .group-heading {
+    padding-inline-start: 24px;
   }
 
-  .group span {
-    padding: 1px 9px;
+  .wallpaper .group {
+    width: fit-content;
+    padding-inline: 8px;
+    border-radius: 999px;
+    background: var(--home-control-surface);
+  }
+
+  .count {
+    display: grid;
+    place-items: center;
+    min-width: 36px;
+    min-height: 22px;
+    padding-inline: 8px;
     border-radius: 999px;
     background: var(--field);
     font-size: 12px;
   }
 
   .group svg {
-    width: 14px;
-    height: 14px;
+    width: 16px;
+    height: 16px;
     fill: none;
     stroke: currentColor;
     stroke-width: 1.6;
@@ -589,7 +647,7 @@
 
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
     gap: 16px;
     container-type: inline-size;
   }
@@ -599,8 +657,9 @@
     gap: 8px;
   }
 
-  .grid + .group {
-    margin-top: 22px;
+  .grid + .group,
+  .group + .group {
+    margin-top: 18px;
   }
 
   .empty {
@@ -637,5 +696,37 @@
     place-items: center;
     color: inherit;
     text-decoration: none;
+  }
+
+  @container home (width <= 660px) {
+    header {
+      flex-wrap: wrap;
+      align-items: flex-start;
+      gap: 12px;
+    }
+
+    .heading {
+      width: 100%;
+    }
+
+    .page-title {
+      font-size: 34px;
+    }
+  }
+
+  @container home (width <= 500px) {
+    .actions,
+    .filters {
+      flex-wrap: wrap;
+    }
+
+    .search {
+      flex-basis: 100%;
+      max-width: none;
+    }
+
+    .sort {
+      width: min(220px, calc(100% - 100px));
+    }
   }
 </style>

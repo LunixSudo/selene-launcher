@@ -13,8 +13,17 @@ export interface Gpu {
   weak: boolean;
 }
 
-/** The graphics card as the webview reports it, or null when it keeps that to itself. */
+let cached: Gpu | null | undefined;
+
+/** The renderer stays the same for the lifetime of this webview. */
 export function detectGpu(): Gpu | null {
+  if (cached === undefined) {
+    cached = readGpu();
+  }
+  return cached;
+}
+
+function readGpu(): Gpu | null {
   try {
     const gl = document.createElement("canvas").getContext("webgl");
     const info = gl?.getExtension("WEBGL_debug_renderer_info");

@@ -110,13 +110,52 @@ pub fn mods_dir(game_dir: &Path) -> PathBuf {
     ContentKind::Mod.dir(game_dir)
 }
 
+async fn open_folder(dir: &Path) -> Result<Option<fs::ReadDir>> {
+    match fs::read_dir(dir).await {
+        Ok(entries) => Ok(Some(entries)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(Error::io(dir, err)),
+    }
+}
+
+/// Memory sizing only needs the number of enabled jars. Avoid hashing and opening them.
+pub(crate) async fn enabled_count(game_dir: &Path) -> Result<usize> {
+    let dir = mods_dir(game_dir);
+    let Some(mut entries) = open_folder(&dir).await? else {
+        return Ok(0);
+    };
+    let mut count = 0;
+    while let Some(entry) = entries
+        .next_entry()
+        .await
+        .map_err(|err| Error::io(&dir, err))?
+    {
+        if ContentKind::Mod.state(Path::new(&entry.file_name())) != Some(true) {
+            continue;
+        }
+        let is_file = match mod_is_file(&entry).await {
+            Ok(is_file) => is_file,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(Error::io(entry.path(), err)),
+        };
+        count += usize::from(is_file);
+    }
+    Ok(count)
+}
+
+async fn mod_is_file(entry: &fs::DirEntry) -> std::io::Result<bool> {
+    let kind = entry.file_type().await?;
+    if kind.is_symlink() {
+        return Ok(fs::metadata(entry.path()).await?.is_file());
+    }
+    Ok(kind.is_file())
+}
+
 /// Every file of this kind, enabled or not, sorted by file name.
 pub async fn list(game_dir: &Path, kind: ContentKind) -> Result<Vec<ModFile>> {
     let dir = kind.dir(game_dir);
-    let mut entries = match fs::read_dir(&dir).await {
-        Ok(entries) => entries,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(err) => return Err(Error::io(&dir, err)),
+    let Some(mut entries) = open_folder(&dir).await? else {
+        return Ok(Vec::new());
     };
 
     let mut found = Vec::new();
@@ -296,9 +335,23 @@ pub async fn install(
     files: &[RemoteFile],
     on_progress: impl Fn(Progress) + Sync,
 ) -> Result<()> {
-    let files: Vec<(ContentKind, RemoteFile)> =
-        files.iter().map(|file| (kind, file.clone())).collect();
-    install_many(client, game_dir, &files, on_progress).await
+    let dir = kind.dir(game_dir);
+    let downloads = files
+        .iter()
+        .map(|file| file.download(&dir))
+        .collect::<Result<_>>()?;
+    download::download_all(client, downloads, DOWNLOAD_CONCURRENCY, on_progress).await
+}
+
+impl RemoteFile {
+    fn download(&self, dir: &Path) -> Result<Download> {
+        Ok(Download {
+            url: self.url.clone(),
+            path: dir.join(safe_file_name(&self.file_name)?),
+            sha1: self.sha1.clone(),
+            size: self.size,
+        })
+    }
 }
 
 /// Downloads files of any kinds into their folders, all in one batch.
@@ -308,15 +361,27 @@ pub async fn install_many(
     files: &[(ContentKind, RemoteFile)],
     on_progress: impl Fn(Progress) + Sync,
 ) -> Result<()> {
+    install_batch(client, game_dir, Some(game_dir), files, on_progress).await
+}
+
+/// Validate every destination before making the first request. Dependencies can
+/// target the instance even when the requested data pack belongs to a world.
+pub(crate) async fn install_batch(
+    client: &Client,
+    game_dir: &Path,
+    world: Option<&Path>,
+    files: &[(ContentKind, RemoteFile)],
+    on_progress: impl Fn(Progress) + Sync,
+) -> Result<()> {
     let downloads = files
         .iter()
         .map(|(kind, file)| {
-            Ok(Download {
-                url: file.url.clone(),
-                path: kind.dir(game_dir).join(safe_file_name(&file.file_name)?),
-                sha1: file.sha1.clone(),
-                size: file.size,
-            })
+            let root = if *kind == ContentKind::DataPack {
+                world.ok_or(Error::NoWorld)?
+            } else {
+                game_dir
+            };
+            file.download(&kind.dir(root))
         })
         .collect::<Result<_>>()?;
     download::download_all(client, downloads, DOWNLOAD_CONCURRENCY, on_progress).await
@@ -350,10 +415,9 @@ pub async fn replace_all(
     swaps: &[(ModFile, RemoteFile)],
     on_progress: impl Fn(Progress) + Sync,
 ) -> Result<()> {
-    let updates: Vec<RemoteFile> = swaps.iter().map(|(_, update)| update.clone()).collect();
     let dir = kind.dir(game_dir);
     let mut existing = HashSet::new();
-    for update in &updates {
+    for (_, update) in swaps {
         if fs::try_exists(dir.join(&update.file_name))
             .await
             .unwrap_or(false)
@@ -361,7 +425,13 @@ pub async fn replace_all(
             existing.insert(update.file_name.clone());
         }
     }
-    if let Err(err) = install(client, game_dir, kind, &updates, on_progress).await {
+    let downloads = swaps
+        .iter()
+        .map(|(_, update)| update.download(&dir))
+        .collect::<Result<_>>()?;
+    if let Err(err) =
+        download::download_all(client, downloads, DOWNLOAD_CONCURRENCY, on_progress).await
+    {
         // Only what this download brought goes; a file already there may be another add-on's.
         for (old, update) in swaps {
             if !same_file(old, update) && !existing.contains(&update.file_name) {
@@ -370,9 +440,9 @@ pub async fn replace_all(
         }
         return Err(err);
     }
-    let new_names: HashSet<&str> = updates
+    let new_names: HashSet<&str> = swaps
         .iter()
-        .map(|update| update.file_name.as_str())
+        .map(|(_, update)| update.file_name.as_str())
         .collect();
     for (old, update) in swaps {
         // Another swap may have just put a file under this name.
@@ -471,6 +541,28 @@ version="${file.jarVersion}"
             .as_deref(),
             Some("qsl")
         );
+    }
+
+    #[tokio::test]
+    async fn counts_only_enabled_mod_files_for_memory_sizing() {
+        let game = tempfile::tempdir().unwrap();
+        let mods = mods_dir(game.path());
+        assert_eq!(enabled_count(game.path()).await.unwrap(), 0);
+        std::fs::create_dir_all(mods.join("folder.jar")).unwrap();
+        for name in [
+            "a.jar",
+            "b.JAR",
+            "c.jar.disabled",
+            "config.json",
+            "pack.zip",
+        ] {
+            std::fs::write(mods.join(name), []).unwrap();
+        }
+        assert_eq!(enabled_count(game.path()).await.unwrap(), 2);
+        set_enabled(game.path(), ContentKind::Mod, "a.jar", false)
+            .await
+            .unwrap();
+        assert_eq!(enabled_count(game.path()).await.unwrap(), 1);
     }
 
     #[tokio::test]

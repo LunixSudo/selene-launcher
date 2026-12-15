@@ -1,0 +1,224 @@
+use super::*;
+use crate::instance::PackOrigin;
+use crate::loader::LoaderVersion;
+use crate::mods::RemoteFile;
+use serde_json::json;
+
+pub(super) struct Profile {
+    root: tempfile::TempDir,
+    pub(super) instances: Instances,
+    dirs: GameDirs,
+    client: Client,
+    cache: ContentCache,
+}
+
+impl Profile {
+    pub(super) fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        Self {
+            instances: Instances::new(root.path().join("instances")),
+            dirs: GameDirs::new(root.path().join("game")),
+            root,
+            client: Client::new(),
+            cache: ContentCache::default(),
+        }
+    }
+
+    pub(super) fn content(&self) -> Content<'_> {
+        Content {
+            client: &self.client,
+            instances: &self.instances,
+            dirs: &self.dirs,
+            curseforge: None,
+            cache: &self.cache,
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_data_pack_requires_a_selected_world_inside_an_existing_instance() {
+    let profile = Profile::new();
+    let content = profile.content();
+    let instance = profile
+        .instances
+        .create("Test", "1.21.4", None)
+        .await
+        .unwrap();
+    let game = profile.instances.game_dir(&instance.id);
+    std::fs::create_dir_all(game.join("saves/world")).unwrap();
+    let resolve = |world| content.content_dir(&instance.id, ContentKind::DataPack, world);
+    assert!(matches!(resolve(None), Err(Error::NoWorld)));
+    assert!(resolve(Some("../other")).is_err());
+    assert_eq!(resolve(Some("world")).unwrap(), game.join("saves/world"));
+    assert_eq!(
+        content
+            .content_dir(&instance.id, ContentKind::Mod, Some("world"))
+            .unwrap(),
+        game
+    );
+    assert!(matches!(
+        content.content_dir("../bad", ContentKind::Mod, None),
+        Err(Error::UnknownInstance(_))
+    ));
+}
+
+#[tokio::test]
+async fn installed_projects_only_needs_the_requested_catalog() {
+    let profile = Profile::new();
+    let content = profile.content();
+    let instance = profile
+        .instances
+        .create("Test", "1.21.4", None)
+        .await
+        .unwrap();
+    let list =
+        |source| content.installed_projects(&instance.id, ContentKind::ResourcePack, None, source);
+    assert!(list(None).await.unwrap().is_empty());
+    assert!(list(Some(Source::Modrinth)).await.unwrap().is_empty());
+    assert!(matches!(
+        list(Some(Source::Curseforge)).await,
+        Err(Error::NoCompatibleVersion)
+    ));
+}
+
+#[tokio::test]
+async fn a_disappearing_file_is_not_an_empty_curseforge_match() {
+    let profile = Profile::new();
+    let content = profile.content();
+    let client = CurseForge::new(profile.client.clone(), None).unwrap();
+    let root = profile.root.path();
+    let kind = ContentKind::ResourcePack;
+    let path = kind.dir(root).join("pack.zip");
+    std::fs::create_dir_all(kind.dir(root)).unwrap();
+    std::fs::write(&path, "fixture").unwrap();
+    let files = crate::mods::list(root, kind).await.unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert!(matches!(
+        content
+            .curseforge_matches(&client, root, kind, &files)
+            .await,
+        Err(Error::Io { .. })
+    ));
+}
+
+#[tokio::test]
+async fn preview_rejects_missing_loader_and_malformed_curseforge_id_before_network_access() {
+    let profile = Profile::new();
+    let content = profile.content();
+    let instance = profile
+        .instances
+        .create("Test", "1.21.4", None)
+        .await
+        .unwrap();
+    let request = |kind| InstallRequest {
+        instance_id: instance.id.clone(),
+        kind,
+        world: None,
+        items: vec![ProjectRef {
+            source: Source::Curseforge,
+            id: "invalid".into(),
+        }],
+    };
+    assert!(matches!(
+        content.preview_install(request(ContentKind::Mod)).await,
+        Err(Error::NoLoader)
+    ));
+    assert!(matches!(
+        content
+            .preview_install(request(ContentKind::ResourcePack))
+            .await,
+        Err(Error::NoCompatibleVersion)
+    ));
+}
+
+#[tokio::test]
+async fn a_loader_change_is_saved_without_touching_other_instance_settings() {
+    let profile = Profile::new();
+    let content = profile.content();
+    let mut instance = profile
+        .instances
+        .create("Test", "1.21.4", None)
+        .await
+        .unwrap();
+    assert!(matches!(
+        content.change_loader_build(&instance.id, "1".into()).await,
+        Err(Error::NoCompatibleVersion)
+    ));
+    instance.loader = Some(LoaderVersion {
+        loader: Loader::Fabric,
+        version: "1".into(),
+    });
+    profile.instances.save(&instance).await.unwrap();
+    let updated = content
+        .change_loader_build(&instance.id, "2".into())
+        .await
+        .unwrap();
+    instance.loader.as_mut().unwrap().version = "2".into();
+    assert_eq!(instance, updated);
+    assert_eq!(
+        profile.instances.require(&instance.id).await.unwrap(),
+        updated
+    );
+}
+
+#[tokio::test]
+async fn an_interrupted_update_keeps_its_target_and_blocks_a_different_release() {
+    let profile = Profile::new();
+    let content = profile.content();
+    let mut instance = profile
+        .instances
+        .create("Test", "1.21.4", None)
+        .await
+        .unwrap();
+    instance.pack = Some(PackOrigin {
+        source: Source::Modrinth,
+        project_id: "project".into(),
+        version_id: "v1".into(),
+        version_name: "Release".into(),
+        addons: vec!["mods/own.jar".into()],
+        installing: Some("v2".into()),
+    });
+    profile.instances.save(&instance).await.unwrap();
+    assert!(matches!(
+        instance.ensure_pack_ready(),
+        Err(Error::PackIncomplete)
+    ));
+    assert!(matches!(
+        content.update_pack(&instance.id, Some("v3"), |_| {}).await,
+        Err(Error::PackIncomplete)
+    ));
+    assert_eq!(
+        profile.instances.require(&instance.id).await.unwrap(),
+        instance
+    );
+}
+
+#[tokio::test]
+async fn mixed_install_validates_all_destinations_before_downloading() {
+    let profile = Profile::new();
+    let file = |name: &str| RemoteFile {
+        file_name: name.into(),
+        url: "unused".into(),
+        size: 3,
+        sha1: "unused".into(),
+    };
+    let files = [
+        (ContentKind::Mod, file("dep.jar")),
+        (ContentKind::DataPack, file("data.zip")),
+    ];
+    let result =
+        crate::mods::install_batch(&profile.client, &profile.dirs.root, None, &files, |_| {
+            panic!("unexpected download")
+        })
+        .await;
+    assert!(matches!(result, Err(Error::NoWorld)));
+    assert!(!profile.dirs.root.exists());
+}
+
+#[test]
+fn project_keys_match_the_frontend_contract() {
+    let value = json!({"source": "curseforge", "id": "42"});
+    let project: ProjectRef = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(project.source, Source::Curseforge);
+    assert_eq!(serde_json::to_value(project).unwrap(), value);
+}

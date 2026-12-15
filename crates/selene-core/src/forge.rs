@@ -2,7 +2,7 @@
 //! profile like Fabric the launcher runs their own installer in the background, the same one
 //! players run by hand, and then reads the version it leaves in `versions/`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::Read;
 use std::path::Path;
 use std::process::Stdio;
@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use reqwest::Client;
 use serde::Deserialize;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Command;
 
 use crate::download::{self, Download, Progress};
@@ -540,46 +540,51 @@ where
     command.creation_flags(CREATE_NO_WINDOW);
     let mut child = command.spawn().map_err(|err| Error::io(java, err))?;
 
-    let stdout = child.stdout.take().expect("stdout is piped");
-    let mut stderr = child.stderr.take().expect("stderr is piped");
-    let errors = tokio::spawn(async move {
-        let mut bytes = Vec::new();
-        let _ = stderr.read_to_end(&mut bytes).await;
-        String::from_utf8_lossy(&bytes).into_owned()
-    });
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| Error::LoaderInstaller("installer output stream unavailable".into()))?;
+    // Drain both pipes concurrently. A full stderr pipe can otherwise stall the installer.
+    let (tail, output) = tokio::try_join!(
+        installer_progress(stdout, profile.steps, on_progress),
+        child.wait_with_output()
+    )
+    .map_err(|err| Error::io(java, err))?;
+    if output.status.success() {
+        return Ok(profile.id.clone());
+    }
+    let errors = String::from_utf8_lossy(&output.stderr);
+    let message = format!("{}\n{}", tail.join("\n"), errors.trim());
+    Err(Error::LoaderInstaller(message.trim().to_owned()))
+}
 
+async fn installer_progress(
+    stdout: impl AsyncRead + Unpin,
+    total: u64,
+    on_progress: &impl Fn(Progress),
+) -> std::io::Result<Vec<String>> {
     // Java prints paths in the system code page, so lines are not always valid UTF-8.
     let mut stdout = BufReader::new(stdout);
     let mut buffer = Vec::new();
-    let mut tail = Vec::new();
+    let mut tail = VecDeque::with_capacity(OUTPUT_TAIL_LINES);
     let mut steps = 0;
-    while stdout.read_until(b'\n', &mut buffer).await.unwrap_or(0) > 0 {
-        let line = String::from_utf8_lossy(&buffer).trim_end().to_owned();
-        buffer.clear();
+    while stdout.read_until(b'\n', &mut buffer).await? > 0 {
+        let line = String::from_utf8_lossy(&buffer);
         if line.starts_with("Considering library") || line.trim_start().starts_with("MainClass:") {
             steps += 1;
             on_progress(Progress {
-                bytes_done: steps.min(profile.steps),
-                bytes_total: profile.steps,
+                bytes_done: steps.min(total),
+                bytes_total: total,
                 ..Progress::default()
             });
         }
         if tail.len() == OUTPUT_TAIL_LINES {
-            tail.remove(0);
+            tail.pop_front();
         }
-        tail.push(line);
+        tail.push_back(line.trim_end().to_owned());
+        buffer.clear();
     }
-
-    let status = child.wait().await.map_err(|err| Error::io(java, err))?;
-    let errors = errors.await.unwrap_or_default();
-    if status.success() {
-        Ok(profile.id.clone())
-    } else {
-        let mut output = tail.join("\n");
-        output.push('\n');
-        output.push_str(errors.trim());
-        Err(Error::LoaderInstaller(output.trim().to_owned()))
-    }
+    Ok(tail.into())
 }
 
 /// `install_profile.json` of the old installers: the version to write and where the Forge jar
@@ -762,6 +767,20 @@ impl From<InstalledVersion> for ResolvedPatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn installer_progress_keeps_the_last_lines_and_caps_the_step_count() {
+        let mut output = b"Considering library a\n".repeat(OUTPUT_TAIL_LINES);
+        output.extend_from_slice(b"  MainClass: example\r\nproblem \xff");
+        let steps = std::cell::Cell::new(0);
+        let lines = installer_progress(output.as_slice(), 5, &|p| steps.set(p.bytes_done))
+            .await
+            .unwrap();
+        assert_eq!(steps.get(), 5);
+        assert_eq!(lines.len(), OUTPUT_TAIL_LINES);
+        assert_eq!(lines[OUTPUT_TAIL_LINES - 2], "  MainClass: example");
+        assert_eq!(lines[OUTPUT_TAIL_LINES - 1], "problem \u{fffd}");
+    }
 
     #[test]
     fn knows_versions_before_neoforge() {

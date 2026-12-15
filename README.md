@@ -142,8 +142,13 @@ Release build:
 pnpm tauri build
 ```
 
-The CurseForge catalog needs an API key at build time in the `CURSEFORGE_API_KEY`
-environment variable. Builds without it only search Modrinth.
+Release builds take the CurseForge API key from the `CURSEFORGE_API_KEY`
+environment variable at build time. Without it, only Modrinth is available in releases.
+
+For local development on Windows, leave that variable unset and add a generic
+credential in Windows Credential Manager. Use `curseforge.io.github.lunixsudo.selene.dev`
+as the address, `curseforge` as the user name and the API key as the password.
+Debug builds read this credential at startup.
 
 `pnpm build` also writes `static/third-party-licenses.txt` from `cargo metadata` and the
 installed npm packages, which the launcher shows under Settings → Third-party licenses, and

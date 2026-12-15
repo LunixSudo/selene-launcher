@@ -1,0 +1,503 @@
+use super::{
+    Content, ContentUpdate, FABRIC_API, InstalledFile, Issue, ProjectRef, QUILTED_FABRIC_API,
+    Source, display_name, loader_for,
+};
+use crate::Result;
+use crate::curseforge;
+use crate::download::Progress;
+use crate::instance::Instance;
+use crate::loader::Loader;
+use crate::modrinth::{self, DependencyType, Project, Target, Version};
+use crate::mods::{self, ContentKind, ModFile, RemoteFile};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+/// Offline browsing can use file names. An update needs a successful version lookup.
+pub(super) struct Inspection {
+    pub files: Vec<InstalledFile>,
+    pub versions: Result<HashMap<String, Version>>,
+    instance: Instance,
+}
+
+impl Content<'_> {
+    /// Only query the open catalog. Older clients omit the source to request both.
+    pub async fn installed_projects(
+        &self,
+        instance_id: &str,
+        kind: ContentKind,
+        world: Option<&str>,
+        source: Option<Source>,
+    ) -> Result<HashMap<String, String>> {
+        let game_dir = self.content_dir(instance_id, kind, world)?;
+        let files = mods::list(&game_dir, kind).await?;
+        let from_modrinth = async {
+            if source == Some(Source::Curseforge) {
+                return Ok(HashMap::new());
+            }
+            let hashes: Vec<_> = files.iter().map(|file| file.sha1.clone()).collect();
+            modrinth::versions_by_hash(self.client, &hashes).await
+        };
+        let from_curseforge = async {
+            if source == Some(Source::Modrinth) || (source.is_none() && self.curseforge.is_none()) {
+                return Ok(HashMap::new());
+            }
+            self.curseforge_matches(self.curseforge_api()?, &game_dir, kind, &files)
+                .await
+        };
+        let (versions, matches) = tokio::try_join!(from_modrinth, from_curseforge)?;
+        let mut installed = HashMap::new();
+        for file in files {
+            if let Some(version) = versions.get(&file.sha1) {
+                installed
+                    .entry(format!("modrinth:{}", version.project_id))
+                    .or_insert_with(|| file.file_name.clone());
+            }
+            if let Some(id) = matches.get(&file.sha1) {
+                installed
+                    .entry(format!("curseforge:{id}"))
+                    .or_insert(file.file_name);
+            }
+        }
+        Ok(installed)
+    }
+
+    /// Installed files with names, icons and problems for the ones either site recognises.
+    pub async fn installed_content(
+        &self,
+        instance_id: &str,
+        kind: ContentKind,
+        world: Option<&str>,
+    ) -> Result<Vec<InstalledFile>> {
+        Ok(self.inspect(instance_id, kind, world).await?.files)
+    }
+
+    pub(super) async fn inspect(
+        &self,
+        instance_id: &str,
+        kind: ContentKind,
+        world: Option<&str>,
+    ) -> Result<Inspection> {
+        let instance = self.instances.require(instance_id).await?;
+        let game_dir = self.content_dir(instance_id, kind, world)?;
+        let files = mods::list(&game_dir, kind).await?;
+        let hashes: Vec<String> = files.iter().map(|file| file.sha1.clone()).collect();
+        // Without a connection the list still shows, just with file names only.
+        let lookup = modrinth::versions_by_hash(self.client, &hashes).await;
+        let empty = HashMap::new();
+        let versions = lookup.as_ref().unwrap_or(&empty);
+
+        let mut project_ids: Vec<String> = versions
+            .values()
+            .flat_map(|version| {
+                std::iter::once(version.project_id.clone()).chain(
+                    version
+                        .dependencies
+                        .iter()
+                        .filter_map(|dependency| dependency.project_id.clone()),
+                )
+            })
+            .collect();
+        project_ids.sort();
+        project_ids.dedup();
+        // Files Modrinth does not know may still be on CurseForge.
+        let unknown: Vec<ModFile> = files
+            .iter()
+            .filter(|file| !versions.contains_key(&file.sha1))
+            .cloned()
+            .collect();
+        let (projects, curseforge_files) = tokio::join!(
+            modrinth::projects(self.client, &project_ids),
+            self.curseforge_projects(&game_dir, kind, &unknown)
+        );
+        let projects: HashMap<String, Project> = projects
+            .unwrap_or_default()
+            .into_iter()
+            .map(|project| (project.id.clone(), project))
+            .collect();
+
+        let mut installed = describe_files(
+            &instance,
+            kind,
+            files,
+            versions,
+            &projects,
+            &curseforge_files,
+        );
+        settle_duplicates(&game_dir, kind, &mut installed, versions).await;
+        installed.sort_by_cached_key(|installed| display_name(installed).to_lowercase());
+        Ok(Inspection {
+            files: installed,
+            versions: lookup,
+            instance,
+        })
+    }
+
+    pub async fn unfit_mods(&self, instance_id: &str) -> Vec<String> {
+        self.installed_content(instance_id, ContentKind::Mod, None)
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter(|installed| installed.file.enabled && installed.fits_version == Some(false))
+            .map(|installed| display_name(installed).to_owned())
+            .collect()
+    }
+
+    async fn curseforge_projects(
+        &self,
+        game_dir: &Path,
+        kind: ContentKind,
+        files: &[ModFile],
+    ) -> HashMap<String, curseforge::Mod> {
+        let Some(curseforge) = self.curseforge else {
+            return HashMap::new();
+        };
+        if files.is_empty() {
+            return HashMap::new();
+        }
+        // Offline inspection can still show the local file names.
+        let Ok(matches) = self
+            .curseforge_matches(curseforge, game_dir, kind, files)
+            .await
+        else {
+            return HashMap::new();
+        };
+        let ids: Vec<u32> = matches.values().copied().collect();
+        let info: HashMap<u32, curseforge::Mod> = curseforge
+            .mods(&ids)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|found| (found.id, found))
+            .collect();
+        matches
+            .into_iter()
+            .filter_map(|(sha1, id)| Some((sha1, info.get(&id)?.clone())))
+            .collect()
+    }
+
+    pub async fn set_content_enabled(
+        &self,
+        instance_id: &str,
+        kind: ContentKind,
+        world: Option<&str>,
+        file_name: &str,
+        enabled: bool,
+    ) -> Result<()> {
+        let game_dir = self.content_dir(instance_id, kind, world)?;
+        if enabled && kind == ContentKind::Mod {
+            switch_off_twins(&game_dir, file_name).await?;
+        }
+        mods::set_enabled(&game_dir, kind, file_name, enabled).await
+    }
+
+    pub async fn remove_content(
+        &self,
+        instance_id: &str,
+        kind: ContentKind,
+        world: Option<&str>,
+        file_name: &str,
+    ) -> Result<()> {
+        let game_dir = self.content_dir(instance_id, kind, world)?;
+        mods::remove(&game_dir, kind, file_name).await
+    }
+    pub async fn check_updates(
+        &self,
+        instance_id: &str,
+        kind: ContentKind,
+        world: Option<&str>,
+    ) -> Result<Vec<ContentUpdate>> {
+        let inspection = self.inspect(instance_id, kind, world).await?;
+        let mut updates = self
+            .available_updates(&inspection.instance, kind, &inspection.versions?)
+            .await?;
+        Ok(inspection
+            .files
+            .into_iter()
+            .filter_map(|file| {
+                let update = updates.remove(&file.file.sha1)?;
+                Some(ContentUpdate {
+                    title: display_name(&file).to_owned(),
+                    file_name: file.file.file_name,
+                    from: file.version_number,
+                    to: update.version_number,
+                })
+            })
+            .collect())
+    }
+
+    pub async fn update_all(
+        &self,
+        instance_id: &str,
+        kind: ContentKind,
+        world: Option<&str>,
+        report: impl Fn(Progress) + Sync,
+    ) -> Result<u32> {
+        let game_dir = self.content_dir(instance_id, kind, world)?;
+        let instance = self.instances.require(instance_id).await?;
+        let files = mods::list(&game_dir, kind).await?;
+        let hashes: Vec<_> = files.iter().map(|file| file.sha1.clone()).collect();
+        let current = modrinth::versions_by_hash(self.client, &hashes).await?;
+        let mut updates = self.available_updates(&instance, kind, &current).await?;
+        let swaps: Vec<(ModFile, RemoteFile)> = files
+            .into_iter()
+            .filter_map(|file| {
+                let remote = updates.remove(&file.sha1)?.remote_file()?;
+                Some((file, remote))
+            })
+            .collect();
+        if swaps.is_empty() {
+            return Ok(0);
+        }
+        mods::replace_all(self.client, &game_dir, kind, &swaps, report).await?;
+        self.follow_renames(instance_id, kind, world, &swaps)
+            .await?;
+        Ok(u32::try_from(swaps.len()).unwrap_or(u32::MAX))
+    }
+
+    async fn available_updates(
+        &self,
+        instance: &Instance,
+        kind: ContentKind,
+        current: &HashMap<String, Version>,
+    ) -> Result<HashMap<String, Version>> {
+        let target = Target::new(kind, &instance.version, loader_for(instance, kind)?);
+        let mut updates = modrinth::updates_by_hash(self.client, current, target).await?;
+        // Never replace a newer beta with an older stable release.
+        updates.retain(|sha1, update| {
+            current.get(sha1).is_some_and(|installed| {
+                update.id != installed.id && update.date_published >= installed.date_published
+            })
+        });
+        Ok(updates)
+    }
+}
+
+fn describe_files(
+    instance: &Instance,
+    kind: ContentKind,
+    files: Vec<ModFile>,
+    versions: &HashMap<String, Version>,
+    projects: &HashMap<String, Project>,
+    curseforge_files: &HashMap<String, curseforge::Mod>,
+) -> Vec<InstalledFile> {
+    let installed_ids: HashSet<&str> = files
+        .iter()
+        .filter(|file| file.enabled)
+        .filter_map(|file| versions.get(&file.sha1))
+        .map(|version| version.project_id.as_str())
+        .collect();
+    let loader = instance.loader.as_ref().map(|loader| loader.loader);
+    let satisfied = |project_id: &str| {
+        let fabric_api = project_id == FABRIC_API || project_id == QUILTED_FABRIC_API;
+        installed_ids.contains(project_id)
+            // Mods built for several loaders list Fabric API for their Fabric side only.
+            || (fabric_api && matches!(loader, Some(Loader::Forge | Loader::NeoForge)))
+            || (project_id == FABRIC_API
+                && loader == Some(Loader::Quilt)
+                && installed_ids.contains(QUILTED_FABRIC_API))
+    };
+    let target = Target::new(kind, &instance.version, loader);
+    let fits = |version: &Version| {
+        (kind != ContentKind::Mod || loader.is_some()) && target.accepts(version)
+    };
+    let title_of = |project_id: &str| {
+        projects
+            .get(project_id)
+            .map_or_else(|| project_id.to_owned(), |project| project.title.clone())
+    };
+
+    files
+        .into_iter()
+        .map(|file| {
+            if let Some(version) = versions.get(&file.sha1) {
+                let project = projects.get(&version.project_id);
+                let issues = if file.enabled {
+                    issues(version, &satisfied, &installed_ids, &title_of)
+                } else {
+                    Vec::new()
+                };
+                return InstalledFile {
+                    title: project.map(|project| project.title.clone()),
+                    icon_url: project.and_then(|project| project.icon_url.clone()),
+                    version_number: Some(version.version_number.clone()),
+                    project: Some(ProjectRef {
+                        source: Source::Modrinth,
+                        id: version.project_id.clone(),
+                    }),
+                    issues,
+                    fits_version: Some(fits(version)),
+                    file,
+                };
+            }
+            let found = curseforge_files.get(&file.sha1);
+            InstalledFile {
+                title: found.map(|found| found.name.clone()),
+                icon_url: found
+                    .and_then(|found| found.logo.as_ref().map(|logo| logo.thumbnail_url.clone())),
+                version_number: None,
+                project: found.map(|found| ProjectRef {
+                    source: Source::Curseforge,
+                    id: found.id.to_string(),
+                }),
+                issues: Vec::new(),
+                fits_version: None,
+                file,
+            }
+        })
+        .collect()
+}
+
+/// What makes two files the same mod: the catalog project, or a mod id the loader reads.
+fn identity(file: &InstalledFile) -> impl Iterator<Item = String> + '_ {
+    let project = file
+        .project
+        .iter()
+        .map(|project| format!("{:?}:{}", project.source, project.id));
+    let ids = file.file.mod_ids.iter().map(|id| format!("id:{id}"));
+    project.chain(ids)
+}
+
+/// Enabled files grouped by what they share with each other.
+fn enabled_twins(installed: &[InstalledFile]) -> Vec<Vec<usize>> {
+    let mut owners: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, file) in installed.iter().enumerate() {
+        if file.file.enabled {
+            for key in identity(file) {
+                owners.entry(key).or_default().push(index);
+            }
+        }
+    }
+    let mut groups: Vec<Vec<usize>> = owners
+        .into_values()
+        .filter(|indices| indices.len() > 1)
+        .collect();
+    for group in &mut groups {
+        group.sort_unstable();
+        group.dedup();
+    }
+    groups.sort();
+    groups.dedup();
+    groups
+}
+
+/// The game refuses to start with two copies of one mod, so only the newest copy stays on:
+/// by release date when the catalog knows every copy, otherwise by when the file appeared.
+async fn keep_newest_duplicates(
+    game_dir: &Path,
+    installed: &mut [InstalledFile],
+    versions: &HashMap<String, Version>,
+) {
+    for group in enabled_twins(installed) {
+        let released = |index: usize| {
+            versions
+                .get(&installed[index].file.sha1)
+                .and_then(|version| version.date_published)
+        };
+        let by_release = group.iter().all(|&index| released(index).is_some());
+        let Some(&newest) = group.iter().max_by_key(|&&index| {
+            if by_release {
+                (released(index), None)
+            } else {
+                (None, installed[index].file.modified)
+            }
+        }) else {
+            continue;
+        };
+        for index in group.into_iter().filter(|&index| index != newest) {
+            let file = &mut installed[index].file;
+            if !file.enabled {
+                continue;
+            }
+            match mods::set_enabled(game_dir, ContentKind::Mod, &file.file_name, false).await {
+                Ok(()) => {
+                    file.enabled = false;
+                    file.file_name = format!("{}{}", file.file_name, mods::DISABLED_SUFFIX);
+                    installed[index].issues.clear();
+                }
+                Err(err) => log::warn!("could not switch off {}: {err}", file.file_name),
+            }
+        }
+    }
+}
+
+async fn settle_duplicates(
+    game_dir: &Path,
+    kind: ContentKind,
+    installed: &mut [InstalledFile],
+    versions: &HashMap<String, Version>,
+) {
+    if kind == ContentKind::Mod {
+        keep_newest_duplicates(game_dir, installed, versions).await;
+    }
+    mark_duplicates(installed);
+}
+
+/// Flags enabled files that are the same project, or declare the same mod id, as another
+/// enabled file.
+fn mark_duplicates(installed: &mut [InstalledFile]) {
+    let mut twins: Vec<(usize, String)> = Vec::new();
+    for group in enabled_twins(installed) {
+        for &index in &group {
+            for &other in group.iter().filter(|&&other| other != index) {
+                twins.push((index, installed[other].file.file_name.clone()));
+            }
+        }
+    }
+    twins.sort();
+    twins.dedup();
+    for (index, title) in twins {
+        installed[index].issues.push(Issue::Duplicate { title });
+    }
+}
+
+/// Problems a Modrinth version declares with the rest of the instance.
+fn issues(
+    version: &modrinth::Version,
+    satisfied: &impl Fn(&str) -> bool,
+    installed: &HashSet<&str>,
+    title_of: &impl Fn(&str) -> String,
+) -> Vec<Issue> {
+    version
+        .dependencies
+        .iter()
+        .filter_map(|dependency| {
+            let id = dependency.project_id.as_deref()?;
+            match dependency.dependency_type {
+                DependencyType::Required if !satisfied(id) => Some(Issue::Requires {
+                    title: title_of(id),
+                    project: ProjectRef {
+                        source: Source::Modrinth,
+                        id: id.to_owned(),
+                    },
+                }),
+                DependencyType::Incompatible if installed.contains(id) => {
+                    Some(Issue::ConflictsWith {
+                        title: title_of(id),
+                    })
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// Turning one copy of a mod on turns the other copies off, so the player can go back to
+/// an older version without the newest one taking over again.
+async fn switch_off_twins(game_dir: &Path, file_name: &str) -> Result<()> {
+    let files = mods::list(game_dir, ContentKind::Mod).await?;
+    let base = file_name.trim_end_matches(mods::DISABLED_SUFFIX);
+    let Some(chosen) = files
+        .iter()
+        .find(|file| file.file_name.trim_end_matches(mods::DISABLED_SUFFIX) == base)
+    else {
+        return Ok(());
+    };
+    for file in files.iter().filter(|file| {
+        file.enabled
+            && file.file_name != chosen.file_name
+            && file.mod_ids.iter().any(|id| chosen.mod_ids.contains(id))
+    }) {
+        mods::set_enabled(game_dir, ContentKind::Mod, &file.file_name, false).await?;
+    }
+    Ok(())
+}

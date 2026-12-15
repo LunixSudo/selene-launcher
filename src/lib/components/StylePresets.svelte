@@ -121,6 +121,11 @@
       border-color 150ms var(--ease);
   }
 
+  .own {
+    gap: 2px;
+    padding: 0 4px 0 14px;
+  }
+
   button.preset:hover:enabled,
   .own:hover {
     border-color: var(--accent);
@@ -143,11 +148,6 @@
     border-style: dashed;
     background: transparent;
     color: var(--text-muted);
-  }
-
-  .own {
-    gap: 2px;
-    padding: 0 4px 0 14px;
   }
 
   .own button {

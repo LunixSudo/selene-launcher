@@ -8,6 +8,8 @@
   );
 
   let { value = $bindable(), options, id, placeholder = "", multiple = false }: Props = $props();
+  const uid = $props.id();
+  const listId = `${uid}-options`;
 
   const GAP = 6;
   const MAX_HEIGHT = 280;
@@ -25,6 +27,16 @@
       : chosen.length === 1
         ? chosen[0].label
         : `${chosen[0].label} +${chosen.length - 1}`,
+  );
+
+  const singleSelect = $derived(
+    multiple
+      ? {}
+      : {
+          role: "combobox" as const,
+          "aria-label": id ? undefined : label,
+          "aria-activedescendant": open && options[active] ? `${listId}-${active}` : undefined,
+        },
   );
 
   function isChosen(option: T): boolean {
@@ -50,6 +62,9 @@
   });
 
   async function show() {
+    if (options.length === 0) {
+      return;
+    }
     const rect = button.getBoundingClientRect();
     const below = window.innerHeight - rect.bottom - GAP * 2;
     const above = rect.top - GAP * 2;
@@ -79,7 +94,10 @@
   }
 
   function choose(index: number) {
-    const option = options[index].value;
+    const option = options[index]?.value;
+    if (option === undefined) {
+      return;
+    }
     if (Array.isArray(value)) {
       value = isChosen(option) ? value.filter((item) => item !== option) : [...value, option];
       return;
@@ -136,8 +154,10 @@
   type="button"
   class="field"
   class:open
+  {...singleSelect}
   aria-haspopup="listbox"
   aria-expanded={open}
+  aria-controls={open ? listId : undefined}
   onclick={toggle}
   {onkeydown}
 >
@@ -156,15 +176,18 @@
     style:width="{placement.width}px"
   >
     <div
+      id={listId}
       class="options"
       {@attach scrollFade}
       bind:this={list}
       role="listbox"
+      aria-label={label}
       aria-multiselectable={multiple}
       style:max-height="{placement.maxHeight - 2}px"
     >
       {#each options as option, index (option.value)}
         <div
+          id={`${listId}-${index}`}
           role="option"
           tabindex="-1"
           aria-selected={isChosen(option.value)}

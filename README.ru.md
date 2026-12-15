@@ -143,8 +143,13 @@ pnpm tauri dev
 pnpm tauri build
 ```
 
-Каталогу CurseForge при сборке нужен ключ API в переменной окружения `CURSEFORGE_API_KEY`.
-Без него сборка ищет только на Modrinth.
+Релизная сборка берёт ключ API CurseForge из переменной окружения `CURSEFORGE_API_KEY`.
+Без ключа в релизе доступен только Modrinth.
+
+Для локальной отладки в Windows можно оставить эту переменную пустой и добавить
+общие учётные данные в Диспетчере учётных данных Windows. Укажите адрес
+`curseforge.io.github.lunixsudo.selene.dev`, имя пользователя `curseforge`
+и ключ API в поле пароля. Отладочная сборка прочитает ключ при запуске.
 
 `pnpm build` также записывает `static/third-party-licenses.txt` из `cargo metadata` и
 установленных пакетов npm (лаунчер показывает его в «Настройки → Сторонние лицензии») и копии

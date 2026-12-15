@@ -2,29 +2,12 @@
   import { coverOf, iconOf } from "#lib/appearance.ts";
   import ReportDialog from "#lib/components/ReportDialog.svelte";
   import { t } from "#lib/i18n/index.svelte.ts";
+  import { sections } from "#lib/navigation.ts";
   import { library } from "#lib/state/instances.svelte.ts";
   import { settings } from "#lib/state/settings.svelte.ts";
   import { ui } from "#lib/state/ui.svelte.ts";
   import { tooltip } from "#lib/tooltip.ts";
   import { page } from "$app/state";
-
-  const SECTIONS = [
-    {
-      href: "/",
-      label: "nav.instances",
-      icon: "M4.5 4.5h6v6h-6zM13.5 4.5h6v6h-6zM4.5 13.5h6v6h-6zM13.5 13.5h6v6h-6z",
-    },
-    {
-      href: "/modpacks",
-      label: "nav.modpacks",
-      icon: "M12 3.5 19.5 7.5v9L12 20.5 4.5 16.5v-9zM4.5 7.5 12 11.5l7.5-4M12 11.5v9",
-    },
-    {
-      href: "/skins",
-      label: "nav.skins",
-      icon: "M9 4 4.5 6.5 6 10.5l2-.6V20h8V9.9l2 .6 1.5-4L15 4c-.4 1.5-1.6 2.5-3 2.5S9.4 5.5 9 4z",
-    },
-  ] as const;
 
   let reporting = $state(false);
 
@@ -99,7 +82,7 @@
     </button>
   </div>
 
-  {#each SECTIONS as section (section.href)}
+  {#each sections as section (section.href)}
     <a
       class="nav"
       class:on={isCurrent(section.href)}
@@ -189,25 +172,20 @@
     padding: 0;
     border: none;
     border-radius: 0 18px 18px 0;
-    background: var(--surface-strong);
-    box-shadow:
-      inset 0 0 0 1px var(--border),
-      6px 0 20px -8px rgb(0 0 0 / 0.4);
+    background: var(--surface-solid);
+    box-shadow: inset 0 0 0 1px var(--border);
     color: var(--text-muted);
-    backdrop-filter: var(--glass);
     transition:
-      left 500ms var(--spring),
-      width 200ms var(--ease),
+      transform 240ms var(--ease),
       color 150ms var(--ease);
   }
 
-  .handle:hover {
-    width: 28px;
-    color: var(--text);
+  .handle:is(:hover, :focus-visible) {
+    color: var(--accent-fg);
   }
 
   .handle.open {
-    left: 274px;
+    transform: translateX(274px);
   }
 
   .handle svg {
@@ -231,6 +209,7 @@
     gap: 3px;
     width: 264px;
     padding: 12px;
+    overflow-y: auto;
     border-radius: var(--radius-lg);
     background: var(--surface-strong);
     box-shadow:
@@ -241,7 +220,7 @@
     opacity: 0;
     transform: translateX(-300px);
     transition:
-      transform 500ms var(--spring),
+      transform 240ms var(--ease),
       opacity 200ms var(--ease);
   }
 
@@ -359,7 +338,7 @@
     display: grid;
     flex: none;
     place-items: center;
-    width: 28px;
+    background: var(--surface-hover);
     height: 28px;
     border-radius: 9px;
     box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18);

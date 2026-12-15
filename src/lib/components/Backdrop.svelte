@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { MediaQuery } from "svelte/reactivity";
   import { fade } from "svelte/transition";
   import {
     animationLoop,
@@ -18,14 +19,18 @@
 
   let {
     kind,
+    still = false,
     cover = null,
     scene = null,
   }: {
     kind: Backdrop | "cover";
+    still?: boolean;
     cover?: string | null;
     scene?: { src: string; focus: string } | null;
   } = $props();
 
+  const reduceMotion = new MediaQuery("(prefers-reduced-motion: reduce)");
+  const staticFrame = $derived(still || reduceMotion.current);
   let canvas = $state<HTMLCanvasElement>();
 
   $effect(() => {
@@ -33,10 +38,10 @@
       return;
     }
     if (kind === "stars") {
-      return drawStars(canvas);
+      return drawStars(canvas, staticFrame);
     }
     if (isShader(kind)) {
-      return startShader(canvas, kind) ?? undefined;
+      return startShader(canvas, kind, staticFrame) ?? undefined;
     }
   });
 
@@ -65,12 +70,11 @@
   }
 
   /** Twinkling stars with now and then a shooting one. Returns a function that stops it. */
-  function drawStars(canvas: HTMLCanvasElement): () => void {
+  function drawStars(canvas: HTMLCanvasElement, still: boolean): () => void {
     const context = canvas.getContext("2d");
     if (!context) {
       return () => {};
     }
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const stars: Star[] = Array.from({ length: STAR_COUNT }, () => ({
       x: Math.random(),
       y: Math.random(),
@@ -86,12 +90,13 @@
     let drawn = 0;
 
     const resize = () => {
-      const ratio = devicePixelRatio || 1;
+      const ratio = Math.min(devicePixelRatio || 1, 1.5);
       canvas.width = canvas.clientWidth * ratio;
       canvas.height = canvas.clientHeight * ratio;
       context.setTransform(ratio, 0, 0, ratio, 0, 0);
       // Resizing clears the canvas, and a still sky is not redrawn on its own.
       if (still) {
+        cancelAnimationFrame(frame);
         frame = requestAnimationFrame(draw);
       }
     };
@@ -172,7 +177,12 @@
 </script>
 
 {#key kind}
-  <div class="backdrop {kind}" aria-hidden="true" transition:fade={{ duration: 400 }}>
+  <div
+    class="backdrop {kind}"
+    class:still={staticFrame}
+    aria-hidden="true"
+    transition:fade={{ duration: reduceMotion.current ? 0 : 400 }}
+  >
     {#if kind === "stars" || isShader(kind)}
       <canvas bind:this={canvas}></canvas>
     {:else if kind === "cover" && scene}
@@ -212,6 +222,10 @@
     color: var(--text);
   }
 
+  .aurora canvas {
+    opacity: 0.5;
+  }
+
   .cover {
     position: absolute;
     inset: 0;
@@ -228,6 +242,11 @@
     image-rendering: pixelated;
     opacity: 0.5;
     animation: drift 90s ease-in-out infinite alternate;
+  }
+
+  .still .scene,
+  .still .cover {
+    animation-play-state: paused;
   }
 
   @keyframes drift {

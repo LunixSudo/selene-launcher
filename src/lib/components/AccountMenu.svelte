@@ -429,13 +429,13 @@
     color: var(--text-2);
   }
 
+  .item:disabled {
+    opacity: 0.5;
+  }
+
   .item:hover:enabled,
   a.item:hover {
     background: var(--field);
-  }
-
-  .item:disabled {
-    opacity: 0.5;
   }
 
   .item.danger,

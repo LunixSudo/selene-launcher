@@ -250,7 +250,12 @@
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9" /></svg>
 {/snippet}
 
-<dialog bind:this={dialog} aria-labelledby={titleId} oncancel={(event) => event.preventDefault()}>
+<dialog
+  bind:this={dialog}
+  class={{ "look-step": step === "look" }}
+  aria-labelledby={titleId}
+  oncancel={(event) => event.preventDefault()}
+>
   <ol class="steps">
     {#each STEPS as name, index (name)}
       {@const done = STEPS.indexOf(step) > index}
@@ -308,6 +313,11 @@
     <div class="foot">
       <div class="language">
         <label class="sr-only" for="{titleId}-language">{t("welcome.language")}</label>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5c2.3 2.4 3.5 5.2 3.5 8.5s-1.2 6.1-3.5 8.5c-2.3-2.4-3.5-5.2-3.5-8.5s1.2-6.1 3.5-8.5z"
+          />
+        </svg>
         <Select
           id="{titleId}-language"
           bind:value={() => language, chooseLanguage}
@@ -507,7 +517,7 @@
 </dialog>
 
 <style>
-  /* Anchored near the top so that steps of different height do not make it jump. */
+  /* The account and pack steps share a top edge even when their content changes. */
   dialog {
     --top: max(24px, calc(50vh - 340px));
     width: min(860px, calc(100vw - 48px));
@@ -524,6 +534,15 @@
       0 40px 80px -30px rgb(0 0 0 / 0.6);
     color: var(--text);
     backdrop-filter: var(--glass);
+  }
+
+  .look-step {
+    inset: var(--titlebar-height) 0 0;
+    width: min(780px, calc(100vw - 48px));
+    max-height: calc(100vh - var(--titlebar-height) - 32px);
+    margin: auto;
+    padding-bottom: 28px;
+    border-radius: 32px;
   }
 
   :global(:root[data-style="solid"]) dialog {
@@ -572,8 +591,22 @@
     color: var(--text);
   }
 
+  .look-step .steps {
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 800;
+  }
+
+  .look-step .steps li + li::before {
+    width: 28px;
+    height: 2px;
+    margin-right: 0;
+    border-radius: 2px;
+  }
+
   .dot {
     display: grid;
+    flex: none;
     place-items: center;
     width: 24px;
     height: 24px;
@@ -616,10 +649,20 @@
     line-height: 1.5;
   }
 
+  .look-step h2 {
+    line-height: 1.1;
+  }
+
+  .look-step .lead {
+    max-width: 600px;
+    font-size: 16px;
+    line-height: 1.45;
+  }
+
   .looks,
   .picks {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 16px;
     margin-top: 24px;
   }
@@ -651,6 +694,12 @@
       transform 260ms var(--spring);
   }
 
+  .look {
+    gap: 12px;
+    padding: 12px 12px 18px;
+    border-radius: 26px;
+  }
+
   .look:hover,
   .pick:hover {
     transform: translateY(-2px);
@@ -674,6 +723,11 @@
     font-size: 17px;
   }
 
+  .look strong {
+    margin: 0 8px;
+    font-weight: 900;
+  }
+
   .hint {
     margin: 0 10px;
     color: var(--text-2);
@@ -684,6 +738,13 @@
 
   .pick .hint {
     font-size: 13px;
+  }
+
+  .look .hint {
+    margin-inline: 8px;
+    font-size: 14px;
+    font-weight: 650;
+    line-height: 1.4;
   }
 
   .tag {
@@ -719,6 +780,11 @@
     transform: none;
   }
 
+  .look .tick {
+    top: 22px;
+    right: 22px;
+  }
+
   .tick svg {
     width: 16px;
     height: 16px;
@@ -728,15 +794,17 @@
   .preview {
     position: relative;
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    grid-auto-rows: 52px;
+    flex: none;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: 12px;
+    grid-auto-rows: 58px;
     align-content: start;
     gap: 8px;
     width: 100%;
     height: 150px;
     padding: 26px 26px 0;
     overflow: hidden;
-    border-radius: 16px;
+    border-radius: 18px;
   }
 
   .pretty {
@@ -759,9 +827,7 @@
 
   .bar {
     grid-column: 1 / -1;
-    width: 45%;
-    height: 10px;
-    margin-bottom: 6px;
+    width: 40%;
     border-radius: 999px;
     background: rgb(255 255 255 / 0.8);
   }
@@ -772,7 +838,7 @@
   }
 
   .preview .tile {
-    border-radius: 10px;
+    border-radius: 12px;
     background: rgb(255 255 255 / 0.06);
     box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
   }
@@ -868,14 +934,6 @@
       transform 260ms var(--spring);
   }
 
-  .chip:hover:enabled {
-    background: var(--surface-hover);
-  }
-
-  .chip:active:enabled {
-    transform: scale(0.96);
-  }
-
   .chip[aria-pressed="true"] {
     background: var(--accent);
     box-shadow: 0 8px 18px -10px color-mix(in srgb, var(--accent) 80%, transparent);
@@ -888,6 +946,14 @@
     opacity: 0.55;
   }
 
+  .chip:hover:enabled {
+    background: var(--surface-hover);
+  }
+
+  .chip:active:enabled {
+    transform: scale(0.96);
+  }
+
   .chip small {
     font-size: 11px;
     font-weight: 750;
@@ -895,11 +961,26 @@
   }
 
   .language {
-    width: 200px;
+    position: relative;
+    width: 190px;
+  }
+
+  .language svg {
+    position: absolute;
+    z-index: 1;
+    top: 50%;
+    left: 14px;
+    width: 17px;
+    height: 17px;
+    transform: translateY(-50%);
+    color: var(--text-2);
+    stroke-width: 1.8;
+    pointer-events: none;
   }
 
   .language :global(.field) {
     height: 42px;
+    padding-inline-start: 38px;
     border: none;
     border-radius: 999px;
     background: var(--surface);
@@ -934,6 +1015,11 @@
     align-items: center;
     gap: 14px;
     margin-top: 24px;
+  }
+
+  .look-step .foot {
+    gap: 12px;
+    margin-top: 26px;
   }
 
   .grow {
@@ -977,6 +1063,7 @@
 
   .sign-in {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 14px;
     margin-top: 28px;
@@ -1056,5 +1143,50 @@
     color: var(--danger-text);
     font-size: 13.5px;
     font-weight: 700;
+  }
+
+  @media (max-width: 620px) {
+    .look-step {
+      width: calc(100vw - 24px);
+      padding-inline: 20px;
+    }
+  }
+
+  @media (max-width: 470px) {
+    .look-step .steps {
+      flex-wrap: wrap;
+    }
+
+    .look-step .steps li + li::before {
+      width: 12px;
+    }
+
+    .looks {
+      grid-template-columns: 1fr;
+    }
+
+    .look-step .foot {
+      flex-wrap: wrap;
+    }
+  }
+
+  @media (max-height: 620px) {
+    .look-step {
+      padding-block: 20px;
+    }
+
+    .look-step .steps {
+      margin-bottom: 14px;
+    }
+
+    .looks,
+    .look-step .foot {
+      margin-top: 16px;
+    }
+
+    .preview {
+      height: 105px;
+      padding-top: 18px;
+    }
   }
 </style>

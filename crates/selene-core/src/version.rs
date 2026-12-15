@@ -44,6 +44,7 @@ pub struct AssetIndexRef {
 #[derive(Debug, Clone, Deserialize)]
 pub struct VersionDownloads {
     pub client: Artifact,
+    pub server: Option<Artifact>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

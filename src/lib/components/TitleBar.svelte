@@ -38,6 +38,12 @@
           : t("update.available", { version: launcherUpdate.available.version })}
       </button>
     {/if}
+    <a class="settings" href="/friends#invitations" {@attach tooltip(t("social.invitations"))}>
+      <span class="label">{t("social.invitations")}</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2H5zM10 20.5h4" />
+      </svg>
+    </a>
     <Downloads />
     <AccountMenu />
     <a class="settings" href="/settings" {@attach tooltip(t("settings.title"))}>

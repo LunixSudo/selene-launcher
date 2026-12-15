@@ -2,7 +2,6 @@
 //! sits in `overrides/`.
 
 use std::collections::HashMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use reqwest::Client;
@@ -98,15 +97,7 @@ impl PackManifest {
 }
 
 pub fn read_manifest(pack: &Path) -> Result<PackManifest> {
-    let mut archive = mrpack::open(pack)?;
-    let mut entry = archive
-        .by_name(MANIFEST_FILE)
-        .map_err(|_| Error::InvalidPack(format!("{MANIFEST_FILE} is missing")))?;
-    let mut json = String::new();
-    entry
-        .read_to_string(&mut json)
-        .map_err(|err| Error::io(pack, err))?;
-    let manifest: PackManifest = serde_json::from_str(&json)?;
+    let manifest: PackManifest = mrpack::read_pack_json(pack, MANIFEST_FILE)?;
     if manifest.manifest_type != "minecraftModpack" {
         return Err(Error::InvalidPack(format!(
             "unexpected manifest type {}",

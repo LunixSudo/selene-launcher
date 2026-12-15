@@ -2,12 +2,7 @@
   import { api, type Instance, type PackVersion, type Source } from "#lib/api.ts";
   import { describeError } from "#lib/errors.ts";
   import { locale, t } from "#lib/i18n/index.svelte.ts";
-  import {
-    installModpack,
-    library,
-    prepare,
-    replaceInstance,
-  } from "#lib/state/instances.svelte.ts";
+  import { installModpack, updatePack } from "#lib/state/instances.svelte.ts";
   import Dialog from "./Dialog.svelte";
   import Select from "./Select.svelte";
 
@@ -114,10 +109,8 @@
     }
     working = true;
     try {
-      const result = await api.updateModpack(target.id, versionId);
-      replaceInstance(result.instance);
-      library.importManual = result.manual;
-      prepare(target.id);
+      const result = await updatePack(target, versionId);
+      if (!result) return;
       if (result.modsLeftBehind) {
         error = t("modpacks.modsLeftBehind");
       } else {

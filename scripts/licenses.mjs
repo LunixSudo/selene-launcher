@@ -1,7 +1,7 @@
 // Collects the licenses of everything shipped inside the launcher into
 // static/third-party-licenses.txt, which the settings page shows.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -54,12 +54,8 @@ function rustPackages() {
 }
 
 function jsPackages() {
-  const byLicense = JSON.parse(
-    execFileSync("pnpm", ["licenses", "list", "--prod", "--json"], {
-      encoding: "utf8",
-      shell: process.platform === "win32",
-    }),
-  );
+  // Windows may expose pnpm as a .cmd shim. Keep the shell command entirely static.
+  const byLicense = JSON.parse(execSync("pnpm licenses list --prod --json", { encoding: "utf8" }));
   return Object.values(byLicense)
     .flat()
     .filter((pkg) => !pkg.name.startsWith("@types/"))

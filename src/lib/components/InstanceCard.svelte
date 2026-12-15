@@ -1,12 +1,13 @@
 <script lang="ts">
   import type { Instance } from "#lib/api.ts";
   import { coverOf, iconOf } from "#lib/appearance.ts";
-  import MoonPhase from "#lib/components/MoonPhase.svelte";
+  import LaunchButton from "#lib/components/LaunchButton.svelte";
+  import LaunchTarget from "#lib/components/LaunchTarget.svelte";
   import { playTime, relativeTime } from "#lib/format.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { UI_ICONS } from "#lib/icons.ts";
   import { LOADER_NAMES } from "#lib/loaders.ts";
-  import { activity, type LaunchState, library, play, stop } from "#lib/state/instances.svelte.ts";
+  import { type LaunchState, library } from "#lib/state/instances.svelte.ts";
 
   let {
     instance,
@@ -22,17 +23,19 @@
   } = $props();
 
   const running = $derived(launch?.status === "running");
-  const busy = $derived(running ? null : activity(instance.id));
   const href = $derived(`/instance/${instance.id}`);
+  let worldTarget = $state("");
   const loaderName = $derived(
     instance.loader ? LOADER_NAMES[instance.loader.loader] : t("instances.vanilla"),
   );
   const error = $derived(
-    launch?.status === "failed"
-      ? t(`errors.${launch.error.kind}`)
-      : library.crashes[instance.id]
-        ? t("crash.title")
-        : null,
+    instance.pack?.installing && !library.tasks[instance.id] && !library.updatingPacks[instance.id]
+      ? t("errors.packIncomplete")
+      : launch?.status === "failed"
+        ? t(`errors.${launch.error.kind}`)
+        : library.crashes[instance.id]
+          ? t("crash.title")
+          : null,
   );
 
   function lastPlayed(): string {
@@ -47,13 +50,6 @@
       : lastPlayed();
   }
 
-  function playLabel(): string {
-    if (launch?.status === "running") {
-      return launch.stopping ? t("instances.stopping") : t("instances.stop");
-    }
-    return busy?.label ?? t("instances.play");
-  }
-
   function openMenu(event: MouseEvent) {
     event.preventDefault();
     onmenu(event.clientX, event.clientY);
@@ -64,27 +60,6 @@
     onmenu(rect.left, rect.bottom + 6);
   }
 </script>
-
-{#snippet playButton()}
-  <button
-    type="button"
-    class="play"
-    class:running
-    style:--progress={busy ? `${busy.percent}%` : "0%"}
-    disabled={(busy !== null && !busy.background) ||
-      (launch?.status === "running" && launch.stopping)}
-    onclick={() => (running ? stop(instance.id) : play(instance.id))}
-  >
-    {#if busy && !busy.background}
-      <MoonPhase percent={busy.percent} />
-    {:else}
-      <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true">
-        <path d={running ? UI_ICONS.stop : UI_ICONS.play} />
-      </svg>
-    {/if}
-    <span>{playLabel()}</span>
-  </button>
-{/snippet}
 
 {#snippet moreButton()}
   <button
@@ -117,7 +92,7 @@
       </p>
     </div>
     <p class="summary">{summary()}</p>
-    {@render playButton()}
+    <LaunchButton {instance} {launch} {variant} />
     {@render moreButton()}
   {:else if variant === "wide"}
     <div class="cover" style:background={coverOf(instance.id, instance.cover)}></div>
@@ -138,8 +113,12 @@
       {/if}
     </p>
     <div class="actions">
-      {@render playButton()}
-      <a class="open" {href}>{t("instances.open")}</a>
+      <LaunchButton {instance} {launch} {variant} world={worldTarget} />
+      <LaunchTarget {instance} {running} bind:value={worldTarget}>
+        {#snippet fallback()}
+          <a class="open" {href}>{t("instances.open")}</a>
+        {/snippet}
+      </LaunchTarget>
     </div>
   {:else}
     <div class="cover" style:background={coverOf(instance.id, instance.cover)}>
@@ -160,7 +139,7 @@
         <p class="error" role="alert">{error}</p>
       {/if}
     </div>
-    {@render playButton()}
+    <LaunchButton {instance} {launch} {variant} />
   {/if}
 </article>
 
@@ -191,15 +170,8 @@
     stroke-width: 3;
   }
 
-  .play .glyph {
-    width: 14px;
-    height: 14px;
-    fill: currentColor;
-  }
-
   .card {
     position: relative;
-    top: 0;
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -211,18 +183,11 @@
       inset 0 1px 0 var(--edge-top),
       0 0 0 1px var(--border);
     backdrop-filter: var(--glass);
-    /* Lifted with top, not a transform: some GPUs then blur a square around the whole shadow. */
-    transition:
-      top 200ms var(--ease),
-      box-shadow 200ms var(--ease);
   }
 
-  .card:hover {
-    top: -2px;
-    box-shadow:
-      inset 0 1px 0 var(--edge-top),
-      0 0 0 1px var(--border),
-      0 12px 24px -12px rgb(0 0 0 / 0.3);
+  .card:is(:hover, :focus-within) {
+    outline: 1px solid var(--border);
+    outline-offset: -1px;
   }
 
   .cover {
@@ -268,8 +233,8 @@
     backdrop-filter: blur(8px);
   }
 
-  .card:hover .more,
-  .more:focus-visible {
+  .more:focus-visible,
+  .card:hover .more {
     opacity: 1;
   }
 
@@ -348,70 +313,6 @@
     white-space: nowrap;
   }
 
-  .play {
-    position: relative;
-    z-index: 1;
-    display: flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    height: 40px;
-    margin: 14px;
-    padding: 0 18px;
-    overflow: hidden;
-    border: none;
-    border-radius: 14px;
-    background: var(--accent);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.22),
-      0 8px 20px -10px color-mix(in srgb, var(--accent) 75%, transparent);
-    color: var(--accent-text);
-    font-size: 14.5px;
-    font-weight: 800;
-    transition:
-      filter 150ms var(--ease),
-      transform 260ms var(--spring);
-  }
-
-  .play::before {
-    position: absolute;
-    inset: 0;
-    width: var(--progress);
-    background: rgb(255 255 255 / 0.2);
-    transition: width 200ms var(--ease);
-    content: "";
-  }
-
-  .play > :global(*) {
-    position: relative;
-  }
-
-  .play span {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .play:hover:not(:disabled) {
-    filter: brightness(1.08);
-  }
-
-  .play:active:not(:disabled) {
-    transform: scale(0.97);
-  }
-
-  .play:disabled {
-    cursor: default;
-  }
-
-  .play.running {
-    background: var(--surface-hover);
-    box-shadow: inset 0 0 0 1px var(--border);
-    color: var(--text);
-  }
-
   /* The last played instance takes two columns and shows its cover across the whole tile. */
   @container (min-width: 500px) {
     .card.wide {
@@ -449,20 +350,20 @@
     flex: none;
     align-items: center;
     gap: 14px;
-    padding: 20px 20px 0;
+    padding: 18px 20px 0;
   }
 
   .wide .tile {
     position: static;
     flex: none;
-    width: 56px;
-    height: 56px;
+    width: 50px;
+    height: 50px;
     border-radius: 16px;
   }
 
   .wide .tile svg {
-    width: 28px;
-    height: 28px;
+    width: 26px;
+    height: 26px;
   }
 
   .titles {
@@ -482,7 +383,7 @@
     font-family: var(--font-display);
     font-size: 26px;
     font-weight: var(--display-weight);
-    line-height: 1.2;
+    line-height: 1.1;
   }
 
   .wide .meta {
@@ -503,33 +404,24 @@
     position: relative;
     z-index: 1;
     display: flex;
+    flex-wrap: wrap;
     gap: 10px;
-    padding: 16px 20px 20px;
-  }
-
-  .wide .play {
-    min-width: 0;
-    max-width: 240px;
-    height: 46px;
-    margin: 0;
-    padding: 0 28px;
-    border-radius: 999px;
-    font-size: 15.5px;
-    flex: 1 1 auto;
-  }
-
-  .wide .play.running {
-    background: rgb(255 255 255 / 0.16);
-    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.25);
-    color: #ffffff;
+    padding: 10px 20px 16px;
+    --target-fill: rgb(255 255 255 / 0.14);
+    --target-edge: rgb(255 255 255 / 0.22);
+    --target-hover: rgb(255 255 255 / 0.22);
   }
 
   .open {
     display: grid;
     flex: none;
     place-items: center;
-    height: 46px;
-    padding: 0 20px;
+    padding: 0 16px;
+  }
+
+  .open {
+    height: 42px;
+    border: none;
     border-radius: 999px;
     background: rgb(255 255 255 / 0.14);
     box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22);
@@ -596,15 +488,6 @@
     text-align: right;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .row .play {
-    width: 150px;
-    height: 36px;
-    margin: 0;
-    padding: 0 16px;
-    border-radius: 999px;
-    font-size: 14px;
   }
 
   .card.row .more {
