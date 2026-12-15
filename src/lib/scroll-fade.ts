@@ -16,23 +16,39 @@ export const scrollFade: Attachment<HTMLElement> = (node) => {
     node.style.setProperty("--fade-bottom", `${Math.min(hiddenBelow, FADE_PX)}px`);
   };
 
-  const resize = new ResizeObserver(update);
-  const watchChildren = () => {
-    resize.observe(node);
-    for (const child of node.children) {
-      resize.observe(child);
+  let frame = 0;
+  const schedule = () => {
+    if (!frame) {
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        update();
+      });
     }
-    update();
   };
-  // Tabs and lists swap their children, which the size observer would not see.
-  const mutations = new MutationObserver(watchChildren);
+  const resize = new ResizeObserver(schedule);
+  resize.observe(node);
+  for (const child of node.children) {
+    resize.observe(child);
+  }
+  const mutations = new MutationObserver((records) => {
+    for (const record of records) {
+      for (const child of record.removedNodes) {
+        if (child instanceof Element) resize.unobserve(child);
+      }
+      for (const child of record.addedNodes) {
+        if (child instanceof Element) resize.observe(child);
+      }
+    }
+    schedule();
+  });
   mutations.observe(node, { childList: true });
-  node.addEventListener("scroll", update, { passive: true });
-  watchChildren();
+  node.addEventListener("scroll", schedule, { passive: true });
+  update();
 
   return () => {
+    cancelAnimationFrame(frame);
     resize.disconnect();
     mutations.disconnect();
-    node.removeEventListener("scroll", update);
+    node.removeEventListener("scroll", schedule);
   };
 };

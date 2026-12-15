@@ -32,18 +32,15 @@
   animation-delay: 200ms;
 }
 
-:root[data-motion="on"] .card {
-  transition:
-    top 380ms var(--spring),
-    box-shadow 380ms var(--ease);
-}
+/* Moving a blurred card repaints the backdrop. Only lift opaque cards. */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :root[data-motion="on"][data-style="solid"] .card {
+    transition: translate 160ms var(--ease);
+  }
 
-:root[data-motion="on"] .card:hover {
-  top: -6px;
-  /* Pulled in at the sides, so it does not fall over the neighbouring card. */
-  box-shadow:
-    0 22px 32px -16px rgb(0 0 0 / 0.34),
-    0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+  :root[data-motion="on"][data-style="solid"] .card:hover {
+    translate: 0 -2px;
+  }
 }
 
 /* A shine that runs across the Play button on hover. */
@@ -67,7 +64,7 @@
 }
 
 /* Download progress inside the Play button gets moving stripes. */
-:root[data-motion="on"] .play::before {
+:root[data-motion="on"] .play.loading::before {
   background-image: repeating-linear-gradient(
     -45deg,
     rgb(255 255 255 / 0.18) 0 10px,

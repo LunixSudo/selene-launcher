@@ -195,16 +195,34 @@ export function matchesLook(look: Partial<Look>): boolean {
 }
 
 const applied: { theme?: Settings["theme"]; style?: Style } = {};
+let windowTheme = $state<Exclude<Theme, "system"> | null>(null);
+
+export async function listenToWindowTheme() {
+  const appWindow = getCurrentWindow();
+  let changed = false;
+  const unlisten = await appWindow
+    .onThemeChanged(({ payload }) => {
+      changed = true;
+      windowTheme = payload;
+    })
+    .catch(() => undefined);
+  // WebView2 can report a light CSS scheme while the native window follows dark Windows.
+  const initialTheme = await appWindow.theme().catch(() => null);
+  if (!changed) windowTheme = initialTheme;
+  return unlisten;
+}
 
 // Call from an effect so it reruns whenever a setting changes.
-export function applySettings() {
+export function applySettings(appearanceOnly = false) {
   const root = document.documentElement;
-  root.dataset.theme = settings.theme;
+  root.dataset.theme = settings.theme === "system" ? (windowTheme ?? "system") : settings.theme;
   root.dataset.style = settings.style;
   root.dataset.font = settings.font;
   root.dataset.motion = settings.motion ? "on" : "off";
   root.dataset.scrollFade = settings.scrollFade ? "on" : "off";
   root.style.setProperty("--accent", ACCENTS[settings.accent]);
+
+  if (appearanceOnly) return;
 
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));

@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, PoisonError};
 
 use futures_util::{StreamExt, TryStreamExt, stream};
+use reqwest::header::{HeaderValue, InvalidHeaderValue};
 use reqwest::{Client, Method, RequestBuilder};
 use serde::{Deserialize, Serialize};
 
@@ -19,7 +20,7 @@ const RESOLVE_CONCURRENCY: usize = 6;
 #[derive(Debug, Clone)]
 pub struct CurseForge {
     client: Client,
-    api_key: Option<String>,
+    api_key: Option<HeaderValue>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -237,8 +238,12 @@ impl File {
 }
 
 impl CurseForge {
-    pub fn new(client: Client, api_key: Option<String>) -> Self {
-        Self { client, api_key }
+    pub fn new(client: Client, key: Option<&str>) -> Result<Self, InvalidHeaderValue> {
+        let mut api_key = key.map(HeaderValue::from_str).transpose()?;
+        if let Some(value) = &mut api_key {
+            value.set_sensitive(true);
+        }
+        Ok(Self { client, api_key })
     }
 
     fn get(&self, path: &str) -> RequestBuilder {
@@ -248,7 +253,7 @@ impl CurseForge {
     fn request(&self, method: Method, path: &str) -> RequestBuilder {
         let request = self.client.request(method, format!("{API_URL}{path}"));
         match &self.api_key {
-            Some(key) => request.header("x-api-key", key),
+            Some(key) => request.header("x-api-key", key.clone()),
             None => request,
         }
     }
@@ -610,6 +615,25 @@ pub fn fingerprint(bytes: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn api_key_is_redacted_in_debug_output() {
+        let fixture = "fixture-only";
+        let api = CurseForge::new(Client::new(), Some(fixture)).unwrap();
+        let request = api.get("/categories").build().unwrap();
+        let key = &request.headers()["x-api-key"];
+        assert_eq!(key, fixture);
+        assert!(key.is_sensitive());
+        assert!(!format!("{api:?} {request:?}").contains(fixture));
+    }
+
+    #[test]
+    fn invalid_api_key_cannot_create_a_request() {
+        assert!(CurseForge::new(Client::new(), Some("malformed\nkey")).is_err());
+        let api = CurseForge::new(Client::new(), None).unwrap();
+        let request = api.get("/categories").build().unwrap();
+        assert!(!request.headers().contains_key("x-api-key"));
+    }
 
     #[test]
     fn files_without_a_download_url_need_the_website() {

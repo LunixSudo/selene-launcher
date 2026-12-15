@@ -99,7 +99,6 @@ struct ZuluPackage {
 
 #[derive(Debug, Clone, Deserialize)]
 struct ZuluDetails {
-    name: String,
     download_url: String,
     java_version: Vec<u32>,
     sha256_hash: String,
@@ -199,36 +198,108 @@ pub async fn update_installed(client: &Client, runtimes_dir: &Path) -> Result<Ve
         .map_err(|err| Error::io(runtimes_dir, err))?
     {
         let component = entry.file_name().to_string_lossy().into_owned();
-        let Some(release) = find_release(&index, platform, &component) else {
-            continue;
-        };
         let Some(marker) = read_marker(&entry.path()).await else {
             continue;
         };
-        if marker.manifest_sha1 != release.manifest.sha1 {
-            install(client, &index, &component, runtimes_dir, |_| {}).await?;
+        let Some([major, ..]) = version_key(&marker.version) else {
+            continue;
+        };
+        let Some(release) = find_release(&index, platform, &component, major) else {
+            continue;
+        };
+        if !keep_installed(&marker, release, major, true) {
+            install(client, &index, &component, major, runtimes_dir, |_| {}).await?;
             updated.push(component);
         }
     }
     Ok(updated)
 }
 
-pub fn find_release<'a>(
+// Mojang uses 8u51, Temurin jdk8u512-b09 or jdk-21.0.7+6, and Zulu dotted versions.
+// Compare numeric fields so 21.0.10 follows 21.0.9. Ignore certificate suffixes.
+fn version_key(name: &str) -> Option<[u32; 6]> {
+    let name = name
+        .strip_prefix("jdk-")
+        .or_else(|| name.strip_prefix("jdk"))
+        .unwrap_or(name);
+    let name = name.strip_prefix("1.").unwrap_or(name);
+    let mut fields = [0; 6];
+    let (version, build) = name.split_once('-').unwrap_or((name, ""));
+    if let Some((major, update)) = version.split_once('u') {
+        fields[0] = major.parse().ok()?;
+        fields[2] = update.parse().ok()?;
+    } else {
+        for (index, part) in version.split(['.', '_', '+']).enumerate() {
+            *fields.get_mut(index)? = part.parse().ok()?;
+        }
+    }
+    if let Some(number) = build.strip_prefix('b') {
+        fields[5] = number.parse().ok()?;
+    }
+    (fields[0] > 0).then_some(fields)
+}
+
+fn compatible(name: &str, major: u32) -> bool {
+    version_key(name).is_some_and(|key| key[0] == major)
+}
+
+fn find_release<'a>(
     index: &'a RuntimeIndex,
     platform: &str,
     component: &str,
+    major: u32,
 ) -> Option<&'a RuntimeRelease> {
-    index.get(platform)?.get(component)?.first()
+    index
+        .get(platform)?
+        .get(component)?
+        .iter()
+        .filter(|release| compatible(&release.version.name, major))
+        .max_by_key(|release| version_key(&release.version.name))
+}
+
+pub(crate) fn component_for<'a>(
+    index: &'a RuntimeIndex,
+    platform: &str,
+    major: u32,
+) -> Option<&'a str> {
+    index
+        .get(platform)?
+        .keys()
+        .map(String::as_str)
+        .filter(|name| name.starts_with("java-runtime-") || *name == "jre-legacy")
+        .filter_map(|name| {
+            let release = find_release(index, platform, name, major)?;
+            Some((
+                !name.ends_with("-snapshot"),
+                version_key(&release.version.name)?,
+                name,
+            ))
+        })
+        .max()
+        .map(|(_, _, name)| name)
+}
+
+fn keep_installed(
+    marker: &InstallMarker,
+    release: &RuntimeRelease,
+    major: u32,
+    auto_update: bool,
+) -> bool {
+    compatible(&marker.version, major)
+        && (!auto_update
+            || marker.manifest_sha1 == release.manifest.sha1
+            || version_key(&marker.version) > version_key(&release.version.name))
 }
 
 /// Installs a runtime component into `runtimes_dir/<component>` and returns it.
 ///
 /// A runtime that is already installed from the same manifest is returned without touching the
 /// network beyond the index, so this is cheap to call before every launch.
-pub async fn install<F>(
+async fn install<F>(
     client: &Client,
     index: &RuntimeIndex,
     component: &str,
+    major: u32,
     runtimes_dir: &Path,
     on_progress: F,
 ) -> Result<JavaRuntime>
@@ -237,7 +308,7 @@ where
 {
     let platform = platform().ok_or(Error::UnsupportedPlatform)?;
     let release =
-        find_release(index, platform, component).ok_or_else(|| Error::JavaUnavailable {
+        find_release(index, platform, component, major).ok_or_else(|| Error::JavaUnavailable {
             component: component.to_owned(),
             platform: platform.to_owned(),
         })?;
@@ -252,12 +323,19 @@ where
         manifest_sha1: release.manifest.sha1.clone(),
     };
 
-    let installed = read_marker(&runtime.home).await;
-    let current = installed.as_ref() == Some(&marker)
-        || (installed.is_some() && !AUTO_UPDATE.load(Ordering::Relaxed));
-    if current && fs::try_exists(runtime.executable()).await.unwrap_or(false) {
+    if let Some(installed) = read_marker(&runtime.home).await
+        && keep_installed(
+            &installed,
+            release,
+            major,
+            AUTO_UPDATE.load(Ordering::Relaxed),
+        )
+        && fs::metadata(runtime.executable())
+            .await
+            .is_ok_and(|meta| meta.is_file())
+    {
         return Ok(JavaRuntime {
-            version: installed.map_or(runtime.version, |installed| installed.version),
+            version: installed.version,
             ..runtime
         });
     }
@@ -281,16 +359,36 @@ pub async fn install_any<F>(
 where
     F: Fn(Progress) + Sync,
 {
+    if !crate::fs::is_plain_name(component) {
+        return Err(Error::JavaUnavailable {
+            component: component.to_owned(),
+            platform: platform().unwrap_or("unknown").to_owned(),
+        });
+    }
+    if !AUTO_UPDATE.load(Ordering::Relaxed) {
+        if let Some(runtime) = installed_runtime(component, major, runtimes_dir).await {
+            return Ok(runtime);
+        }
+        for vendor in VENDORS {
+            if let Some(runtime) =
+                installed_runtime(&vendor.component(major), major, runtimes_dir).await
+            {
+                return Ok(runtime);
+            }
+        }
+    }
     let official = http::official_only(async {
         let index = fetch_index(client, runtimes_dir).await?;
-        install(client, &index, component, runtimes_dir, &on_progress).await
+        install(client, &index, component, major, runtimes_dir, &on_progress).await
     })
     .await;
     if official.is_ok() {
         return official;
     }
     for vendor in VENDORS {
-        if let Some(runtime) = installed_vendor(vendor, major, runtimes_dir).await {
+        if let Some(runtime) =
+            installed_runtime(&vendor.component(major), major, runtimes_dir).await
+        {
             return Ok(runtime);
         }
     }
@@ -302,7 +400,7 @@ where
     }
     http::fallbacks_only(async {
         let index = fetch_index(client, runtimes_dir).await?;
-        install(client, &index, component, runtimes_dir, on_progress).await
+        install(client, &index, component, major, runtimes_dir, on_progress).await
     })
     .await
 }
@@ -332,7 +430,6 @@ impl Vendor {
 
 /// A JRE zip and where to get it.
 struct Archive {
-    name: String,
     version: String,
     sha256: String,
     size: u64,
@@ -344,20 +441,22 @@ async fn latest_temurin(client: &Client, major: u32, arch: &str) -> Result<Optio
         "{ADOPTIUM_API}{major}/hotspot?architecture={arch}&image_type=jre&os=windows&vendor=eclipse"
     );
     let assets: Vec<AdoptiumAsset> = http::get_json(client, &url).await?;
-    Ok(assets.into_iter().next().map(|asset| {
-        let package = asset.binary.package;
-        let mirror = format!(
-            "{ADOPTIUM_MIRROR}{major}/jre/{arch}/windows/{}",
-            package.name
-        );
-        Archive {
-            version: asset.release_name,
-            sha256: package.checksum,
-            size: package.size,
-            urls: vec![package.link, mirror],
-            name: package.name,
-        }
-    }))
+    Ok(assets
+        .into_iter()
+        .find(|asset| compatible(&asset.release_name, major))
+        .map(|asset| {
+            let package = asset.binary.package;
+            let mirror = format!(
+                "{ADOPTIUM_MIRROR}{major}/jre/{arch}/windows/{}",
+                package.name
+            );
+            Archive {
+                version: asset.release_name,
+                sha256: package.checksum,
+                size: package.size,
+                urls: vec![package.link, mirror],
+            }
+        }))
 }
 
 async fn latest_zulu(client: &Client, major: u32, arch: &str) -> Result<Option<Archive>> {
@@ -379,7 +478,6 @@ async fn latest_zulu(client: &Client, major: u32, arch: &str) -> Result<Option<A
         .collect::<Vec<_>>()
         .join(".");
     Ok(Some(Archive {
-        name: details.name,
         version,
         sha256: details.sha256_hash,
         size: details.size,
@@ -401,19 +499,19 @@ where
     let arch = vendor_arch(std::env::consts::OS, std::env::consts::ARCH)
         .ok_or(Error::UnsupportedPlatform)?;
     let _guard = VENDOR_INSTALL.lock().await;
-    if let Some(runtime) = installed_vendor(vendor, major, runtimes_dir).await {
+    if let Some(runtime) = installed_runtime(&vendor.component(major), major, runtimes_dir).await {
         return Ok(runtime);
     }
 
     let component = vendor.component(major);
-    let archive =
-        vendor
-            .latest(client, major, arch)
-            .await?
-            .ok_or_else(|| Error::JavaUnavailable {
-                component: component.clone(),
-                platform: format!("windows-{arch}"),
-            })?;
+    let archive = vendor
+        .latest(client, major, arch)
+        .await?
+        .filter(|archive| compatible(&archive.version, major))
+        .ok_or_else(|| Error::JavaUnavailable {
+            component: component.clone(),
+            platform: format!("windows-{arch}"),
+        })?;
     let runtime = JavaRuntime {
         home: runtimes_dir.join(&component),
         component,
@@ -423,7 +521,11 @@ where
     fs::create_dir_all(runtimes_dir)
         .await
         .map_err(|err| Error::io(runtimes_dir, err))?;
-    let path = runtimes_dir.join(format!("{}.part", archive.name));
+    let staging = tempfile::Builder::new()
+        .prefix(".java-")
+        .tempdir_in(runtimes_dir)
+        .map_err(|err| Error::io(runtimes_dir, err))?;
+    let path = staging.path().join("runtime.zip");
     let mut result = Ok(());
     for url in &archive.urls {
         result = fetch_archive(client, url, &archive, &path, &on_progress).await;
@@ -431,20 +533,15 @@ where
             break;
         }
     }
-    if let Err(err) = result {
-        let _ = fs::remove_file(&path).await;
-        return Err(err);
-    }
+    result?;
 
     let home = runtime.home.clone();
-    let extracted = tokio::task::spawn_blocking({
-        let path = path.clone();
-        move || extract_archive(&path, &home)
+    tokio::task::spawn_blocking(move || {
+        let _staging = staging;
+        extract_archive(&path, &home)
     })
     .await
-    .map_err(|err| Error::io(&path, std::io::Error::other(err)));
-    let _ = fs::remove_file(&path).await;
-    extracted??;
+    .map_err(|err| Error::io(&runtime.home, std::io::Error::other(err)))??;
     let marker = InstallMarker {
         version: archive.version,
         manifest_sha1: archive.sha256,
@@ -454,20 +551,24 @@ where
     Ok(runtime)
 }
 
-/// A build of `vendor` installed earlier. It is used as is: Mojang's runtime takes over again
-/// as soon as it can be downloaded.
-async fn installed_vendor(vendor: Vendor, major: u32, runtimes_dir: &Path) -> Option<JavaRuntime> {
-    let component = vendor.component(major);
-    let home = runtimes_dir.join(&component);
+async fn installed_runtime(
+    component: &str,
+    major: u32,
+    runtimes_dir: &Path,
+) -> Option<JavaRuntime> {
+    let home = runtimes_dir.join(component);
     let marker = read_marker(&home).await?;
+    if !compatible(&marker.version, major) {
+        return None;
+    }
     let runtime = JavaRuntime {
-        component,
+        component: component.to_owned(),
         version: marker.version,
         home,
     };
-    fs::try_exists(runtime.executable())
+    fs::metadata(runtime.executable())
         .await
-        .unwrap_or(false)
+        .is_ok_and(|meta| meta.is_file())
         .then_some(runtime)
 }
 
@@ -522,7 +623,6 @@ where
 
     let actual = download::hex(&hasher.finalize());
     if !actual.eq_ignore_ascii_case(&archive.sha256) {
-        let _ = fs::remove_file(path).await;
         return Err(Error::ChecksumMismatch {
             url: url.to_owned(),
             expected: archive.sha256.clone(),
@@ -711,10 +811,105 @@ mod tests {
     fn finds_latest_release() {
         let index: RuntimeIndex = serde_json::from_str(INDEX).unwrap();
 
-        let release = find_release(&index, "windows-x64", "java-runtime-delta").unwrap();
+        let release = find_release(&index, "windows-x64", "java-runtime-delta", 21).unwrap();
         assert_eq!(release.version.name, "21.0.7");
-        assert!(find_release(&index, "windows-x64", "jre-legacy").is_none());
-        assert!(find_release(&index, "linux", "java-runtime-delta").is_none());
+        assert!(find_release(&index, "windows-x64", "jre-legacy", 21).is_none());
+        assert!(find_release(&index, "linux", "java-runtime-delta", 21).is_none());
+    }
+
+    #[test]
+    fn selects_the_newest_build_in_the_requested_branch() {
+        let mut index: RuntimeIndex = serde_json::from_str(INDEX).unwrap();
+        let platform = "windows-x64";
+        let component = "java-runtime-delta";
+        let components = index.get_mut(platform).unwrap();
+        let template = components[component][0].clone();
+        let release = |name: &str| {
+            let mut item = template.clone();
+            item.version.name = name.into();
+            item
+        };
+        components.insert(
+            component.into(),
+            vec![
+                release("25.0.1"),
+                release("21.0.9"),
+                release("21.0.10"),
+                release("unknown"),
+            ],
+        );
+        components.insert("java-runtime-beta".into(), vec![release("21.0.8")]);
+        components.insert(
+            "java-runtime-delta-snapshot".into(),
+            vec![release("21.0.11")],
+        );
+        components.insert("minecraft-java-exe".into(), vec![release("21.0.12")]);
+        assert_eq!(component_for(&index, platform, 21), Some(component));
+        assert_eq!(
+            find_release(&index, platform, component, 21)
+                .unwrap()
+                .version
+                .name,
+            "21.0.10"
+        );
+        assert!(find_release(&index, platform, component, 17).is_none());
+    }
+
+    #[test]
+    fn pinned_java_must_still_match_the_game_and_updates_never_downgrade() {
+        let index: RuntimeIndex = serde_json::from_str(INDEX).unwrap();
+        let release = find_release(&index, "windows-x64", "java-runtime-delta", 21).unwrap();
+        let marker = |version: &str| InstallMarker {
+            version: version.into(),
+            manifest_sha1: "old".into(),
+        };
+        assert!(keep_installed(&marker("21.0.6"), release, 21, false));
+        assert!(!keep_installed(&marker("17.0.11"), release, 21, false));
+        assert!(!keep_installed(&marker("21.0.6"), release, 21, true));
+        assert!(keep_installed(&marker("21.0.10"), release, 21, true));
+        assert!(version_key("jdk8u512-b09") > version_key("8u51-cacert462b08"));
+        assert_eq!(version_key("1.8.0_512"), version_key("8u512"));
+        assert!(compatible("jdk-21.0.7+6", 21));
+        assert!(!compatible("180.0.1", 18));
+        assert!(!compatible("invalid", 8));
+    }
+
+    #[tokio::test]
+    async fn ignores_an_incompatible_or_missing_vendor_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("temurin-8");
+        let runtime = JavaRuntime {
+            component: "temurin-8".into(),
+            version: "jdk8u512-b09".into(),
+            home,
+        };
+        let bin = runtime.executable();
+        fs::create_dir_all(bin.parent().unwrap()).await.unwrap();
+        write_marker(
+            &runtime.home,
+            &InstallMarker {
+                version: runtime.version,
+                manifest_sha1: "hash".into(),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            installed_runtime("temurin-8", 8, dir.path())
+                .await
+                .is_none()
+        );
+        fs::write(&bin, b"test").await.unwrap();
+        assert!(
+            installed_runtime("temurin-8", 8, dir.path())
+                .await
+                .is_some()
+        );
+        assert!(
+            installed_runtime("temurin-8", 17, dir.path())
+                .await
+                .is_none()
+        );
     }
 
     #[test]

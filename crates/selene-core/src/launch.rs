@@ -1,3 +1,5 @@
+mod options;
+
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs::File;
@@ -8,6 +10,8 @@ use jiff::{civil::date, tz::TimeZone};
 use crate::rules::{self, Environment, Features};
 use crate::version::{Argument, ArgumentValue, VersionInfo};
 use crate::{Error, Result};
+
+pub use options::LaunchRequest;
 
 /// Lets the G1 tuning below, and experimental flags of the player's own, take effect.
 const UNLOCK_EXPERIMENTAL: &str = "-XX:+UnlockExperimentalVMOptions";
@@ -21,7 +25,7 @@ const DEFAULT_JVM_ARGS: &[&str] = &[
     "-XX:G1HeapRegionSize=32M",
 ];
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct LaunchOptions {
     pub java: PathBuf,
     pub game_dir: PathBuf,
@@ -37,6 +41,8 @@ pub struct LaunchOptions {
     pub fullscreen: bool,
     /// A server to join right after the game starts.
     pub server: Option<String>,
+    /// The save folder to open through single-player Quick Play.
+    pub world: Option<String>,
     pub extra_jvm_args: Vec<String>,
 }
 
@@ -48,11 +54,31 @@ pub struct LaunchAccount {
     pub xuid: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct LaunchCommand {
     pub program: PathBuf,
     pub args: Vec<String>,
     pub working_dir: PathBuf,
+}
+
+// The command line can contain session credentials and private JVM properties.
+impl fmt::Debug for LaunchOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LaunchOptions")
+            .field("java", &self.java)
+            .field("game_dir", &self.game_dir)
+            .field("max_memory_mb", &self.max_memory_mb)
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for LaunchCommand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LaunchCommand")
+            .field("program", &self.program)
+            .field("working_dir", &self.working_dir)
+            .finish_non_exhaustive()
+    }
 }
 
 impl fmt::Debug for LaunchAccount {
@@ -69,6 +95,7 @@ impl LaunchOptions {
         Features {
             has_custom_resolution: Some(self.resolution.is_some()),
             has_quick_plays_support: Some(false),
+            is_quick_play_singleplayer: Some(self.world.is_some() && self.server.is_none()),
             is_quick_play_multiplayer: Some(self.server.is_some()),
             ..Features::default()
         }
@@ -273,7 +300,10 @@ fn variables(
         ("launcher_version", env!("CARGO_PKG_VERSION").into()),
         ("resolution_width", width.to_string()),
         ("resolution_height", height.to_string()),
-        ("quickPlaySingleplayer", String::new()),
+        (
+            "quickPlaySingleplayer",
+            options.world.clone().unwrap_or_default(),
+        ),
         (
             "quickPlayMultiplayer",
             options.server.clone().unwrap_or_default(),
@@ -393,6 +423,9 @@ pub fn set_option(game_dir: &Path, key: &str, value: &str) -> Result<()> {
     }
     let mut out = lines.join("\n");
     out.push('\n');
+    if out == text {
+        return Ok(());
+    }
     crate::fs::write_atomic_blocking(&path, out.as_bytes())
 }
 
@@ -559,6 +592,8 @@ mod tests {
                 "--version", "${version_name}",
                 { "rules": [{ "action": "allow", "features": { "has_custom_resolution": true } }],
                   "value": ["--width", "${resolution_width}", "--height", "${resolution_height}"] },
+                { "rules": [{ "action": "allow", "features": { "is_quick_play_singleplayer": true } }],
+                  "value": ["--quickPlaySingleplayer", "${quickPlaySingleplayer}"] },
                 { "rules": [{ "action": "allow", "features": { "is_quick_play_multiplayer": true } }],
                   "value": ["--quickPlayMultiplayer", "${quickPlayMultiplayer}"] }
             ],
@@ -602,6 +637,7 @@ mod tests {
             resolution: None,
             fullscreen: false,
             server: None,
+            world: None,
             extra_jvm_args: Vec::new(),
         }
     }
@@ -626,6 +662,89 @@ mod tests {
         assert_eq!(substitute("${name}!", &variables), "Steve!");
         assert_eq!(substitute("${other}", &variables), "${other}");
         assert_eq!(substitute("a ${name", &variables), "a ${name");
+    }
+
+    #[test]
+    fn command_debug_output_omits_session_arguments() {
+        let version = serde_json::from_str(LEGACY).unwrap();
+        let mut options = options();
+        options.extra_jvm_args.push("-Dprivate=example".into());
+        let launch = build_command(&version, &options);
+        assert!(!format!("{options:?}").contains("-Dprivate"));
+        assert!(
+            launch
+                .args
+                .iter()
+                .any(|arg| arg.contains("token:token:uuid"))
+        );
+        assert!(!format!("{launch:?}").contains("token:token:uuid"));
+    }
+
+    #[tokio::test]
+    async fn uses_instance_overrides_without_applying_bundled_java_flags() {
+        use crate::game::{GameDirs, Installed};
+        use crate::instance::{Instance, Instances};
+        use crate::java::JavaRuntime;
+        use crate::version::JavaVersion;
+
+        let root = tempfile::tempdir().unwrap();
+        let dirs = GameDirs::new(root.path().join("game"));
+        let instances = Instances::new(root.path().join("instances"));
+        let mut instance = instances.create("test", "1.21.10", None).await.unwrap();
+        let mut version: VersionInfo = serde_json::from_str(MODERN).unwrap();
+        version.java_version = Some(JavaVersion {
+            component: "java21".into(),
+            major_version: 21,
+        });
+        let installed = Installed {
+            version,
+            java: JavaRuntime {
+                component: "java21".into(),
+                version: "21".into(),
+                home: dirs.runtimes(),
+            },
+            asset_index: serde_json::from_str(r#"{"objects":{}}"#).unwrap(),
+        };
+        let request = || LaunchRequest {
+            account: options().account,
+            server: Some("example.org".into()),
+            world: Some("missing".into()),
+            resolution: Some((1024, 768)),
+            total_memory_mb: 8192,
+            cores: 4,
+        };
+        let resolve = async |game: &Instance| {
+            LaunchOptions::for_instance(&dirs, &instances, game, &installed, request()).await
+        };
+        let bundled = resolve(&instance).await.unwrap();
+        assert_eq!(bundled.java, installed.java.executable());
+        assert_eq!(bundled.max_memory_mb, 3072);
+        assert_eq!(bundled.world, None);
+        assert!(
+            bundled
+                .extra_jvm_args
+                .iter()
+                .any(|arg| arg.starts_with("-XX:SharedArchiveFile="))
+        );
+
+        let custom = root.path().join("my-java");
+        instance.java_path = Some(custom.clone());
+        assert!(matches!(
+            resolve(&instance).await,
+            Err(Error::JavaNotFound(_))
+        ));
+        std::fs::write(&custom, []).unwrap();
+        instance.max_memory_mb = Some(5120);
+        let manual = resolve(&instance).await.unwrap();
+        assert_eq!(manual.java, custom);
+        assert_eq!(manual.max_memory_mb, 5120);
+        assert_eq!(manual.extra_jvm_args, tuned_jvm_args(5120, 4));
+        instance.auto_java_args = false;
+        instance.java_args = " -Dtest=1   -Dtest2=2 ".into();
+        assert_eq!(
+            resolve(&instance).await.unwrap().extra_jvm_args,
+            ["-Dtest=1", "-Dtest2=2"]
+        );
     }
 
     #[test]
@@ -691,6 +810,27 @@ mod tests {
                 "mc.example.com"
             ]
         );
+    }
+
+    #[test]
+    fn quick_plays_the_selected_world_folder() {
+        let mut options = options();
+        options.world = Some("Мой Мир".into());
+        let args = command(MODERN, &options);
+
+        assert_eq!(
+            &args[args.len() - 2..],
+            ["--quickPlaySingleplayer", "Мой Мир"]
+        );
+    }
+
+    #[test]
+    fn legacy_world_selection_starts_at_the_game_menu() {
+        let mut options = options();
+        let ordinary_start = command(LEGACY, &options);
+        options.world = Some("Island".into());
+
+        assert_eq!(command(LEGACY, &options), ordinary_start);
     }
 
     #[test]

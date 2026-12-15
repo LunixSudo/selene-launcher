@@ -207,6 +207,7 @@
     <ul>
       {#each hits as hit (key(hit))}
         {@const instances = installedOf(hit)}
+        {@const pending = instances.find((item) => item.pack?.installing)}
         <li>
           {#if hit.iconUrl}
             <img src={hit.iconUrl} alt="" loading="lazy">
@@ -230,6 +231,10 @@
           <div class="actions">
             {#if installing[key(hit)]}
               <button type="button" class="install" disabled>{t("modpacks.installing")}</button>
+            {:else if pending}
+              <button type="button" class="install" onclick={() => goto(`/instance/${pending.id}`)}>
+                {t("updates.resumePack")}
+              </button>
             {:else if instances.length > 0}
               <button
                 type="button"

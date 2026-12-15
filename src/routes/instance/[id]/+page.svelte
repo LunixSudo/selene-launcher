@@ -5,7 +5,8 @@
   import CrashNotice from "#lib/components/CrashNotice.svelte";
   import GameConsole from "#lib/components/GameConsole.svelte";
   import InstanceSettings from "#lib/components/InstanceSettings.svelte";
-  import MoonPhase from "#lib/components/MoonPhase.svelte";
+  import LaunchButton from "#lib/components/LaunchButton.svelte";
+  import LaunchTarget from "#lib/components/LaunchTarget.svelte";
   import ReportDialog from "#lib/components/ReportDialog.svelte";
   import ScreenshotGallery from "#lib/components/ScreenshotGallery.svelte";
   import Segmented from "#lib/components/Segmented.svelte";
@@ -19,7 +20,8 @@
   import { UI_ICONS } from "#lib/icons.ts";
   import { LOADER_NAMES } from "#lib/loaders.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
-  import { activity, library, loadInstances, play, stop } from "#lib/state/instances.svelte.ts";
+  import { DataPackWorlds } from "#lib/state/data-pack-worlds.svelte.ts";
+  import { library, loadInstances } from "#lib/state/instances.svelte.ts";
   import { tooltip } from "#lib/tooltip.ts";
   import { page } from "$app/state";
 
@@ -28,7 +30,7 @@
   let chosenTab = $state<Tab | null>(null);
   let refresh = $state(0);
   let chosenKind = $state<ContentKind>("mod");
-  let world = $state<string | null>(null);
+  let playWorld = $state("");
   let sharing = $state(false);
   let reporting = $state(false);
   let recheck = $state(0);
@@ -37,8 +39,6 @@
   const instance = $derived(library.instances.find((entry) => entry.id === page.params.id));
   const launch = $derived(instance ? library.launches[instance.id] : undefined);
   const running = $derived(launch?.status === "running");
-  const stopping = $derived(launch?.status === "running" && launch.stopping === true);
-  const busy = $derived(instance && !running ? activity(instance.id) : null);
   const COMMON_TABS: Tab[] = ["worlds", "servers", "screenshots", "settings", "logs"];
 
   const tabs: Tab[] = ["content", "catalog", ...COMMON_TABS];
@@ -53,6 +53,11 @@
   );
   const crash = $derived(instance ? library.crashes[instance.id] : undefined);
   const tab = $derived(chosenTab ?? tabs[0]);
+  const worlds = $derived(new DataPackWorlds(page.params.id ?? ""));
+  const pickingWorld = $derived(kind === "dataPack" && (tab === "content" || tab === "catalog"));
+  $effect(() => {
+    if (pickingWorld) return worlds.connect();
+  });
 
   $effect(() => {
     if (!library.loaded) {
@@ -91,7 +96,7 @@
           type="button"
           class="round"
           class:checking
-          disabled={checking}
+          disabled={checking || !!instance.pack?.installing || !!library.updatingPacks[instance.id]}
           aria-label={t("updates.check")}
           {@attach tooltip(t("updates.check"))}
           onclick={() => recheck++}
@@ -118,29 +123,10 @@
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.share} /></svg>
         </button>
-        <button
-          type="button"
-          class="play"
-          class:running
-          disabled={(busy !== null && !busy.background) || stopping}
-          style:--progress={busy ? `${busy.percent}%` : "0%"}
-          onclick={() => (running ? stop(instance.id) : play(instance.id))}
-        >
-          {#if busy && !busy.background}
-            <MoonPhase percent={busy.percent} />
-          {:else}
-            <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true">
-              <path d={running ? UI_ICONS.stop : UI_ICONS.play} />
-            </svg>
-          {/if}
-          <span>
-            {#if running}
-              {stopping ? t("instances.stopping") : t("instances.stop")}
-            {:else}
-              {busy?.label ?? t("instances.play")}
-            {/if}
-          </span>
-        </button>
+        <LaunchButton {instance} {launch} variant="detail" world={playWorld} />
+        {#if !instance.pack?.installing}
+          <LaunchTarget {instance} {running} bind:value={playWorld} />
+        {/if}
       </div>
     </header>
 
@@ -189,9 +175,9 @@
               />
             </div>
             {#if kind === "dataPack"}
-              <WorldPicker instanceId={instance.id} bind:value={world} />
-              {#if world}
-                <ContentList instanceId={instance.id} {kind} {world} {refresh} />
+              <WorldPicker {worlds} />
+              {#if worlds.folder}
+                <ContentList instanceId={instance.id} {kind} world={worlds.folder} {refresh} />
               {/if}
             {:else}
               <ContentList instanceId={instance.id} {kind} {refresh} />
@@ -210,7 +196,7 @@
             instanceId={instance.id}
             {kinds}
             bind:kind={chosenKind}
-            bind:world
+            {worlds}
             oninstall={() => refresh++}
           />
         {:else if tab === "worlds"}
@@ -299,10 +285,12 @@
 
   .actions {
     display: flex;
-    flex: none;
+    flex-wrap: wrap;
     align-items: center;
     gap: 10px;
+    max-width: 100%;
     margin-left: auto;
+    --target-height: 46px;
     white-space: nowrap;
   }
 
@@ -354,69 +342,6 @@
     to {
       transform: rotate(360deg);
     }
-  }
-
-  .play {
-    position: relative;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 9px;
-    min-width: 172px;
-    height: 46px;
-    padding: 0 28px;
-    overflow: hidden;
-    border: none;
-    border-radius: 999px;
-    background: var(--accent);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.22),
-      0 10px 24px -10px color-mix(in srgb, var(--accent) 80%, transparent);
-    color: var(--accent-text);
-    font-size: 15.5px;
-    font-weight: 800;
-    transition:
-      filter 150ms var(--ease),
-      transform 260ms var(--spring);
-  }
-
-  .play::before {
-    position: absolute;
-    inset: 0;
-    width: var(--progress);
-    background: rgb(255 255 255 / 0.2);
-    transition: width 200ms var(--ease);
-    content: "";
-  }
-
-  .play > :global(*) {
-    position: relative;
-  }
-
-  .play .glyph {
-    width: 15px;
-    height: 15px;
-    fill: currentColor;
-  }
-
-  .play:hover:not(:disabled) {
-    filter: brightness(1.08);
-  }
-
-  .play:active:not(:disabled) {
-    transform: scale(0.97);
-  }
-
-  .play:disabled {
-    cursor: default;
-  }
-
-  .play.running {
-    background: var(--danger);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.2),
-      0 10px 24px -12px var(--danger);
-    color: #ffffff;
   }
 
   .tabs {

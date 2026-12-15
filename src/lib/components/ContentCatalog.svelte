@@ -1,20 +1,12 @@
 <script lang="ts">
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import {
-    api,
-    type CatalogHit,
-    type CatalogItem,
-    type CatalogSort,
-    type CategoryTag,
-    type ContentKind,
-    type InstallPreview,
-    type ManualDownload,
-    type Source,
-  } from "#lib/api.ts";
+  import type { CatalogHit, CatalogSort, ContentKind, Source } from "#lib/api.ts";
   import { categoryName } from "#lib/categories.ts";
-  import { describeError } from "#lib/errors.ts";
   import { locale, t } from "#lib/i18n/index.svelte.ts";
   import { nearEnd } from "#lib/near-end.ts";
+  import { CatalogActions, IRIS } from "#lib/state/catalog-actions.svelte.ts";
+  import { CatalogSearch, projectKey } from "#lib/state/catalog-search.svelte.ts";
+  import type { DataPackWorlds } from "#lib/state/data-pack-worlds.svelte.ts";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import InstallPreviewDialog from "./InstallPreviewDialog.svelte";
   import ProjectDialog from "./ProjectDialog.svelte";
@@ -26,57 +18,26 @@
     instanceId,
     kinds,
     kind: chosenKind = $bindable("mod"),
-    world = $bindable(null),
+    worlds,
     oninstall,
   }: {
     instanceId: string;
     kinds: ContentKind[];
     kind?: ContentKind;
-    world?: string | null;
+    worlds: DataPackWorlds;
     oninstall: () => void;
   } = $props();
 
-  const SEARCH_DELAY_MS = 300;
   const SOURCE_NAMES: Record<Source, string> = { modrinth: "Modrinth", curseforge: "CurseForge" };
   const SOURCES = (Object.keys(SOURCE_NAMES) as Source[]).map((value) => ({
     value,
     label: SOURCE_NAMES[value],
   }));
   const SORTS: CatalogSort[] = ["relevance", "downloads", "newest", "updated"];
-  const IRIS: CatalogHit = {
-    source: "modrinth",
-    id: "YL57xq9U",
-    title: "Iris Shaders",
-    description: "",
-    author: "",
-    iconUrl: null,
-    downloads: 0,
-    pageUrl: "",
-  };
 
-  let source = $state<Source>(loadSource());
-  let chosenCategories = $state<string[]>([]);
-  let sort = $state<CatalogSort>("relevance");
-  let categories = $state.raw<CategoryTag[]>([]);
-  let shownHit = $state<CatalogHit | null>(null);
+  const search = new CatalogSearch();
+  let shownHit = $state.raw<CatalogHit | null>(null);
   let showing = $state(false);
-  let hasIris = $state(true);
-  let query = $state("");
-  let hits = $state.raw<CatalogHit[]>([]);
-  let page = $state(0);
-  let hasMore = $state(false);
-  let loading = $state(false);
-  let error = $state<string | null>(null);
-  let manual = $state.raw<ManualDownload[]>([]);
-  let installing = $state<Record<string, "busy" | "done">>({});
-  let installed = $state(new Map<string, string>());
-  let removing = $state<CatalogHit | null>(null);
-  let confirmingRemove = $state(false);
-  let pending = $state.raw<CatalogHit[]>([]);
-  let pendingKind: ContentKind = "mod";
-  let preview = $state<InstallPreview | null>(null);
-  let confirming = $state(false);
-
   const kind = $derived(kinds.includes(chosenKind) ? chosenKind : kinds[0]);
   const kindOptions = $derived(
     kinds.map((value) => ({ value, label: t(`content.kinds.${value}`) })),
@@ -85,228 +46,27 @@
     SORTS.map((value) => ({ value, label: t(`content.sorts.${value}`) })),
   );
   const categoryOptions = $derived(
-    categories.map((tag) => ({ value: tag.id, label: categoryName(tag.name) })),
+    search.categories.map((tag) => ({ value: tag.id, label: categoryName(tag.name) })),
   );
 
+  const world = $derived(kind === "dataPack" ? worlds.folder : null);
+  const actions = $derived(
+    new CatalogActions(instanceId, kind, world, () => oninstall(), search.source),
+  );
+  const error = $derived(actions.error || search.error);
+  const numberFormat = $derived(new Intl.NumberFormat(locale(), { notation: "compact" }));
+
+  $effect(() => search.loadCategories(kind));
+  $effect(() => search.schedule(instanceId, kind));
   $effect(() => {
-    let stale = false;
-    chosenCategories = [];
-    categories = [];
-    api
-      .catalogCategories(kind, source)
-      .then((tags) => {
-        // Switching back and forth quickly must not end on the other source's list.
-        if (!stale) {
-          categories = tags;
-        }
-      })
-      .catch(() => {});
-    return () => {
-      stale = true;
-    };
+    const current = actions;
+    void current.refresh();
+    return () => current.dispose();
   });
-
-  $effect(() => {
-    const request = { text: query, from: source, kind, categories: chosenCategories, sort };
-    const timer = setTimeout(() => void search(request, 0), SEARCH_DELAY_MS);
-    return () => clearTimeout(timer);
-  });
-
-  $effect(() => {
-    void loadInstalled(instanceId, kind, world);
-  });
-
-  $effect(() => {
-    try {
-      localStorage.setItem("catalog-source", source);
-    } catch {
-      // Not remembering the choice is fine.
-    }
-  });
-
-  function loadSource(): Source {
-    try {
-      const saved = localStorage.getItem("catalog-source");
-      if (saved === "modrinth" || saved === "curseforge") {
-        return saved;
-      }
-    } catch {
-      // Fall back to Modrinth.
-    }
-    return "modrinth";
-  }
-
-  let installedLoads = 0;
-
-  async function loadInstalled(id: string, current: ContentKind, place: string | null) {
-    const load = ++installedLoads;
-    installed = new Map();
-    if (current === "dataPack" && !place) {
-      return;
-    }
-    try {
-      const found = await api.installedProjects(id, current, worldFor(current, place));
-      const iris =
-        current === "shaderPack" &&
-        `modrinth:${IRIS.id}` in (await api.installedProjects(id, "mod", null));
-      // An older load that finishes late must not show another tab's projects.
-      if (load !== installedLoads) {
-        return;
-      }
-      installed = new Map(Object.entries(found));
-      if (current === "shaderPack") {
-        hasIris = iris;
-      }
-    } catch {
-      // Without it every entry just offers to install.
-    }
-  }
-
-  function worldFor(target: ContentKind, place = world): string | null {
-    return target === "dataPack" ? place : null;
-  }
-
-  function askRemove(hit: CatalogHit) {
-    removing = hit;
-    confirmingRemove = true;
-  }
-
-  async function remove(hit: CatalogHit) {
-    const fileName = installed.get(key(hit));
-    if (fileName) {
-      await api.removeContent(instanceId, kind, worldFor(kind), fileName);
-    }
-    delete installing[key(hit)];
-    oninstall();
-    await loadInstalled(instanceId, kind, world);
-  }
-
-  function status(hit: CatalogHit): "busy" | "done" | undefined {
-    return installing[key(hit)] ?? (installed.has(key(hit)) ? "done" : undefined);
-  }
-
-  function key(hit: CatalogHit): string {
-    return `${hit.source}:${hit.id}`;
-  }
-
-  interface Request {
-    text: string;
-    from: Source;
-    kind: ContentKind;
-    categories: string[];
-    sort: CatalogSort;
-  }
-
-  let lastRequest: Request | null = null;
-
-  async function search(request: Request, next: number) {
-    lastRequest = request;
-    loading = true;
-    error = null;
-    try {
-      const results = await api.searchCatalog(
-        instanceId,
-        request.kind,
-        request.from,
-        request.text,
-        $state.snapshot(request.categories),
-        request.sort,
-        next,
-      );
-      if (request !== lastRequest) {
-        return;
-      }
-      if (next === 0) {
-        hits = results.hits;
-      } else {
-        // A project published between pages shifts the rest down by one.
-        const shown = new Set(hits.map(key));
-        hits = [...hits, ...results.hits.filter((hit) => !shown.has(key(hit)))];
-      }
-      hasMore = results.hasMore;
-      page = next;
-    } catch (err) {
-      if (request === lastRequest) {
-        error = describeError(err);
-      }
-    } finally {
-      if (request === lastRequest) {
-        loading = false;
-      }
-    }
-  }
-
-  // Shows what will be downloaded when dependencies or manual downloads come along,
-  // otherwise installs straight away.
-  async function requestInstall(picked: CatalogHit[], target = kind) {
-    if (picked.length === 0) {
-      return;
-    }
-    pending = picked;
-    pendingKind = target;
-    setStatus(picked, "busy");
-    error = null;
-    try {
-      const plan = await api.previewInstall(instanceId, target, worldFor(target), items(picked));
-      const onlyPicked = plan.mods.every((planned) => planned.requested);
-      if (onlyPicked && plan.manual.length === 0) {
-        await install();
-      } else {
-        preview = plan;
-        confirming = true;
-      }
-    } catch (err) {
-      setStatus(picked, undefined);
-      error = describeError(err);
-    }
-  }
-
-  async function install() {
-    const picked = pending;
-    setStatus(picked, "busy");
-    try {
-      const result = await api.installContent(
-        instanceId,
-        pendingKind,
-        worldFor(pendingKind),
-        items(picked),
-      );
-      manual = result.manual;
-      setStatus(picked, "done");
-      oninstall();
-      void loadInstalled(instanceId, kind, world);
-    } catch (err) {
-      setStatus(picked, undefined);
-      error = describeError(err);
-    }
-  }
-
-  function cancelInstall() {
-    setStatus(pending, undefined);
-    pending = [];
-  }
-
-  function items(picked: CatalogHit[]): CatalogItem[] {
-    return picked.map((hit) => ({ source: hit.source, id: hit.id }));
-  }
-
-  function setStatus(picked: CatalogHit[], value: "busy" | "done" | undefined) {
-    for (const hit of picked) {
-      if (value) {
-        installing[key(hit)] = value;
-      } else {
-        delete installing[key(hit)];
-      }
-    }
-  }
 
   function showProject(hit: CatalogHit) {
     shownHit = hit;
     showing = true;
-  }
-
-  function compact(count: number): string {
-    return new Intl.NumberFormat(locale(), { notation: "compact" }).format(count);
   }
 </script>
 
@@ -322,7 +82,7 @@
 {/if}
 
 {#if kind === "dataPack"}
-  <WorldPicker {instanceId} bind:value={world} />
+  <WorldPicker {worlds} />
 {/if}
 
 <div class="search-bar">
@@ -330,11 +90,11 @@
     class="search"
     type="search"
     data-search
-    bind:value={query}
+    bind:value={search.query}
     placeholder={t("catalog.search")}
   >
   <Segmented
-    bind:value={source}
+    bind:value={search.source}
     options={SOURCES}
     name="catalog-source"
     label={t("instance.source")}
@@ -345,25 +105,38 @@
   <div class="filter">
     <Select
       multiple
-      bind:value={chosenCategories}
+      bind:value={search.selected}
       options={categoryOptions}
       placeholder={t("content.allCategories")}
     />
   </div>
   <div class="filter">
-    <Select bind:value={sort} options={sortOptions} />
+    <Select bind:value={search.sort} options={sortOptions} />
   </div>
 </div>
 
-{#if kind === "shaderPack" && !hasIris}
+{#if actions.snapshotError}
+  <div class="manual iris" role="alert">
+    <p>{t("content.installedFailed")} {actions.snapshotError}</p>
+    <button type="button" class="pill-button" onclick={() => actions.readInstalled()}>
+      {t("account.retry")}
+    </button>
+  </div>
+{:else if actions.irisError}
+  <div class="manual iris" role="alert">
+    <p>Iris · {actions.irisError}</p>
+    <button type="button" class="pill-button" onclick={() => actions.checkIris()}>
+      {t("account.retry")}
+    </button>
+  </div>
+{:else if actions.hasIris === false}
   <div class="manual iris" role="alert">
     <p>{t("content.needIris")}</p>
     <button
       type="button"
       class="add"
-      disabled={status(IRIS) !== undefined}
-      onclick={() =>
-        requestInstall([IRIS], "mod").then(() => loadInstalled(instanceId, kind, world))}
+      disabled={!actions.canChange}
+      onclick={() => actions.requestInstall(IRIS, "mod")}
     >
       {t("content.addIris")}
     </button>
@@ -374,10 +147,10 @@
   <p class="error" role="alert">{error}</p>
 {/if}
 
-{#if manual.length > 0}
+{#if actions.manual.length > 0}
   <div class="manual" role="alert">
     <p>{t("instance.manualDownload")}</p>
-    {#each manual as download (download.url)}
+    {#each actions.manual as download (download.url)}
       <button type="button" class="link" onclick={() => openUrl(download.url)}>
         {download.title}
       </button>
@@ -385,12 +158,13 @@
   </div>
 {/if}
 
-{#if !loading && hits.length === 0 && !error}
+{#if !search.loading && search.hits.length === 0 && !error}
   <p class="muted center">{t("instance.nothingFound")}</p>
 {/if}
 
 <ul>
-  {#each hits as hit (key(hit))}
+  {#each search.hits as hit (projectKey(hit))}
+    {@const status = actions.status(hit)}
     <li>
       {#if hit.iconUrl}
         <img src={hit.iconUrl} alt="" loading="lazy">
@@ -406,7 +180,7 @@
         </span>
         <span class="description">{hit.description}</span>
         <span class="muted">
-          {t("instance.downloads", { count: compact(hit.downloads) })}
+          {t("instance.downloads", { count: numberFormat.format(hit.downloads) })}
           ·
           <button type="button" class="link source" onclick={() => openUrl(hit.pageUrl)}>
             {t("instance.openPage")}
@@ -415,16 +189,20 @@
       </div>
       <button
         type="button"
-        class="add"
-        class:done={status(hit) === "done"}
-        disabled={status(hit) === "busy" || (kind === "dataPack" && !world)}
-        onclick={() => (status(hit) === "done" ? askRemove(hit) : requestInstall([hit]))}
+        class={["add", { done: status === "done" }]}
+        disabled={!actions.canChange}
+        onclick={() => (status === "done" ? actions.askRemove(hit) : actions.requestInstall(hit))}
       >
-        {#if status(hit) === "busy"}
+        {#if status === "busy"}
           {t("instance.adding")}
-        {:else if status(hit) === "done"}
+        {:else if status === "done"}
           <span class="installed-label">{t("instance.added")}</span>
           <span class="remove-label">{t("catalog.remove")}</span>
+        {:else if !actions.canChange &&
+          !actions.pending &&
+          !actions.snapshotError &&
+          (kind !== "dataPack" || world)}
+          {t("instance.loadingMore")}
         {:else}
           {t("instance.add")}
         {/if}
@@ -433,27 +211,24 @@
   {/each}
 </ul>
 
-{#if hasMore}
-  {#key hits.length}
-    <div
-      class="more"
-      {@attach nearEnd(() => !loading && lastRequest && search(lastRequest, page + 1))}
-    >
-      {#if loading}
+{#if search.hasMore}
+  {#key search.hits.length}
+    <div class="more" {@attach nearEnd(() => void search.more())}>
+      {#if search.loading}
         {t("instance.loadingMore")}
       {/if}
     </div>
   {/key}
 {/if}
 
-{#if removing}
-  {@const hit = removing}
+{#if actions.removing}
+  {@const hit = actions.removing}
   <ConfirmDialog
-    bind:open={confirmingRemove}
+    bind:open={actions.confirmingRemove}
     title={t("catalog.removeTitle", { name: hit.title })}
     message={t(`catalog.removeMessage.${kind}`)}
     confirmLabel={t("catalog.remove")}
-    onconfirm={() => remove(hit)}
+    onconfirm={() => actions.remove(hit)}
   />
 {/if}
 
@@ -463,15 +238,16 @@
     {instanceId}
     {kind}
     project={{ source: shownHit.source, id: shownHit.id }}
+    fallbackTitle={shownHit.title}
   />
 {/if}
 
-{#if preview}
+{#if actions.preview}
   <InstallPreviewDialog
-    {preview}
-    bind:open={confirming}
-    onconfirm={install}
-    oncancel={cancelInstall}
+    preview={actions.preview}
+    bind:open={actions.confirming}
+    onconfirm={() => void actions.install()}
+    oncancel={() => actions.cancelInstall()}
   />
 {/if}
 

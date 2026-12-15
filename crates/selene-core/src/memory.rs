@@ -1,5 +1,16 @@
+use std::path::Path;
+
+use crate::{Result, mods};
+
 pub const MIN_MB: u64 = 1024;
 const SYSTEM_RESERVE_MB: u64 = 2048;
+
+pub async fn for_game(game_dir: &Path, total_mb: u64) -> Result<u32> {
+    Ok(recommended_mb(
+        total_mb,
+        mods::enabled_count(game_dir).await?,
+    ))
+}
 
 /// Memory to give the game when the player has not picked an amount.
 ///

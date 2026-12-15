@@ -15,14 +15,18 @@ use tokio::sync::oneshot;
 
 use crate::error::{CommandError, CommandResult};
 
-/// Name the refresh tokens are filed under in the OS credential store.
+/// The service used for Microsoft refresh tokens in the OS credential store.
 const KEYRING_SERVICE: &str = "io.github.lunixsudo.selene";
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// Sessions this close to expiring are renewed before launch so the game never gets a stale one.
 const EXPIRY_MARGIN: Duration = Duration::from_secs(5 * 60);
 
-/// What the launcher remembers about an account on disk. Tokens never go here: the
-/// Microsoft refresh token lives in the credential store and game sessions only in memory.
+fn expired() -> CommandError {
+    selene_core::Error::from(AuthError::SessionExpired).into()
+}
+
+/// The account list contains display data. Renewal credentials stay in the system
+/// credential store and game sessions live in memory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Account {
@@ -69,34 +73,41 @@ impl Accounts {
         lock(&self.list).clone()
     }
 
-    /// Runs the browser sign-in. `open` shows the Microsoft page to the user.
     pub async fn sign_in(
         &self,
         client: &Client,
         open: impl FnOnce(&str) -> CommandResult<()>,
     ) -> CommandResult<Account> {
-        let request = LoginRequest::start().await?;
         let (cancel, cancelled) = oneshot::channel();
         if let Some(previous) = lock(&self.cancel_sign_in).replace(cancel) {
             let _ = previous.send(());
         }
-        open(request.url.as_str())?;
-
-        let tokens = tokio::select! {
-            tokens = tokio::time::timeout(SIGN_IN_TIMEOUT, request.finish(client)) => {
-                tokens.map_err(|_| CommandError::SignInCancelled)??
-            }
-            _ = cancelled => return Err(CommandError::SignInCancelled),
+        self.unnamed.lock().await.take();
+        let verify = async {
+            let request = LoginRequest::start().await?;
+            open(request.url.as_str())?;
+            let login = request.finish(client).await?;
+            let token = auth::minecraft_token(client, &login.access_token).await?;
+            let profile = match auth::fetch_profile(client, &token.access_token).await {
+                Err(selene_core::Error::Auth(AuthError::GameNotOwned))
+                    if names::owns_game(client, &token.access_token).await? =>
+                {
+                    None
+                }
+                result => Some(result?),
+            };
+            Ok::<_, CommandError>((login, token, profile))
         };
-        let token = auth::minecraft_token(client, &tokens.access_token).await?;
-        let profile = match auth::fetch_profile(client, &token.access_token).await {
-            Err(selene_core::Error::Auth(AuthError::GameNotOwned))
-                if names::owns_game(client, &token.access_token).await? =>
-            {
-                *self.unnamed.lock().await = Some((tokens, token));
-                return Err(CommandError::NeedsPlayerName);
+        let (tokens, token, profile) = tokio::select! {
+            biased;
+            _ = cancelled => return Err(CommandError::SignInCancelled),
+            result = tokio::time::timeout(SIGN_IN_TIMEOUT, verify) => {
+                result.map_err(|_| CommandError::SignInCancelled)??
             }
-            result => result?,
+        };
+        let Some(profile) = profile else {
+            *self.unnamed.lock().await = Some((tokens, token));
+            return Err(CommandError::NeedsPlayerName);
         };
         self.finish_sign_in(&tokens, token, profile).await
     }
@@ -156,37 +167,38 @@ impl Accounts {
             skin: active_skin(&session.profile),
         };
 
+        let mut sessions = self.sessions.lock().await;
         store_refresh_token(&account.id, tokens)?;
-        self.sessions
-            .lock()
-            .await
-            .insert(account.id.clone(), session);
         self.update(|list| {
             list.accounts.retain(|known| known.id != account.id);
             list.accounts.push(account.clone());
             list.active = Some(account.id.clone());
         })?;
+        sessions.insert(account.id.clone(), session);
         Ok(account)
     }
 
-    pub fn cancel_sign_in(&self) {
+    pub async fn cancel_sign_in(&self) {
         if let Some(cancel) = lock(&self.cancel_sign_in).take() {
             let _ = cancel.send(());
         }
+        self.unnamed.lock().await.take();
     }
 
     pub async fn sign_out(&self, id: &str) -> CommandResult<()> {
+        let mut sessions = self.sessions.lock().await;
         match credential(id)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => {}
             Err(err) => return Err(err.into()),
         }
-        self.sessions.lock().await.remove(id);
+        sessions.remove(id);
         self.update(|list| {
             list.accounts.retain(|account| account.id != id);
             if list.active.as_deref() == Some(id) {
                 list.active = list.accounts.first().map(|account| account.id.clone());
             }
-        })
+        })?;
+        Ok(())
     }
 
     pub fn set_active(&self, id: &str) -> CommandResult<()> {
@@ -247,6 +259,9 @@ impl Accounts {
             // Microsoft rotates refresh tokens, so the new one replaces the old right away.
             store_refresh_token(&id, &tokens)?;
             let session = auth::minecraft_login(client, &tokens.access_token).await?;
+            if session.profile.id != id {
+                return Err(expired());
+            }
             self.remember(&session.profile)?;
             sessions.insert(id.clone(), session);
         }
@@ -297,7 +312,7 @@ fn active_skin(profile: &Profile) -> Option<String> {
         .map(|skin| skin.url.clone())
 }
 
-/// Takes the sign-in tokens of every saved account out of the credential store. The
+/// Removes the saved renewal credentials from the system credential store. The
 /// uninstaller asks for it when the player deletes everything, since the store outlives it.
 pub fn forget_all(path: &Path) {
     let Some(list) = std::fs::read(path)
@@ -320,12 +335,19 @@ fn credential(id: &str) -> CommandResult<Entry> {
 /// A credential that went missing, for example cleared in Windows Credential Manager, asks
 /// for a new sign-in instead of reading as a failure of the credential store itself.
 fn saved_refresh_token(id: &str) -> CommandResult<String> {
-    let expired = || CommandError::from(selene_core::Error::from(AuthError::SessionExpired));
     let secret = match credential(id)?.get_secret() {
         Ok(secret) => secret,
         Err(keyring::Error::NoEntry) => return Err(expired()),
         Err(err) => return Err(err.into()),
     };
+    decode_refresh_token(secret)
+}
+
+fn decode_refresh_token(secret: Vec<u8>) -> CommandResult<String> {
+    // A previous preview stored Windows broker references with a NUL prefix.
+    if secret.is_empty() || secret.contains(&0) {
+        return Err(expired());
+    }
     String::from_utf8(secret).map_err(|_| expired())
 }
 
@@ -358,4 +380,17 @@ fn dev_account() -> Option<LaunchAccount> {
 #[cfg(not(debug_assertions))]
 fn dev_account() -> Option<LaunchAccount> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn browser_tokens_remain_usable_and_old_broker_references_require_sign_in() {
+        assert_eq!(
+            super::decode_refresh_token(b"refresh".to_vec()).unwrap(),
+            "refresh"
+        );
+        assert!(super::decode_refresh_token(b"\0WAM\0id".to_vec()).is_err());
+        assert!(super::decode_refresh_token(Vec::new()).is_err());
+    }
 }

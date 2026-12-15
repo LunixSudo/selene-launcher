@@ -1,0 +1,193 @@
+<script lang="ts">
+  import type { Instance } from "#lib/api.ts";
+  import { t } from "#lib/i18n/index.svelte.ts";
+  import { UI_ICONS } from "#lib/icons.ts";
+  import {
+    activity,
+    type LaunchState,
+    play,
+    resumePack,
+    stop,
+  } from "#lib/state/instances.svelte.ts";
+  import MoonPhase from "./MoonPhase.svelte";
+
+  let {
+    instance,
+    launch,
+    variant,
+    world = "",
+  }: {
+    instance: Instance;
+    launch: LaunchState | undefined;
+    variant: "card" | "wide" | "row" | "detail";
+    world?: string;
+  } = $props();
+
+  const id = $derived(instance.id);
+  const running = $derived(launch?.status === "running");
+  const pending = $derived(!running && instance.pack?.installing);
+  const stopping = $derived(launch?.status === "running" && launch.stopping === true);
+  const busy = $derived(running ? null : activity(id));
+</script>
+
+<button
+  type="button"
+  class="play"
+  class:running
+  class:loading={!!busy}
+  data-variant={variant}
+  disabled={stopping || (busy !== null && !busy.background)}
+  style:--progress={`${busy?.percent ?? 0}%`}
+  onclick={() =>
+    pending ? resumePack(instance) : running ? stop(id) : play(id, null, world || null)}
+>
+  {#if busy && !busy.background}
+    <MoonPhase percent={busy.percent} />
+  {:else if pending}
+    <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M20 6v5h-5M20 11a8 8 0 1 0-2 6" fill="none" />
+    </svg>
+  {:else}
+    <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true">
+      <path d={running ? UI_ICONS.stop : UI_ICONS.play} />
+    </svg>
+  {/if}
+  <span>
+    {#if running}
+      {stopping ? t("instances.stopping") : t("instances.stop")}
+    {:else}
+      {busy?.label ?? t(pending ? "updates.resumePack" : "instances.play")}
+    {/if}
+  </span>
+</button>
+
+<style>
+  .play {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 18px;
+    overflow: hidden;
+    border: none;
+    border-radius: 14px;
+    background: var(--accent);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.22),
+      0 8px 20px -10px color-mix(in srgb, var(--accent) 75%, transparent);
+    color: var(--accent-text);
+    font-size: 14.5px;
+    font-weight: 800;
+    transition:
+      filter 150ms var(--ease),
+      transform 260ms var(--spring);
+  }
+
+  .play::before {
+    position: absolute;
+    inset: 0;
+    width: var(--progress);
+    background: rgb(255 255 255 / 0.2);
+    transition: width 200ms var(--ease);
+    content: "";
+  }
+
+  .play > :global(*) {
+    position: relative;
+  }
+
+  .glyph {
+    width: 14px;
+    height: 14px;
+    fill: currentColor;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .play:not([data-variant="detail"]) {
+    z-index: 1;
+    flex: none;
+  }
+
+  .play[data-variant="card"] {
+    margin: 14px;
+  }
+
+  .play:not([data-variant="detail"]) span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .play:disabled {
+    cursor: default;
+  }
+
+  .play.running {
+    background: var(--surface-hover);
+    box-shadow: inset 0 0 0 1px var(--border);
+    color: var(--text);
+  }
+
+  .play[data-variant="row"] {
+    width: 150px;
+    height: 36px;
+    padding: 0 16px;
+    border-radius: 999px;
+    font-size: 14px;
+  }
+
+  .play[data-variant="wide"] {
+    min-width: 0;
+    max-width: 200px;
+    height: 42px;
+    padding: 0 28px;
+    border-radius: 999px;
+    font-size: 15.5px;
+    flex: 1 1 auto;
+  }
+
+  .play[data-variant="wide"].running {
+    background: rgb(255 255 255 / 0.16);
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.25);
+    color: #ffffff;
+  }
+
+  .play[data-variant="detail"] {
+    gap: 9px;
+    min-width: 172px;
+    height: 46px;
+    padding: 0 28px;
+    border-radius: 999px;
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.22),
+      0 10px 24px -10px color-mix(in srgb, var(--accent) 80%, transparent);
+    font-size: 15.5px;
+  }
+
+  [data-variant="detail"] .glyph {
+    width: 15px;
+    height: 15px;
+  }
+
+  .play[data-variant="detail"].running {
+    background: var(--danger);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.2),
+      0 10px 24px -12px var(--danger);
+    color: #ffffff;
+  }
+
+  .play:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
+
+  .play:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+</style>

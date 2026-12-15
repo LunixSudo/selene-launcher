@@ -64,6 +64,7 @@
 
   function close(value: boolean) {
     if (!value) {
+      if (creating && !saving) void api.cancelSignIn();
       session.naming = null;
     }
   }

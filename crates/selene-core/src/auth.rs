@@ -171,8 +171,8 @@ impl LoginRequest {
             .map_err(|err| Error::io("127.0.0.1", err))?
             .port();
         let redirect_uri = format!("http://localhost:{port}");
-        let verifier = random_token();
-        let state = random_token();
+        let verifier = random_token()?;
+        let state = random_token()?;
 
         let url = Url::parse_with_params(
             AUTHORIZE_URL,
@@ -186,8 +186,7 @@ impl LoginRequest {
                 ("state", &state),
                 ("prompt", "select_account"),
             ],
-        )
-        .expect("authorize url is valid");
+        )?;
 
         Ok(Self {
             url,
@@ -549,10 +548,10 @@ fn pkce_challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
 
-fn random_token() -> String {
+fn random_token() -> Result<String> {
     let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).expect("system random generator is available");
-    URL_SAFE_NO_PAD.encode(bytes)
+    getrandom::fill(&mut bytes).map_err(Error::Random)?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
 fn expires_at(expires_in: u64) -> SystemTime {
@@ -584,9 +583,11 @@ mod tests {
     }
 
     #[test]
-    fn random_tokens_differ() {
-        assert_ne!(random_token(), random_token());
-        assert_eq!(random_token().len(), 43);
+    fn random_tokens_differ() -> Result<()> {
+        let token = random_token()?;
+        assert_ne!(token, random_token()?);
+        assert_eq!(token.len(), 43);
+        Ok(())
     }
 
     #[test]

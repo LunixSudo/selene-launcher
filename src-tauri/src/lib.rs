@@ -7,6 +7,8 @@ mod error;
 mod game_window;
 mod gpu;
 mod hardware;
+mod local_servers;
+mod server_workspace;
 mod state;
 mod watch;
 
@@ -56,6 +58,29 @@ pub fn run() {
         .on_page_load(|webview, _| backdrop::keep_backdrop(&webview.window()))
         .setup(setup)
         .invoke_handler(tauri::generate_handler![
+            server_workspace::server_files,
+            server_workspace::server_read_text,
+            server_workspace::server_write_text,
+            server_workspace::server_export_zip,
+            server_workspace::server_import_zip,
+            server_workspace::server_reset_world,
+            server_workspace::server_open_backups,
+            local_servers::local_servers,
+            local_servers::delete_local_server,
+            local_servers::open_server_editor,
+            local_servers::server_editor_is_focused,
+            local_servers::take_server_editor_files,
+            local_servers::local_server_versions,
+            local_servers::create_local_server,
+            local_servers::configure_local_server,
+            local_servers::server_memory_limit,
+            local_servers::open_local_server,
+            local_servers::start_local_server,
+            local_servers::local_server_command,
+            local_servers::local_server_console,
+            local_servers::local_server_addons,
+            local_servers::install_server_addon,
+            local_servers::enable_server_addon,
             commands::accounts,
             commands::sign_in,
             commands::cancel_sign_in,
@@ -201,10 +226,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         log::error!("{info}");
         report_panic(info);
     }));
-    // World icons and screenshots are shown straight from the instance folders.
-    app.asset_protocol_scope()
-        .allow_directory(&data_dir, true)?;
     let args: Vec<String> = std::env::args().collect();
+    if let Err(err) = selene_core::server::workspace::recover(&data_dir.join("servers")) {
+        log::error!("Could not recover a local server: {err}");
+    }
     app.manage(Launcher::new(&data_dir, launch_arg(&args))?);
     app.manage(watch::FolderWatch::default());
     show_if_still_hidden(app.handle());

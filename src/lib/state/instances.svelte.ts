@@ -46,19 +46,48 @@ export const library = $state({
   importing: 0,
   importError: null as CommandError | null,
   importManual: [] as ManualDownload[],
+  packErrors: {} as Record<string, CommandError>,
+  updatingPacks: {} as Record<string, boolean>,
   launches: {} as Record<string, LaunchState>,
   tasks: {} as Record<string, ContentTask>,
   crashes: {} as Record<string, CrashReport>,
 });
 
-export async function loadInstances() {
-  try {
-    library.instances = await api.instances();
-    library.loadError = null;
-  } catch (err) {
-    library.loadError = isCommandError(err) ? err : UNKNOWN_ERROR;
-  }
+let listing: Promise<void> | undefined;
+let listChanged = false;
+
+/** Navigation and background preparation can request the same list during startup. */
+export function loadInstances(): Promise<void> {
+  listing ??= readInstances();
+  return listing;
+}
+
+function refreshInstances() {
+  listChanged = true;
+  return loadInstances();
+}
+
+async function readInstances() {
+  // All callers wait for a fresh snapshot if the library changes during a read.
+  do {
+    listChanged = false;
+    try {
+      const instances = await api.instances();
+      if (listChanged) continue;
+      library.instances = instances;
+      library.loadError = null;
+    } catch (err) {
+      if (!listChanged) library.loadError = isCommandError(err) ? err : UNKNOWN_ERROR;
+    }
+  } while (listChanged);
+  listing = undefined;
   library.loaded = true;
+}
+
+export async function duplicateInstance(id: string, name: string) {
+  const copy = await api.duplicateInstance(id, name);
+  listChanged = true;
+  library.instances = [...library.instances, copy];
 }
 
 export async function createInstance(
@@ -67,6 +96,7 @@ export async function createInstance(
   loader: LoaderVersion | null,
 ): Promise<Instance> {
   const instance = await api.createInstance(name, version, loader);
+  listChanged = true;
   library.instances = [instance, ...library.instances];
   prepare(instance.id);
   return instance;
@@ -77,6 +107,7 @@ const preparing = new Map<string, Promise<void>>();
 
 /** Downloads the instance's game right away, so the first start is quick. */
 export function prepare(id: string) {
+  if (starting.has(id) || library.launches[id]?.status === "running" || pendingPack(id)) return;
   const task: Promise<void> = api
     .prepareInstance(id)
     // A failed download is retried, and reported, when the instance starts.
@@ -99,21 +130,20 @@ const starting = new Set<string>();
 /** Errors a start fixes by signing in. */
 const SIGN_IN_KINDS = new Set<CommandError["kind"]>(["notSignedIn", "sessionExpired"]);
 
-/** Instances whose interrupted modpack install or update is being finished. */
-const finishing = new Set<string>();
+function pendingPack(id: string) {
+  return library.instances.find((instance) => instance.id === id)?.pack?.installing;
+}
 
 /** Downloads the games of all instances one after another, at startup and after signing in. */
 export async function prepareAll() {
   if (!library.loaded) {
     await loadInstances();
   }
-  for (const { id, pack } of [...library.instances]) {
+  for (const instance of [...library.instances]) {
+    const { id, pack } = instance;
     if (pack?.installing) {
-      if (!finishing.has(id) && !library.tasks[id]) {
-        // Runs alongside, so one long pack does not hold up the other instances.
-        finishing.add(id);
-        void finishPack(id, pack.installing).finally(() => finishing.delete(id));
-      }
+      // Retry automatically once per session. A failed retry waits for the player.
+      if (!library.packErrors[id]) void resumePack(instance);
       continue;
     }
     if (!preparing.has(id) && !library.launches[id] && !library.tasks[id]) {
@@ -123,16 +153,61 @@ export async function prepareAll() {
   }
 }
 
-/** Carries on with a modpack install or update the launcher was closed in the middle of. */
-async function finishPack(id: string, versionId: string) {
+/** Resume only the release recorded on disk, even if the catalog has changed. */
+export async function resumePack(instance: Instance) {
+  const version = instance.pack?.installing;
+  if (!version || library.tasks[instance.id] || pendingPack(instance.id) !== version) return;
   try {
-    const result = await api.updateModpack(id, versionId);
-    replaceInstance(result.instance);
-    if (result.manual.length > 0) {
-      library.importManual = result.manual;
-    }
+    await updatePack(instance, version);
   } catch {
-    // The instance still works with what arrived, and the update can be started again.
+    // updatePack records the error on the affected instance.
+  }
+}
+
+export async function updatePack(
+  instance: Instance,
+  version: string,
+): Promise<ImportResult | null> {
+  const { id, createdAt, pack } = instance;
+  const current = () =>
+    library.instances.find((item) => item.id === id && item.createdAt === createdAt);
+  const sameTarget = () => {
+    const saved = current()?.pack;
+    return (
+      saved &&
+      saved.projectId === pack?.projectId &&
+      saved.source === pack.source &&
+      saved.versionId === pack.versionId &&
+      (!saved.installing || saved.installing === version)
+    );
+  };
+  if (library.updatingPacks[id] || !sameTarget()) return null;
+
+  library.updatingPacks[id] = true;
+  if (library.importError?.instanceId === id) library.importError = null;
+  delete library.packErrors[id];
+  try {
+    const result = await api.updateModpack(id, version);
+    if (!sameTarget()) return null;
+    replaceInstance(result.instance);
+    if (result.manual.length) {
+      const downloads = [...library.importManual, ...result.manual];
+      library.importManual = [...new Map(downloads.map((item) => [item.url, item])).values()];
+    }
+    if (result.modsLeftBehind) void notify(instance.name, t("modpacks.modsLeftBehind"));
+    prepare(id);
+    return result;
+  } catch (error) {
+    // A failed update can have written its marker before the first file arrived.
+    if (!pack?.installing) await refreshInstances();
+    if (isCommandError(error) && error.kind === "cancelled") return null;
+    if (!sameTarget()) return null;
+    if (current()?.pack?.installing === version) {
+      library.packErrors[id] = isCommandError(error) ? error : UNKNOWN_ERROR;
+    }
+    throw error;
+  } finally {
+    delete library.updatingPacks[id];
   }
 }
 
@@ -154,6 +229,9 @@ export function activity(
         ? t(`launch.${task.stage}Count`, { done: task.filesDone, total: task.filesTotal })
         : t(`launch.${task.stage}`);
     return { label, percent: task.percent, background: false };
+  }
+  if (library.updatingPacks[id]) {
+    return { label: t("launch.updating"), percent: 0, background: false };
   }
   const launch = library.launches[id];
   if (launch?.status === "preparing") {
@@ -197,6 +275,7 @@ async function runImport(task: () => Promise<ImportResult>): Promise<Instance | 
   try {
     const result = await task();
     delete library.launches[result.instance.id];
+    replaceInstance(result.instance);
     prepare(result.instance.id);
     library.importManual = result.manual;
     const { id, name } = result.instance;
@@ -209,16 +288,20 @@ async function runImport(task: () => Promise<ImportResult>): Promise<Instance | 
     // Deleting the instance while it imports cancels the import; that is no error.
     if (!isCommandError(error) || error.kind !== "cancelled") {
       library.importError = isCommandError(error) ? error : UNKNOWN_ERROR;
+      if (library.importError.instanceId) {
+        library.packErrors[library.importError.instanceId] = library.importError;
+      }
     }
     return null;
   } finally {
     library.importing--;
     // Reread from disk: the list on screen may have been loaded while the import was running.
-    await loadInstances();
+    await refreshInstances();
   }
 }
 
 export function replaceInstance(updated: Instance) {
+  listChanged = true;
   library.instances = library.instances.map((instance) =>
     instance.id === updated.id ? updated : instance,
   );
@@ -226,36 +309,45 @@ export function replaceInstance(updated: Instance) {
 
 export async function deleteInstance(id: string) {
   await api.deleteInstance(id);
+  listChanged = true;
   library.instances = library.instances.filter((instance) => instance.id !== id);
   delete library.launches[id];
   delete library.tasks[id];
+  if (library.importError?.instanceId === id) library.importError = null;
+  delete library.packErrors[id];
   delete settings.instanceBackdrops[id];
 }
 
-/** Starts the game, joining `server` right away when given. */
-export function play(id: string, server: string | null = null): Promise<void> {
-  return start(id, server, true);
+/** Starts the game in its menu, or joins the requested server or local world. */
+export function play(
+  id: string,
+  server: string | null = null,
+  world: string | null = null,
+): Promise<void> {
+  return start(id, server, world, true);
 }
 
 /** Without an account that can play, the sign-in opens and the game starts after it, once. */
-async function start(id: string, server: string | null, maySignIn: boolean) {
-  // The start takes over a background download and finishes it at full speed.
-  preparing.delete(id);
-  if (library.launches[id]?.status === "preparing" && !library.tasks[id]) {
-    delete library.launches[id];
-  }
+async function start(id: string, server: string | null, world: string | null, maySignIn: boolean) {
+  // Only a background download can be taken over. The launch command can resolve
+  // just before game-started arrives, while the button still shows progress.
   const current = library.launches[id]?.status;
-  // A shortcut clicked while the game runs or starts must not hide its Stop button, and the
-  // game must not start on half-swapped add-ons.
-  if (current === "running" || current === "preparing" || library.tasks[id]) {
+  if (
+    library.tasks[id] ||
+    library.updatingPacks[id] ||
+    pendingPack(id) ||
+    current === "running" ||
+    starting.has(id)
+  )
     return;
-  }
+  if (current === "preparing" && !preparing.has(id)) return;
+  preparing.delete(id);
   library.launches[id] = { status: "preparing", stage: null, percent: 0 };
   delete library.crashes[id];
   starting.add(id);
   let needsSignIn: CommandError | null = null;
   try {
-    await api.launchInstance(id, server);
+    await api.launchInstance(id, server, world);
   } catch (error) {
     if (isCommandError(error) && error.kind === "cancelled") {
       delete library.launches[id];
@@ -272,22 +364,36 @@ async function start(id: string, server: string | null, maySignIn: boolean) {
     starting.delete(id);
   }
   if (needsSignIn && (await signInToPlay(needsSignIn))) {
-    await start(id, server, false);
+    await start(id, server, world, false);
   }
 }
 
-/** Asks the game to save and quit; the button says so until it has. */
 /** Stops a start that is still downloading; the Play button comes back as it was. */
 export async function cancelStart(id: string) {
   await api.cancelLaunch(id);
 }
 
+function instanceName(id: string) {
+  return library.instances.find((instance) => instance.id === id)?.name ?? id;
+}
+
+/** Asks the game to save and quit; the button says so until it has. */
 export async function stop(id: string) {
   const launch = library.launches[id];
-  if (launch?.status === "running") {
-    launch.stopping = true;
+  if (launch?.status !== "running" || launch.stopping) return;
+  launch.stopping = true;
+  try {
+    if (await api.stopInstance(id)) return;
+    // The game may have exited or another window may already be stopping it.
+    const current = (await api.runningGames()).find((game) => game.id === id);
+    if (library.launches[id] !== launch) return;
+    if (current) launch.stopping = current.stopping;
+    else delete library.launches[id];
+  } catch {
+    if (library.launches[id] !== launch) return;
+    launch.stopping = false;
+    void notify(instanceName(id), t("instances.stopFailed"));
   }
-  await api.stopInstance(id);
 }
 
 /** What Discord shows under the launcher's name: the running instance, or nothing much. */
@@ -324,6 +430,8 @@ function showCrash(id: string, crash: CrashReport) {
 export async function listenToGames(): Promise<() => void> {
   const unlisteners = await Promise.all([
     listen<LaunchProgress>("launch-progress", ({ payload }) => {
+      if (!starting.has(payload.instanceId) && !preparing.has(payload.instanceId)) return;
+      if (library.launches[payload.instanceId]?.status === "running") return;
       library.launches[payload.instanceId] = {
         status: "preparing",
         stage: payload.stage,
@@ -332,6 +440,7 @@ export async function listenToGames(): Promise<() => void> {
     }),
     listen<Instance>("instance-importing", ({ payload }) => {
       if (!library.instances.some((instance) => instance.id === payload.id)) {
+        listChanged = true;
         library.instances = [payload, ...library.instances];
       }
       library.tasks[payload.id] ??= { stage: "importing", filesDone: 0, filesTotal: 0, percent: 0 };
@@ -350,9 +459,9 @@ export async function listenToGames(): Promise<() => void> {
     }),
     listen<string>("game-started", ({ payload }) => {
       library.launches[payload] = { status: "running", since: Date.now() };
-      const name = library.instances.find((instance) => instance.id === payload)?.name ?? payload;
+      const name = instanceName(payload);
       void notify(t("notify.gameReady", { name }), t("notify.gameReadyBody"));
-      void loadInstances();
+      void refreshInstances();
       const appWindow = getCurrentWindow();
       if (settings.afterLaunch === "minimize") {
         void appWindow.minimize();
@@ -373,7 +482,7 @@ export async function listenToGames(): Promise<() => void> {
       if (payload.crash) {
         showCrash(payload.instanceId, payload.crash);
       }
-      void loadInstances();
+      void refreshInstances();
       if (settings.afterLaunch === "minimize" && settings.restoreAfterGame) {
         const appWindow = getCurrentWindow();
         void appWindow.unminimize().then(() => appWindow.setFocus());
@@ -384,8 +493,8 @@ export async function listenToGames(): Promise<() => void> {
   for (const [id, crash] of Object.entries(await api.takeMissedCrashes())) {
     showCrash(id, crash);
   }
-  for (const id of await api.runningGames()) {
-    library.launches[id] ??= { status: "running", since: Date.now() };
+  for (const { id, stopping } of await api.runningGames()) {
+    library.launches[id] ??= { status: "running", since: Date.now(), stopping };
   }
   const requested = await api.takeStartupLaunch();
   if (requested) {

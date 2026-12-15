@@ -1,5 +1,6 @@
 import { type Account, api, type CommandError, isCommandError } from "#lib/api.ts";
 import { prepareAll } from "./instances.svelte";
+import { clearSkinProfile } from "./skin-profile.svelte.ts";
 
 export const session = $state({
   accounts: [] as Account[],
@@ -8,7 +9,7 @@ export const session = $state({
   error: null as CommandError | null,
   /** Asks for a player name: for a new account that has none, or to change the active one. */
   naming: null as "create" | "change" | null,
-  /** Accounts whose saved sign-in Microsoft no longer takes; they go through the browser again. */
+  /** Accounts that Microsoft needs to authenticate again. */
   expired: [] as string[],
 });
 
@@ -25,13 +26,15 @@ export async function loadAccounts() {
   session.active = list.active;
 }
 
-/** Signs in through the browser. Resolves to whether an account is ready to play. */
+/** Resolves to whether an account is ready to play. */
 export async function signIn(): Promise<boolean> {
+  if (session.signingIn) return false;
   session.signingIn = true;
   session.error = null;
   cancelling = false;
   try {
     await api.signIn();
+    clearSkinProfile();
     await loadAccounts();
     session.expired = session.expired.filter((id) => id !== session.active);
     // Instances added before signing in could not download their game yet.
@@ -68,12 +71,14 @@ export async function cancelSignIn() {
 
 export async function signOut(id: string) {
   await api.signOut(id);
+  if (session.active === id) clearSkinProfile();
   session.expired = session.expired.filter((entry) => entry !== id);
   await loadAccounts();
 }
 
 export async function switchAccount(id: string) {
   await api.setActiveAccount(id);
+  if (session.active !== id) clearSkinProfile();
   session.active = id;
 }
 
@@ -85,6 +90,7 @@ export async function savePlayerName(name: string) {
     void prepareAll();
   } else {
     await api.changeName(name);
+    clearSkinProfile();
     await loadAccounts();
   }
   session.naming = null;

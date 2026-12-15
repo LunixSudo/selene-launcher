@@ -1,6 +1,7 @@
 <script lang="ts">
   import { coverOf, iconOf } from "#lib/appearance.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
+  import { sections } from "#lib/navigation.ts";
   import { library } from "#lib/state/instances.svelte.ts";
   import { ui } from "#lib/state/ui.svelte.ts";
   import { goto } from "$app/navigation";
@@ -15,21 +16,7 @@
   }
 
   const PAGES = [
-    {
-      href: "/",
-      label: "nav.instances",
-      icon: "M4.5 4.5h6v6h-6zM13.5 4.5h6v6h-6zM4.5 13.5h6v6h-6zM13.5 13.5h6v6h-6z",
-    },
-    {
-      href: "/modpacks",
-      label: "nav.modpacks",
-      icon: "M12 3.5 19.5 7.5v9L12 20.5 4.5 16.5v-9zM4.5 7.5 12 11.5l7.5-4M12 11.5v9",
-    },
-    {
-      href: "/skins",
-      label: "nav.skins",
-      icon: "M9 4 4.5 6.5 6 10.5l2-.6V20h8V9.9l2 .6 1.5-4L15 4c-.4 1.5-1.6 2.5-3 2.5S9.4 5.5 9 4z",
-    },
+    ...sections,
     {
       href: "/settings",
       label: "settings.title",

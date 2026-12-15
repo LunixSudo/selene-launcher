@@ -1,6 +1,7 @@
 //! Windows turns Mica and acrylic into a flat colour while the window is inactive, for example
 //! while a file dialog is open over it. The window keeps telling Windows it is active, so the
-//! effect stays. Focus itself is unaffected.
+//! effect stays. Code that needs to know which window owns keyboard input checks
+//! the foreground window directly.
 //!
 //! Subclassing a window is a plain Win32 call, hence the `unsafe`.
 #![allow(unsafe_code)]
@@ -23,6 +24,19 @@ pub fn keep_backdrop(window: &Window) {
 
 #[cfg(not(windows))]
 pub fn keep_backdrop(_window: &Window) {}
+
+pub fn has_foreground_focus(window: &Window) -> tauri::Result<bool> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+
+        let hwnd = window.hwnd()?;
+        // SAFETY: this reads the current foreground handle without dereferencing it.
+        Ok(unsafe { GetForegroundWindow() } == hwnd.0)
+    }
+    #[cfg(not(windows))]
+    window.is_focused()
+}
 
 #[cfg(windows)]
 unsafe extern "system" fn always_active(

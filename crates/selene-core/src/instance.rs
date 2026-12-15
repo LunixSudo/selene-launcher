@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
@@ -34,6 +35,9 @@ pub struct Instance {
     /// Total time spent in the game.
     #[serde(default)]
     pub play_seconds: u64,
+    /// Minecraft processes started on this machine, grouped by UTC month and game version.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub game_launches: BTreeMap<String, BTreeMap<String, u64>>,
     /// Lets the launcher pick tuned JVM arguments instead of `java_args`.
     #[serde(default = "enabled")]
     pub auto_java_args: bool,
@@ -51,7 +55,31 @@ pub struct Instance {
     pub pack: Option<PackOrigin>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+impl Instance {
+    pub fn ensure_pack_ready(&self) -> Result<()> {
+        if self
+            .pack
+            .as_ref()
+            .is_some_and(|pack| pack.installing.is_some())
+        {
+            return Err(Error::PackIncomplete);
+        }
+        Ok(())
+    }
+
+    pub fn record_game_start(&mut self, version: String, started: Timestamp) {
+        self.last_played = Some(started);
+        let launches = self
+            .game_launches
+            .entry(started.strftime("%Y-%m").to_string())
+            .or_default()
+            .entry(version)
+            .or_default();
+        *launches = launches.saturating_add(1);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PackSource {
     Modrinth,
@@ -135,11 +163,35 @@ impl Instances {
         read_config(&self.root.join(id)).await
     }
 
+    /// Resolve an id supplied by the UI before reading or writing its files.
+    pub fn checked_game_dir(&self, id: &str) -> Result<PathBuf> {
+        if !self.exists(id) {
+            return Err(Error::UnknownInstance(id.to_owned()));
+        }
+        Ok(self.game_dir(id))
+    }
+
+    pub async fn require(&self, id: &str) -> Result<Instance> {
+        self.get(id)
+            .await
+            .ok_or_else(|| Error::UnknownInstance(id.to_owned()))
+    }
+
     pub async fn create(
         &self,
         name: &str,
         version: &str,
         loader: Option<LoaderVersion>,
+    ) -> Result<Instance> {
+        self.create_with_pack(name, version, loader, None).await
+    }
+
+    pub(crate) async fn create_with_pack(
+        &self,
+        name: &str,
+        version: &str,
+        loader: Option<LoaderVersion>,
+        pack: Option<PackOrigin>,
     ) -> Result<Instance> {
         let id = self.free_id(name).await?;
         let instance = Instance {
@@ -153,11 +205,12 @@ impl Instances {
             icon: None,
             cover: None,
             play_seconds: 0,
+            game_launches: BTreeMap::new(),
             auto_java_args: true,
             java_args: String::new(),
             java_path: None,
             group: None,
-            pack: None,
+            pack,
         };
         let game_dir = self.game_dir(&instance.id);
         fs::create_dir_all(&game_dir)
@@ -183,6 +236,7 @@ impl Instances {
         instance.created_at = Timestamp::now();
         instance.last_played = None;
         instance.play_seconds = 0;
+        instance.game_launches.clear();
 
         let target = self.root.join(&instance.id);
         let from = source.join(GAME_DIR);
@@ -307,6 +361,26 @@ mod tests {
         assert_eq!(slug("My Pack 1.21!"), "my-pack-1-21");
         assert_eq!(slug("  --Fabric  "), "fabric");
         assert_eq!(slug("Выживание"), "instance");
+    }
+
+    #[test]
+    fn existing_instances_start_counting_games_from_their_next_launch() {
+        let mut instance: Instance = serde_json::from_value(serde_json::json!({
+            "name": "Old", "id": "old", "version": "1.21.4", "createdAt": "2025-01-01T00:00:00Z"
+        }))
+        .unwrap();
+        assert!(instance.game_launches.is_empty());
+        for (version, date) in [
+            ("1.21.4", "2026-01-31T23:59:50Z"),
+            ("1.21.4", "2026-02-01T00:00:01Z"),
+            ("1.21.4", "2026-02-02T00:00:01Z"),
+            ("1.12.2", "2026-02-03T00:00:01Z"),
+        ] {
+            instance.record_game_start(version.into(), date.parse().unwrap());
+        }
+        assert_eq!(instance.game_launches["2026-01"]["1.21.4"], 1);
+        assert_eq!(instance.game_launches["2026-02"]["1.21.4"], 2);
+        assert_eq!(instance.game_launches["2026-02"]["1.12.2"], 1);
     }
 
     #[tokio::test]

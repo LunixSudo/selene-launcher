@@ -1,20 +1,13 @@
 <script lang="ts">
-  import { listen } from "@tauri-apps/api/event";
-  import { onDestroy } from "svelte";
-  import {
-    api,
-    type ContentKind,
-    type ContentUpdate,
-    type InstalledFile,
-    type OptifineState,
-    type ProjectRef,
-  } from "#lib/api.ts";
+  import type { ContentKind, InstalledFile, ProjectRef } from "#lib/api.ts";
   import { describeError } from "#lib/errors.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { UI_ICONS } from "#lib/icons.ts";
   import { notify } from "#lib/notify.ts";
   import { settle } from "#lib/settle.ts";
+  import { InstalledContent } from "#lib/state/installed-content.svelte.ts";
   import { library } from "#lib/state/instances.svelte.ts";
+  import { Optifine } from "#lib/state/optifine.svelte.ts";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import ContextMenu, { closedJustNowBy, type MenuItem } from "./ContextMenu.svelte";
   import ProjectDialog from "./ProjectDialog.svelte";
@@ -26,199 +19,50 @@
     refresh,
   }: { instanceId: string; kind: ContentKind; world?: string | null; refresh: number } = $props();
 
-  const RESULT_SHOWN_MS = 4000;
+  const list = $derived(new InstalledContent(instanceId, kind, world));
+  const files = $derived(list.files);
+  const updates = $derived(list.updates);
+  const details = $derived(list.details);
 
-  let files = $state.raw<InstalledFile[] | null>(null);
-  let updates = $state.raw<ContentUpdate[] | null>(null);
-  let checking = $state(false);
-  let updating = $state(false);
-  let error = $state<string | null>(null);
-  let menuFile = $state<InstalledFile | null>(null);
-  let menuAt = $state<{ x: number; y: number } | null>(null);
-  let shown = $state<{ file: InstalledFile; project: ProjectRef } | null>(null);
-  let showing = $state(false);
-  let startOn = $state<"about" | "versions">("about");
-  let enabling = $state<InstalledFile | null>(null);
-  let warning = $state(false);
-
-  const gameVersion = $derived(
-    library.instances.find((instance) => instance.id === instanceId)?.version ?? "",
+  const instance = $derived(library.instances.find((entry) => entry.id === instanceId));
+  const gameVersion = $derived(instance?.version ?? "");
+  const forgeVersion = $derived(
+    kind === "mod" && instance?.loader?.loader === "forge" ? gameVersion : null,
   );
+  const optifine = $derived(forgeVersion ? new Optifine(list) : null);
 
+  $effect(() => optifine?.connect());
+  $effect(() => optifine?.filesChanged(files));
+
+  let watchAttempt = $state(0);
   $effect(() => {
-    void refresh;
-    void kind;
-    void world;
-    updates = null;
-    void load();
+    void watchAttempt;
+    return list.watch();
   });
-
-  // Files copied in through the file manager show up on their own.
-  $effect(() => {
-    void api.watchContent(instanceId, kind, world).catch(() => {});
-  });
-
-  // While add-ons download or swap, the folder changes file by file; the list waits for the
-  // end instead of jumping with every file.
-  const busy = $derived(Boolean(library.tasks[instanceId]));
-  let reloadWhenIdle = false;
-  const unlisten = listen("content-changed", () => {
-    if (busy) {
-      reloadWhenIdle = true;
-    } else {
-      void load();
-    }
-  });
-  $effect(() => {
-    if (!busy && reloadWhenIdle) {
-      reloadWhenIdle = false;
-      void load();
-    }
-  });
-  let optifineFailed = $state(false);
-
-  let optifineTimer: ReturnType<typeof setTimeout> | undefined;
-
-  const unlistenOptifine = listen<string>("optifine-installed", (event) => {
-    if (event.payload === instanceId) {
-      clearTimeout(optifineTimer);
-      optifineFailed = false;
-      optifine = "installed";
-      void load();
-    }
-  });
-  /** Shown on the button itself for a few seconds, where the eye already is. */
-  const unlistenOptifineFailed = listen<string>("optifine-failed", (event) => {
-    if (event.payload === instanceId) {
-      clearTimeout(optifineTimer);
-      optifineFailed = true;
-      optifineTimer = setTimeout(() => (optifineFailed = false), RESULT_SHOWN_MS);
-    }
-  });
-
-  onDestroy(() => {
-    clearTimeout(optifineTimer);
-    void unlisten.then((stop) => stop());
-    void unlistenOptifine.then((stop) => stop());
-    void unlistenOptifineFailed.then((stop) => stop());
-    void api.unwatchContent();
-  });
-
-  async function load() {
-    const request = { kind, world };
-    error = null;
-    try {
-      const loaded = await api.installedContent(instanceId, request.kind, request.world);
-      // Switching tabs quickly must not show the previous kind's files.
-      if (request.kind === kind && request.world === world) {
-        files = loaded;
-      }
-    } catch (err) {
-      error = describeError(err);
-    }
-  }
+  $effect(() => list.sync(Boolean(library.tasks[instanceId]), refresh));
 
   async function toggle(file: InstalledFile, input: HTMLInputElement) {
     if (!file.enabled && file.fitsVersion === false) {
       input.checked = false;
-      enabling = file;
-      warning = true;
+      list.enabling = file;
+      list.warning = true;
       return;
     }
-    await setEnabled(file, !file.enabled);
-  }
-
-  async function setEnabled(file: InstalledFile, enabled: boolean) {
-    await api.setContentEnabled(instanceId, kind, world, file.fileName, enabled);
-    await load();
-  }
-
-  async function remove(file: InstalledFile) {
-    await api.removeContent(instanceId, kind, world, file.fileName);
-    updates = null;
-    await load();
-  }
-
-  const instance = $derived(library.instances.find((entry) => entry.id === instanceId));
-  let optifine = $state<OptifineState>("unavailable");
-  let clashing = $state(false);
-  let optifineFor: string | null = null;
-
-  const optifineTarget = $derived(
-    kind === "mod" && instance?.loader?.loader === "forge"
-      ? `${instanceId}|${instance.version}`
-      : null,
-  );
-  const modNames = $derived((files ?? []).map((file) => file.fileName).join("|"));
-
-  // Asked again whenever the mods change, but only hidden at once for another instance or
-  // version, so the button does not blink each time the list reloads.
-  $effect(() => {
-    const target = optifineTarget;
-    void modNames;
-    if (target !== optifineFor) {
-      optifineFor = target;
-      optifine = "unavailable";
-    }
-    if (!target) {
-      return;
-    }
-    void api
-      .optifineState(instanceId)
-      .catch((): OptifineState => "unavailable")
-      .then((state) => {
-        if (optifineFor === target) {
-          optifine = state;
-        }
-      });
-  });
-
-  function installOptifine() {
-    const embeddium = (files ?? []).some((file) =>
-      /embeddium|rubidium/i.test(`${file.fileName} ${file.title ?? ""}`),
-    );
-    if (embeddium) {
-      clashing = true;
-    } else {
-      void openOptifine();
-    }
-  }
-
-  async function openOptifine() {
+    const current = list;
     try {
-      await api.openOptifine(instanceId);
+      await current.setEnabled(file, !file.enabled);
     } catch (err) {
-      error = describeError(err);
-    }
-  }
-
-  async function checkUpdates() {
-    checking = true;
-    error = null;
-    try {
-      updates = await api.checkUpdates(instanceId, kind, world);
-    } catch (err) {
-      error = describeError(err);
-    } finally {
-      checking = false;
+      if (list === current) input.checked = file.enabled;
+      current.error = describeError(err);
     }
   }
 
   async function updateAll() {
-    updating = true;
-    error = null;
-    try {
-      const count = await api.updateContent(instanceId, kind, world);
-      updates = [];
-      if (count > 0) {
-        const name = library.instances.find((instance) => instance.id === instanceId)?.name ?? "";
-        void notify(t("notify.modsUpdated"), t("notify.modsUpdatedBody", { name, count }));
-      }
-      await load();
-    } catch (err) {
-      error = describeError(err);
-    } finally {
-      updating = false;
+    const current = list;
+    const count = await current.updateAll();
+    if (count > 0) {
+      const name = library.instances.find((entry) => entry.id === current.instanceId)?.name ?? "";
+      void notify(t("notify.modsUpdated"), t("notify.modsUpdatedBody", { name, count }));
     }
   }
 
@@ -236,21 +80,6 @@
     }
     return [...projects.values()];
   });
-  let installingMissing = $state(false);
-
-  async function installMissing(projects: ProjectRef[]) {
-    installingMissing = true;
-    error = null;
-    try {
-      await api.installContent(instanceId, kind, world, projects);
-      await load();
-    } catch (err) {
-      error = describeError(err);
-    } finally {
-      installingMissing = false;
-    }
-  }
-
   /** Calm colours for the first letter of add-ons that bring no icon. */
   const LETTER_COLORS = [
     "#3f7d5a",
@@ -271,26 +100,19 @@
     return LETTER_COLORS[value % LETTER_COLORS.length];
   }
 
-  function show(file: InstalledFile, view: "about" | "versions") {
-    if (file.project) {
-      shown = { file, project: file.project };
-      startOn = view;
-      showing = true;
-    }
-  }
-
   function openMenu(file: InstalledFile, event: MouseEvent) {
     const trigger = event.currentTarget as HTMLElement;
     if (closedJustNowBy(trigger)) {
       return;
     }
     const rect = trigger.getBoundingClientRect();
-    menuFile = file;
-    menuAt = { x: rect.left, y: rect.bottom + 4 };
+    list.menuFile = file;
+    list.menuAt = { x: rect.left, y: rect.bottom + 4 };
   }
 
   const menu = $derived.by((): MenuItem[] => {
-    const file = menuFile;
+    const current = list;
+    const file = current.menuFile;
     if (!file) {
       return [];
     }
@@ -299,47 +121,52 @@
         label: t("content.details"),
         icon: UI_ICONS.open,
         disabled: !file.project,
-        action: () => show(file, "about"),
+        action: () => current.show(file, "about"),
       },
       {
         label: t("content.changeVersion"),
         icon: UI_ICONS.backup,
         disabled: !file.project,
-        action: () => show(file, "versions"),
+        action: () => current.show(file, "versions"),
       },
       {
         label: t("instance.remove"),
         icon: UI_ICONS.delete,
         danger: true,
-        action: () => remove(file),
+        action: () => current.remove(file),
       },
     ];
   });
 </script>
 
 <div class="toolbar">
-  {#if optifineTarget && optifine === "installed"}
+  {#if optifine?.status === "installed"}
     <span class="muted">{t("content.optifineAdded")}</span>
-  {:else if optifineTarget && optifine === "available"}
-    <button type="button" class="pill-button" onclick={installOptifine}>
-      {optifineFailed ? t("content.optifineFailed") : t("content.optifine")}
+  {:else if optifine?.status === "available" && !optifine.error}
+    <button
+      type="button"
+      class="pill-button"
+      disabled={optifine.opening}
+      onclick={() => optifine?.requestOpen()}
+    >
+      {optifine.downloadFailed ? t("content.optifineFailed") : t("content.optifine")}
     </button>
   {/if}
   {#if missing.length > 0}
     <button
       type="button"
       class="pill-button"
-      disabled={installingMissing}
-      onclick={() => installMissing(missing)}
+      disabled={list.installingMissing}
+      onclick={() => list.installMissing(missing)}
     >
-      {installingMissing
+      {list.installingMissing
         ? t("content.installingMissing")
         : t("content.installMissing", { count: missing.length })}
     </button>
   {/if}
   {#if updates && updates.length > 0}
-    <button type="button" class="pill-button primary" disabled={updating} onclick={updateAll}>
-      {updating ? t("instance.updating") : t("instance.updateAll", { count: updates.length })}
+    <button type="button" class="pill-button primary" disabled={list.updating} onclick={updateAll}>
+      {list.updating ? t("instance.updating") : t("instance.updateAll", { count: updates.length })}
     </button>
   {:else if updates}
     <span class="muted">{t("instance.upToDate")}</span>
@@ -347,16 +174,34 @@
     <button
       type="button"
       class="pill-button"
-      disabled={checking || !files?.length}
-      onclick={checkUpdates}
+      disabled={!list.canCheckUpdates}
+      onclick={() => list.checkUpdates()}
     >
-      {checking ? t("instance.checking") : t("instance.checkUpdates")}
+      {list.checking ? t("instance.checking") : t("instance.checkUpdates")}
     </button>
   {/if}
 </div>
 
-{#if error}
-  <p class="error" role="alert">{error}</p>
+{#if optifine?.error}
+  <div class="toolbar" role="alert">
+    <span class="error">{t("content.optifineCheckFailed")} {optifine.error}</span>
+    <button class="pill-button" type="button" onclick={() => optifine?.check()}>
+      {t("account.retry")}
+    </button>
+  </div>
+{/if}
+
+{#if list.watchFailed}
+  <div class="toolbar" role="alert">
+    <span class="error">{t("content.watchFailed")}</span>
+    <button type="button" class="pill-button" onclick={() => watchAttempt++}>
+      {t("account.retry")}
+    </button>
+  </div>
+{/if}
+
+{#if list.error}
+  <p class="error" role="alert">{list.error}</p>
 {/if}
 
 {#if files && files.length === 0}
@@ -368,7 +213,7 @@
   <ul class="rows" {@attach settle}>
     {#each files as file (file.fileName)}
       {@const update = updates?.find((entry) => entry.fileName === file.fileName)}
-      <li class="row-item" class:disabled={!file.enabled}>
+      <li class={["row-item", { disabled: !file.enabled }]}>
         {#if file.iconUrl}
           <img class="row-icon" src={file.iconUrl} alt="" loading="lazy">
         {:else}
@@ -379,7 +224,7 @@
         {/if}
         <div class="row-info">
           {#if file.project}
-            <button type="button" class="row-title title" onclick={() => show(file, "about")}>
+            <button type="button" class="row-title title" onclick={() => list.show(file, "about")}>
               {file.title ?? file.fileName}
             </button>
           {:else}
@@ -403,8 +248,8 @@
                   <button
                     type="button"
                     class="issue requires"
-                    disabled={installingMissing}
-                    onclick={() => installMissing([issue.project])}
+                    disabled={list.installingMissing}
+                    onclick={() => list.installMissing([issue.project])}
                   >
                     {t("content.requiresInstall", { title: issue.title })}
                   </button>
@@ -437,38 +282,42 @@
   </ul>
 {/if}
 
-<ContextMenu items={menu} bind:position={menuAt} />
+<ContextMenu items={menu} bind:position={list.menuAt} />
 
-{#if enabling}
-  {@const file = enabling}
+{#if list.enabling}
+  {@const file = list.enabling}
   <ConfirmDialog
-    bind:open={warning}
+    bind:open={list.warning}
     title={t("content.enableAnyway.title", { name: file.title ?? file.fileName })}
     message={t(`content.enableAnyway.${kind}`, { version: gameVersion })}
     confirmLabel={t("content.enableAnyway.confirm")}
-    onconfirm={() => setEnabled(file, true)}
+    onconfirm={() => list.setEnabled(file, true)}
   />
 {/if}
 
-<ConfirmDialog
-  bind:open={clashing}
-  title={t("content.optifineClashTitle")}
-  message={t("content.optifineClash")}
-  confirmLabel={t("content.optifineClashConfirm")}
-  onconfirm={openOptifine}
-/>
+{#if optifine}
+  {@const current = optifine}
+  <ConfirmDialog
+    bind:open={current.clashing}
+    title={t("content.optifineClashTitle")}
+    message={t("content.optifineClash")}
+    confirmLabel={t("content.optifineClashConfirm")}
+    onconfirm={() => current.open()}
+  />
+{/if}
 
-{#if shown}
+{#if details}
   <ProjectDialog
-    bind:open={showing}
+    bind:open={list.showingDetails}
     {instanceId}
     {kind}
     {world}
-    project={shown.project}
-    installedFile={shown.file.fileName}
-    installedVersion={shown.file.versionNumber}
-    {startOn}
-    onchange={load}
+    project={details.project}
+    fallbackTitle={details.file.title ?? details.file.fileName}
+    installedFile={details.file.fileName}
+    installedVersion={details.file.versionNumber}
+    startOn={details.view}
+    onchange={() => list.load()}
   />
 {/if}
 

@@ -58,8 +58,13 @@ pub fn press_fullscreen_key(_pid: u32) -> bool {
 }
 
 /// Whether a line from the game's log means it is about to show its menu.
-pub fn is_loaded_marker(line: &str) -> bool {
-    line.contains("Sound engine started")
+pub fn is_loaded_marker(line: &str, legacy_forge: bool) -> bool {
+    if legacy_forge {
+        // Old Forge starts the sound engine while it is still stitching textures.
+        line.contains("[FML]: Forge Mod Loader has successfully loaded ")
+    } else {
+        line.contains("Sound engine started")
+    }
 }
 
 #[cfg(test)]
@@ -69,13 +74,28 @@ mod tests {
     #[test]
     fn spots_the_end_of_loading() {
         assert!(is_loaded_marker(
-            "[12:01:02] [Render thread/INFO]: Sound engine started"
+            "[12:01:02] [Render thread/INFO]: Sound engine started",
+            false
         ));
         assert!(is_loaded_marker(
-            "[12:01:02] [Sound Library Loader/INFO]: Sound engine started"
+            "[12:01:02] [Sound Library Loader/INFO]: Sound engine started",
+            false
         ));
         assert!(!is_loaded_marker(
-            "[12:01:00] [main/INFO]: Loading tweak class"
+            "[12:01:00] [main/INFO]: Loading tweak class",
+            false
+        ));
+    }
+
+    #[test]
+    fn recognizes_legacy_forge_after_the_mods_finish_loading() {
+        assert!(!is_loaded_marker(
+            "[16:03:07] [Sound Library Loader/INFO] [net.minecraft.client.audio.SoundManager]: Sound engine started",
+            true
+        ));
+        assert!(is_loaded_marker(
+            "[03:14:40] [Client thread/INFO] [FML]: Forge Mod Loader has successfully loaded 5 mods",
+            true
         ));
     }
 }

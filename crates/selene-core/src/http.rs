@@ -4,16 +4,17 @@ use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
+use reqwest::redirect::Policy;
 use reqwest::{Client, Request, RequestBuilder, Response, StatusCode, Url};
 use serde::de::DeserializeOwned;
 
-use crate::Result;
+use crate::{Error, Result};
 
 /// Modrinth asks API clients to identify themselves with a contactable user agent.
 pub const USER_AGENT: &str = concat!(
-    "LunixSudo/selene-launcher/",
+    "SeleneLauncher/",
     env!("CARGO_PKG_VERSION"),
-    " (github.com/LunixSudo/selene-launcher)"
+    " (+https://github.com/LunixSudo/selene-launcher)"
 );
 
 /// Hosts that serve the same files, first the main one. Only mirrors the projects run or list
@@ -144,10 +145,23 @@ fn only() -> Option<Only> {
 pub fn client() -> Result<Client> {
     let client = Client::builder()
         .user_agent(USER_AGENT)
+        .redirect(Policy::custom(|attempt| {
+            if let Some(from) = attempt.previous().last()
+                && crosses_api_origin(from, attempt.url())
+            {
+                return attempt.error("refused cross-origin CurseForge API redirect");
+            }
+            Policy::default().redirect(attempt)
+        }))
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(30))
         .build()?;
     Ok(client)
+}
+
+// A custom x-api-key header must stay on the API even if it returns a redirect.
+fn crosses_api_origin(from: &Url, to: &Url) -> bool {
+    from.host_str() == Some("api.curseforge.com") && from.origin() != to.origin()
 }
 
 /// The same file as `url` on each official mirror of its host.
@@ -207,7 +221,7 @@ pub async fn get(client: &Client, url: &str) -> Result<Response> {
         .into_iter()
         .map(|source| (source.clone(), source))
         .collect();
-    Ok(race(sources, |url| client.get(url).send()).await?)
+    race(sources, |url| client.get(url).send()).await
 }
 
 /// Sends an API request, and the same request to the API's copy when the API cannot be
@@ -233,7 +247,7 @@ pub async fn send(client: &Client, request: RequestBuilder) -> Result<Response> 
         .into_iter()
         .map(|request| (request.url().to_string(), request))
         .collect();
-    Ok(race(requests, |request| client.execute(request)).await?)
+    race(requests, |request| client.execute(request)).await
 }
 
 /// The same request to the API's copy, without the credentials meant for the API itself.
@@ -256,9 +270,8 @@ const HEDGE_AFTER: Duration = Duration::from_millis(1500);
 /// Sends to the sources in order, asking the next one as well whenever the ones asked so far
 /// stay silent for [`HEDGE_AFTER`] or fail. A source that failed lately is only asked once
 /// the others have failed, not just for being slow. The first good answer wins and the
-/// requests still out are dropped. Fails with the last answer if no source gives a good one;
-/// `sources` must not be empty.
-async fn race<T, F, Fut>(sources: Vec<(String, T)>, send: F) -> reqwest::Result<Response>
+/// requests still out are dropped. Returns the last failure if every source fails.
+async fn race<T, F, Fut>(sources: Vec<(String, T)>, send: F) -> Result<Response>
 where
     F: Fn(T) -> Fut,
     Fut: Future<Output = reqwest::Result<Response>>,
@@ -283,7 +296,7 @@ where
                     Ok(answer) if !host_failed(answer.status()) => {
                         // The copies lack some files that may still be upstream.
                         if !(is_fallback(&url) && answer.status() == StatusCode::NOT_FOUND) {
-                            return response;
+                            return response.map_err(Error::from);
                         }
                     }
                     Ok(answer) => {
@@ -304,7 +317,7 @@ where
             }
         }
     }
-    last.expect("at least one source is asked")
+    last.ok_or(Error::NoDownloadSources)?.map_err(Error::from)
 }
 
 /// What went wrong, down to the cause the system gave, such as a refused certificate.
@@ -367,6 +380,20 @@ fn host_failed(status: StatusCode) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_curseforge_api_is_restricted_to_same_origin_redirects() {
+        let api = Url::parse("https://api.curseforge.com/v1/mods").unwrap();
+        let changed = |url| crosses_api_origin(&api, &Url::parse(url).unwrap());
+        assert!(changed("https://example.com/mods"));
+        assert!(changed("http://api.curseforge.com/mods"));
+        assert!(changed("https://api.curseforge.com:8443/mods"));
+        assert!(!changed("https://api.curseforge.com/v1/files"));
+        assert!(!crosses_api_origin(
+            &Url::parse("https://example.com/").unwrap(),
+            &api
+        ));
+    }
 
     #[test]
     fn finds_official_mirrors() {
@@ -441,6 +468,12 @@ mod tests {
 
     fn sources(urls: &[&'static str]) -> Vec<(String, &'static str)> {
         urls.iter().map(|url| ((*url).to_owned(), *url)).collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rejects_an_empty_source_list() {
+        let result = race(sources(&[]), |_| async { Ok(answer(200)) }).await;
+        assert!(matches!(result, Err(Error::NoDownloadSources)));
     }
 
     #[tokio::test(start_paused = true)]

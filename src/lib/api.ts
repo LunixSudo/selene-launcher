@@ -34,6 +34,7 @@ export interface Instance {
   icon: string | null;
   cover: string | null;
   playSeconds: number;
+  gameLaunches?: Record<string, Record<string, number>>;
   autoJavaArgs: boolean;
   javaArgs: string;
   javaPath: string | null;
@@ -119,6 +120,7 @@ export interface Account {
 export type SkinVariant = "classic" | "slim";
 
 export interface SkinProfile {
+  id: string;
   name: string;
   skin: { url: string; variant: SkinVariant } | null;
   capes: Cape[];
@@ -295,6 +297,7 @@ export type ErrorKind =
   | "noLoader"
   | "noCompatibleVersion"
   | "alreadyRunning"
+  | "packIncomplete"
   | "gameRunning"
   | "cancelled"
   | "javaNotFound"
@@ -305,6 +308,7 @@ export type ErrorKind =
 export interface CommandError {
   kind: ErrorKind;
   message: string;
+  instanceId?: string;
 }
 
 export interface LaunchProgress {
@@ -415,7 +419,7 @@ export const api = {
   createShortcut: (id: string, icon: number[][]) => invoke<void>("create_shortcut", { id, icon }),
   updateShortcut: (id: string, icon: number[][]) => invoke<void>("update_shortcut", { id, icon }),
   takeStartupLaunch: () => invoke<string | null>("take_startup_launch"),
-  runningGames: () => invoke<string[]>("running_games"),
+  runningGames: () => invoke<{ id: string; stopping: boolean }[]>("running_games"),
   takeMissedCrashes: () => invoke<Record<string, CrashReport>>("take_missed_crashes"),
   checkUpdate: () => invoke<LauncherUpdate | null>("check_update"),
   installUpdate: () => invoke<void>("install_update"),
@@ -446,8 +450,8 @@ export const api = {
   uninstallLauncher: () => invoke<void>("uninstall_launcher"),
   prepareInstance: (id: string) => invoke<void>("prepare_instance", { id }),
   prefetchJava: () => invoke<void>("prefetch_java"),
-  launchInstance: (id: string, server: string | null = null) =>
-    invoke<void>("launch_instance", { id, server }),
+  launchInstance: (id: string, server: string | null = null, world: string | null = null) =>
+    invoke<void>("launch_instance", { id, server, world }),
   stopInstance: (id: string) => invoke<boolean>("stop_instance", { id }),
   cancelLaunch: (id: string) => invoke<void>("cancel_launch", { id }),
   worlds: (instanceId: string) => invoke<World[]>("worlds", { instanceId }),
@@ -487,8 +491,12 @@ export const api = {
     }),
   catalogCategories: (kind: ContentKind, source: Source) =>
     invoke<CategoryTag[]>("catalog_categories", { kind, source }),
-  installedProjects: (instanceId: string, kind: ContentKind, world: string | null) =>
-    invoke<Record<string, string>>("installed_projects", { instanceId, kind, world }),
+  installedProjects: (
+    instanceId: string,
+    kind: ContentKind,
+    world: string | null,
+    source: Source,
+  ) => invoke<Record<string, string>>("installed_projects", { instanceId, kind, world, source }),
   installedContent: (instanceId: string, kind: ContentKind, world: string | null) =>
     invoke<InstalledFile[]>("installed_content", { instanceId, kind, world }),
   previewInstall: (

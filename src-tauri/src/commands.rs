@@ -27,11 +27,11 @@ use selene_core::download::{self, Progress};
 use selene_core::game::{self, Installed, Stage};
 use selene_core::instance::Instance;
 use selene_core::java;
-use selene_core::launch::{self, LaunchAccount, LaunchOptions};
+use selene_core::launch::{self, LaunchAccount, LaunchOptions, LaunchRequest};
 use selene_core::loader::{self, Loader, LoaderRelease, LoaderVersion};
 use selene_core::manifest::VersionKind;
 use selene_core::memory;
-use selene_core::mods::{self, ContentKind};
+use selene_core::mods::ContentKind;
 use selene_core::names::{NameChange, NameStatus};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -43,7 +43,7 @@ use crate::account::{Account, AccountList};
 use crate::config::{Config, GameWindow};
 use crate::discord::Presence;
 use crate::error::{CommandError, CommandResult};
-use crate::state::{Launcher, LogSnapshot};
+use crate::state::{Launcher, LogSnapshot, Operation, RunningGame};
 use crate::{game_window, gpu};
 
 /// Placeholder tokens like the offline "0" would blank out every matching character.
@@ -118,7 +118,6 @@ pub fn accounts(launcher: State<'_, Launcher>) -> AccountList {
     launcher.accounts.list()
 }
 
-/// Opens the Microsoft sign-in page in the browser and waits for the user to finish there.
 #[tauri::command]
 pub async fn sign_in(app: AppHandle, launcher: State<'_, Launcher>) -> CommandResult<Account> {
     launcher
@@ -162,8 +161,9 @@ pub async fn change_name(launcher: State<'_, Launcher>, name: String) -> Command
 }
 
 #[tauri::command]
-pub fn cancel_sign_in(launcher: State<'_, Launcher>) {
-    launcher.accounts.cancel_sign_in();
+pub async fn cancel_sign_in(launcher: State<'_, Launcher>) -> CommandResult<()> {
+    launcher.accounts.cancel_sign_in().await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -226,7 +226,8 @@ pub async fn memory_info(
     Ok(MemoryInfo {
         total: launcher.total_memory_mb,
         max: memory::max_mb(launcher.total_memory_mb),
-        recommended: recommended_memory(&launcher, &instance_id).await?,
+        recommended: memory::for_game(&launcher.game_dir(&instance_id)?, launcher.total_memory_mb)
+            .await?,
     })
 }
 
@@ -237,11 +238,7 @@ pub async fn set_instance_memory(
     instance_id: String,
     max_memory_mb: Option<u32>,
 ) -> CommandResult<Instance> {
-    let mut instance = launcher
-        .instances
-        .get(&instance_id)
-        .await
-        .ok_or_else(|| CommandError::UnknownInstance(instance_id.clone()))?;
+    let mut instance = launcher.instances.require(&instance_id).await?;
     let max = memory::max_mb(launcher.total_memory_mb);
     let min = u32::try_from(memory::MIN_MB).unwrap_or(max);
     instance.max_memory_mb = max_memory_mb.map(|amount| amount.clamp(min.min(max), max));
@@ -259,11 +256,7 @@ pub async fn update_instance(
     cover: Option<String>,
     group: Option<String>,
 ) -> CommandResult<Instance> {
-    let mut instance = launcher
-        .instances
-        .get(&id)
-        .await
-        .ok_or_else(|| CommandError::UnknownInstance(id.clone()))?;
+    let mut instance = launcher.instances.require(&id).await?;
     let name = name.trim();
     if !name.is_empty() {
         name.clone_into(&mut instance.name);
@@ -298,22 +291,12 @@ pub async fn set_launch_options(
     java_args: String,
     java_path: Option<PathBuf>,
 ) -> CommandResult<Instance> {
-    let mut instance = launcher
-        .instances
-        .get(&instance_id)
-        .await
-        .ok_or_else(|| CommandError::UnknownInstance(instance_id.clone()))?;
+    let mut instance = launcher.instances.require(&instance_id).await?;
     instance.auto_java_args = auto_java_args;
     java_args.trim().clone_into(&mut instance.java_args);
     instance.java_path = java_path.filter(|path| !path.as_os_str().is_empty());
     launcher.instances.save(&instance).await?;
     Ok(instance)
-}
-
-async fn recommended_memory(launcher: &Launcher, instance_id: &str) -> CommandResult<u32> {
-    let mods = mods::list(&launcher.game_dir(instance_id)?, ContentKind::Mod).await?;
-    let enabled = mods.iter().filter(|file| file.enabled).count();
-    Ok(memory::recommended_mb(launcher.total_memory_mb, enabled))
 }
 
 #[tauri::command]
@@ -340,7 +323,7 @@ pub fn take_missed_crashes(launcher: State<'_, Launcher>) -> HashMap<String, Cra
 
 /// Games started before the launcher window was opened again.
 #[tauri::command]
-pub fn running_games(launcher: State<'_, Launcher>) -> Vec<String> {
+pub fn running_games(launcher: State<'_, Launcher>) -> Vec<RunningGame> {
     launcher.running_games()
 }
 
@@ -382,27 +365,22 @@ pub async fn launch_instance(
     launcher: State<'_, Launcher>,
     id: String,
     server: Option<String>,
+    world: Option<String>,
 ) -> CommandResult<()> {
-    let instance = launcher
-        .instances
-        .get(&id)
-        .await
-        .ok_or_else(|| CommandError::UnknownInstance(id.clone()))?;
-    let account = launcher.accounts.launch_account(&launcher.client).await?;
     // A background download of this instance gives way; the start fetches what is left at
     // full speed.
     if launcher.is_preparing_in_background(&id) {
         launcher.cancel_preparing(&id).await?;
     }
-    let Some(cancelled) = launcher.start_running(&id, true) else {
+    let Some(cancelled) = launcher.start_running(&id, Operation::Launch) else {
         return Err(CommandError::AlreadyRunning(id));
     };
 
-    let result = start_game(&app, &launcher, instance, account, server, cancelled).await;
+    let result = start_game(&app, &launcher, &id, server, world, cancelled).await;
     if result.is_err() {
         launcher.stop_running(&id);
         // The window may have been closed while the game was being prepared.
-        if app.get_webview_window(crate::MAIN_WINDOW).is_none() && !launcher.any_running() {
+        if app.webview_windows().is_empty() && !launcher.any_running() {
             app.exit(0);
         }
     }
@@ -417,22 +395,19 @@ pub async fn prepare_instance(
     launcher: State<'_, Launcher>,
     id: String,
 ) -> CommandResult<()> {
-    if launcher.accounts.list().active.is_none() {
-        return Ok(());
-    }
-    let instance = launcher
-        .instances
-        .get(&id)
-        .await
-        .ok_or_else(|| CommandError::UnknownInstance(id.clone()))?;
-    let Some(cancelled) = launcher.start_running(&id, false) else {
+    let Some(cancelled) = launcher.start_running(&id, Operation::Prepare) else {
         return Ok(());
     };
     let result = tokio::select! {
         // Other instances keep downloading meanwhile; only idle work makes way.
-        result = download::alongside(install_game(&app, &launcher, &instance)) => {
-            result.map(drop)
-        }
+        result = download::alongside(async {
+            let instance = launcher.instances.require(&id).await?;
+            instance.ensure_pack_ready()?;
+            if launcher.accounts.list().active.is_some() {
+                install_game(&app, &launcher, &instance).await?;
+            }
+            Ok(())
+        }) => result,
         _ = cancelled => Err(CommandError::Cancelled),
     };
     launcher.stop_running(&id);
@@ -482,15 +457,19 @@ pub async fn cancel_launch(launcher: State<'_, Launcher>, id: String) -> Command
 async fn start_game(
     app: &AppHandle,
     launcher: &Launcher,
-    instance: Instance,
-    account: LaunchAccount,
+    id: &str,
     server: Option<String>,
+    world: Option<String>,
     mut cancelled: oneshot::Receiver<()>,
 ) -> CommandResult<()> {
+    // Read after reserving the instance: a pack update may have started while waiting.
+    let instance = launcher.instances.require(id).await?;
+    instance.ensure_pack_ready()?;
+    let account = launcher.accounts.launch_account(&launcher.client).await?;
     tokio::select! {
         result = prepare_game(app, launcher, &instance) => {
             let installed = result?;
-            run_game(app, launcher, instance, account, server, installed).await
+            run_game(app, launcher, instance, account, server, world, installed).await
         }
         _ = &mut cancelled => Err(CommandError::Cancelled),
     }
@@ -518,20 +497,6 @@ async fn prepare_game(
     install_game(app, launcher, instance).await
 }
 
-/// The Java chosen for the instance, or the one installed for its version, which then runs
-/// on the faster graphics card if asked.
-fn game_java(instance: &Instance, installed: &Installed, fast_gpu: bool) -> CommandResult<PathBuf> {
-    match &instance.java_path {
-        Some(path) if path.is_file() => Ok(path.clone()),
-        Some(path) => Err(CommandError::JavaNotFound(path.clone())),
-        None => {
-            let java = installed.java.executable();
-            gpu::set_high_performance(&java, fast_gpu);
-            Ok(java)
-        }
-    }
-}
-
 fn log_start(instance: &Instance, options: &LaunchOptions) {
     let loader = instance
         .loader
@@ -539,16 +504,12 @@ fn log_start(instance: &Instance, options: &LaunchOptions) {
         .map(|loader| format!(" {:?} {}", loader.loader, loader.version))
         .unwrap_or_default();
     log::info!(
-        "starting {} ({}{loader}), {} MB, Java {}, arguments: {}",
+        "starting {} ({}{loader}), {} MB, Java {}, {} extra JVM arguments",
         instance.id,
         instance.version,
         options.max_memory_mb,
         options.java.display(),
-        if options.extra_jvm_args.is_empty() {
-            "official only".to_owned()
-        } else {
-            options.extra_jvm_args.join(" ")
-        }
+        options.extra_jvm_args.len()
     );
 }
 
@@ -558,96 +519,70 @@ async fn run_game(
     instance: Instance,
     account: LaunchAccount,
     server: Option<String>,
+    world: Option<String>,
     installed: Installed,
 ) -> CommandResult<()> {
-    let dirs = &launcher.dirs;
-    let token = account.access_token.clone();
+    let legacy_forge = instance
+        .loader
+        .as_ref()
+        .is_some_and(|loader| loader.loader == Loader::Forge)
+        && installed.version.minecraft_arguments.is_some();
     let config = launcher.config.get();
     let game_window = config.game_window;
-    let java = game_java(&instance, &installed, config.high_performance_gpu)?;
-    let game_dir = launcher.instances.game_dir(&instance.id);
-    let game_assets_dir = installed.game_assets(dirs, &game_dir)?;
-    let max_memory_mb = match instance.max_memory_mb {
-        Some(amount) => amount,
-        None => recommended_memory(launcher, &instance.id).await?,
-    };
-    let options = LaunchOptions {
-        java,
-        game_dir,
-        assets_dir: dirs.assets(),
-        game_assets_dir,
-        libraries_dir: dirs.libraries(),
-        versions_dir: dirs.versions(),
-        natives_dir: dirs.natives(&installed.version.id),
+    let request = LaunchRequest {
         account,
-        max_memory_mb,
+        server,
+        world,
         resolution: match game_window {
             GameWindow::Custom { width, height } => Some((width, height)),
             GameWindow::Fullscreen | GameWindow::Standard => None,
         },
-        fullscreen: false,
-        server,
-        extra_jvm_args: if instance.auto_java_args {
-            let mut args = launch::tuned_jvm_args(max_memory_mb, crate::hardware::cores());
-            // A Java of the player's own may be any version, so only the installed one gets it.
-            if instance.java_path.is_none()
-                && let Some(java) = &installed.version.java_version
-            {
-                args.extend(launch::class_archive_args(
-                    java.major_version,
-                    &launcher.instances.class_archive(&instance.id),
-                ));
-            }
-            args
-        } else {
-            instance
-                .java_args
-                .split_whitespace()
-                .map(str::to_owned)
-                .collect()
-        },
+        total_memory_mb: launcher.total_memory_mb,
+        cores: crate::hardware::cores(),
     };
+    let options = LaunchOptions::for_instance(
+        &launcher.dirs,
+        &launcher.instances,
+        &instance,
+        &installed,
+        request,
+    )
+    .await?;
+    if instance.java_path.is_none() {
+        gpu::set_high_performance(&options.java, config.high_performance_gpu);
+    }
     log_start(&instance, &options);
-    launch::extract_natives(&installed.version, &options)?;
     let language = config
         .game_language
         .or_else(|| sys_locale::get_locale().and_then(|locale| launch::game_language(&locale)));
-    if let Some(language) = language {
-        launch::set_first_language(&options.game_dir, &installed.version, &language)?;
-    }
-    if game_window == GameWindow::Fullscreen {
-        // On Windows the game loads in a window and is switched over once ready; started
-        // fullscreen, it shows as not responding for the whole loading screen.
-        let fullscreen_from_start = !cfg!(windows);
-        launch::set_option(
-            &options.game_dir,
-            "fullscreen",
-            &fullscreen_from_start.to_string(),
-        )?;
-    }
+    // On Windows switch to fullscreen only after the loading screen stops blocking input.
+    let fullscreen_on_start = (game_window == GameWindow::Fullscreen).then_some(!cfg!(windows));
+    let command =
+        options.prepare_command(&installed.version, language.as_deref(), fullscreen_on_start)?;
+    let child = tokio::process::Command::from(command.to_command())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(CommandError::Spawn)?;
 
-    let child = tokio::process::Command::from(
-        launch::build_command(&installed.version, &options).to_command(),
-    )
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()
-    .map_err(CommandError::Spawn)?;
-
+    let game_version = instance.version.clone();
     let mut latest = launcher
         .instances
         .get(&instance.id)
         .await
         .unwrap_or(instance);
-    latest.last_played = Some(Timestamp::now());
-    launcher.instances.save(&latest).await?;
+    latest.record_game_start(game_version, Timestamp::now());
+    if let Err(err) = launcher.instances.save(&latest).await {
+        // The process is already alive and still needs its log reader and stop handler.
+        log::warn!("could not save the game start: {err}");
+    }
     let instance = latest;
     launcher.clear_log(&instance.id);
-    let _ = app.emit("game-started", &instance.id);
 
     let (stop, stopped) = oneshot::channel();
     launcher.set_stopper(&instance.id, stop);
+    let _ = app.emit("game-started", &instance.id);
     if cfg!(windows)
         && game_window == GameWindow::Fullscreen
         && let Some(pid) = child.id()
@@ -658,7 +593,14 @@ async fn run_game(
             pid,
         ));
     }
-    tauri::async_runtime::spawn(watch_game(app.clone(), instance.id, token, child, stopped));
+    tauri::async_runtime::spawn(watch_game(
+        app.clone(),
+        instance.id,
+        options.account.access_token,
+        child,
+        stopped,
+        legacy_forge,
+    ));
     Ok(())
 }
 
@@ -718,7 +660,7 @@ async fn install_game(
         if let selene_core::Error::LoaderInstaller(output) = err {
             launcher.clear_log(&instance.id);
             for line in output.lines() {
-                launcher.push_log(&instance.id, line.to_owned());
+                launcher.push_log(&instance.id, line.to_owned(), false);
             }
         }
     })
@@ -769,6 +711,7 @@ async fn watch_game(
     token: String,
     mut child: tokio::process::Child,
     mut stopped: oneshot::Receiver<()>,
+    legacy_forge: bool,
 ) {
     let started = Instant::now();
     let forward = |output| {
@@ -778,6 +721,7 @@ async fn watch_game(
             token.clone(),
             started,
             output,
+            legacy_forge,
         ))
     };
     let stdout = child.stdout.take().map(|out| forward(Box::new(out)));
@@ -828,7 +772,7 @@ async fn watch_game(
         // Looking them up may need the network, which must not hold back the report for long.
         crash.unfit = tokio::time::timeout(
             UNFIT_LOOKUP_TIMEOUT,
-            content::unfit_mods(&launcher, &instance_id),
+            launcher.content().unfit_mods(&instance_id),
         )
         .await
         .unwrap_or_default();
@@ -930,6 +874,7 @@ async fn forward_log(
     token: String,
     started: Instant,
     output: Box<dyn AsyncRead + Send + Unpin>,
+    legacy_forge: bool,
 ) {
     let mut reader = BufReader::new(output);
     let mut loaded = false;
@@ -953,14 +898,14 @@ async fn forward_log(
                     };
                     buffer.clear();
                     // How long loading takes tells whether changes to the start made it faster.
-                    if !loaded && game_window::is_loaded_marker(&line) {
+                    if !loaded && game_window::is_loaded_marker(&line, legacy_forge) {
                         loaded = true;
                         log::info!(
                             "{instance_id} loaded in {:.1} s",
                             started.elapsed().as_secs_f32()
                         );
                     }
-                    let number = app.state::<Launcher>().push_log(&instance_id, line.clone());
+                    let number = app.state::<Launcher>().push_log(&instance_id, line.clone(), loaded);
                     pending.push(LogLine { number, text: line });
                 }
                 if ended {

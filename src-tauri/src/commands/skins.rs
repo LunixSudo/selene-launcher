@@ -19,6 +19,7 @@ const MAX_SKIN_BYTES: u64 = 1024 * 1024;
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkinProfile {
+    id: String,
     name: String,
     skin: Option<ActiveSkin>,
     capes: Vec<Cape>,
@@ -176,6 +177,7 @@ async fn remember(launcher: &Launcher, profile: Profile) -> CommandResult<SkinPr
         })
         .collect();
     Ok(SkinProfile {
+        id: profile.id,
         name: profile.name,
         skin,
         capes,

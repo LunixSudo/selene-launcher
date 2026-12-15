@@ -1,18 +1,13 @@
 <script lang="ts">
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import {
-    api,
-    type ContentKind,
-    type ProjectPage,
-    type ProjectRef,
-    type ProjectVersion,
-  } from "#lib/api.ts";
-  import { describeError } from "#lib/errors.ts";
+  import { untrack } from "svelte";
+  import type { ContentKind, ProjectRef } from "#lib/api.ts";
   import { externalLinks } from "#lib/external-links.ts";
   import { relativeTime } from "#lib/format.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { renderMarkup } from "#lib/markup.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
+  import { ProjectDetails, type ProjectView } from "#lib/state/project-details.svelte.ts";
   import Dialog from "./Dialog.svelte";
   import Segmented from "./Segmented.svelte";
 
@@ -24,6 +19,7 @@
     project,
     installedFile = null,
     installedVersion = null,
+    fallbackTitle = "",
     startOn = "about",
     onchange,
   }: {
@@ -35,181 +31,159 @@
     /** File to replace when a version is picked; without it the dialog only shows info. */
     installedFile?: string | null;
     installedVersion?: string | null;
-    startOn?: "about" | "versions";
+    fallbackTitle?: string;
+    startOn?: ProjectView;
     onchange?: () => void;
   } = $props();
 
-  type View = "about" | "versions";
-
-  let view = $state<View>("about");
-  let page = $state.raw<ProjectPage | null>(null);
-  let versions = $state.raw<ProjectVersion[] | null>(null);
-  let expanded = $state<string | null>(null);
-  let changelogs = $state<Record<string, string>>({});
-  let busy = $state<string | null>(null);
-  let error = $state<string | null>(null);
-
   const views = $derived([
-    { value: "about" as View, label: t("project.about") },
-    { value: "versions" as View, label: t("project.versions") },
+    { value: "about" as const, label: t("project.about") },
+    { value: "versions" as const, label: t("project.versions") },
   ]);
 
+  const details = $derived(
+    open
+      ? new ProjectDetails(
+          {
+            instanceId,
+            kind,
+            world,
+            installedFile,
+            installedVersion,
+            project: { source: project.source, id: project.id },
+          },
+          startOn,
+          () => {
+            onchange?.();
+            open = false;
+          },
+        )
+      : null,
+  );
+  const page = $derived(details?.page.value);
+
   $effect(() => {
-    if (!open) {
-      return;
-    }
-    view = startOn;
-    page = null;
-    versions = null;
-    expanded = null;
-    error = null;
-    const ref = project;
-    // A project opened right after another must not show the first one's late answers.
-    let stale = false;
-    api
-      .projectPage(kind, ref)
-      .then((loaded) => {
-        if (!stale) {
-          page = loaded;
-        }
-      })
-      .catch((err) => {
-        if (!stale) {
-          error = describeError(err);
-        }
-      });
-    api
-      .projectVersions(instanceId, kind, ref)
-      .then((loaded) => {
-        if (!stale) {
-          versions = loaded;
-        }
-      })
-      .catch(() => {
-        if (!stale) {
-          versions = [];
-        }
-      });
-    return () => {
-      stale = true;
-    };
+    const current = details;
+    if (current) return untrack(() => current.start());
   });
-
-  async function toggleChangelog(version: ProjectVersion) {
-    expanded = expanded === version.id ? null : version.id;
-    if (expanded && !(version.id in changelogs)) {
-      changelogs[version.id] =
-        version.changelog ??
-        (project.source === "curseforge"
-          ? await api.curseforgeChangelog(project.id, version.id).catch(() => "")
-          : "");
-    }
-  }
-
-  async function install(version: ProjectVersion) {
-    if (!installedFile) {
-      return;
-    }
-    busy = version.id;
-    error = null;
-    try {
-      await api.installVersion(instanceId, kind, world, project, version.id, installedFile);
-      onchange?.();
-      open = false;
-    } catch (err) {
-      error = describeError(err);
-    } finally {
-      busy = null;
-    }
-  }
 </script>
 
-<Dialog bind:open title={page?.title ?? ""} width={720} onsubmit={() => (open = false)}>
-  <div class="head">
-    {#if page?.iconUrl}
-      <img class="icon" src={page.iconUrl} alt="">
-    {/if}
-    <p class="summary">{page?.description ?? ""}</p>
-    <Segmented bind:value={view} options={views} name="project-view" label={page?.title ?? ""} />
+{#snippet retry(message: string, request: () => void)}
+  <div class="retry">
+    <p class="error" role="alert">{message}</p>
+    <button type="button" class="pill-button" onclick={request}>{t("account.retry")}</button>
   </div>
+{/snippet}
 
-  {#if error}
-    <p class="error" role="alert">{error}</p>
-  {/if}
-
-  <div class="scroll" {@attach externalLinks} {@attach scrollFade}>
-    {#if view === "about"}
-      {#if page}
-        {#if page.gallery.length > 0}
-          <div class="gallery">
-            {#each page.gallery as url (url)}
-              <img src={url} alt="" loading="lazy">
-            {/each}
-          </div>
-        {/if}
-        <div class="markup">{@html renderMarkup(page.body, page.format)}</div>
-      {:else if !error}
-        <p class="muted">…</p>
+<Dialog bind:open title={page?.title ?? fallbackTitle} width={720} onsubmit={() => (open = false)}>
+  {#if details}
+    {@const card = details}
+    {@const versions = card.versions.value}
+    <div class="head">
+      {#if page?.iconUrl}
+        <img class="icon" src={page.iconUrl} alt="">
       {/if}
-    {:else if versions && versions.length === 0}
-      <p class="muted">{t("project.noVersions")}</p>
-    {:else if versions}
-      <ul class="versions">
-        {#each versions as version (version.id)}
-          {@const current = version.versionNumber === installedVersion}
-          <li>
-            <div class="version">
-              <div class="row-info">
-                <span class="row-title">
-                  {version.name}
-                  {#if version.channel !== "release"}
-                    <span class="channel {version.channel}">
-                      {t(`project.channels.${version.channel}`)}
-                    </span>
-                  {/if}
-                </span>
-                <span class="row-meta">
-                  {version.published ? relativeTime(version.published) : version.versionNumber}
-                </span>
-              </div>
-              <button type="button" class="pill-button" onclick={() => toggleChangelog(version)}>
-                {t("project.showChangelog")}
-              </button>
-              {#if installedFile}
+      <p class="summary">{page?.description ?? ""}</p>
+      <Segmented
+        bind:value={() => card.view, (view) => card.select(view)}
+        options={views}
+        name="project-view"
+        label={page?.title ?? fallbackTitle}
+      />
+    </div>
+
+    {#if card.installError}
+      <p class="error" role="alert">{card.installError}</p>
+    {/if}
+
+    <div class="scroll" {@attach externalLinks} {@attach scrollFade}>
+      {#if card.view === "about"}
+        {#if page}
+          {#if page.gallery.length > 0}
+            <div class="gallery">
+              {#each page.gallery as url (url)}
+                <img src={url} alt="" loading="lazy">
+              {/each}
+            </div>
+          {/if}
+          <div class="markup">{@html renderMarkup(page.body, page.format)}</div>
+        {:else if card.page.error}
+          {@render retry(card.page.error, () => card.page.load())}
+        {:else}
+          <p class="muted" role="status">{t("instance.loadingMore")}</p>
+        {/if}
+      {:else if card.versions.error}
+        {@render retry(card.versions.error, () => card.versions.load())}
+      {:else if !versions}
+        <p class="muted" role="status">{t("instance.loadingMore")}</p>
+      {:else if versions.length === 0}
+        <p class="muted">{t("project.noVersions")}</p>
+      {:else}
+        <ul class="versions">
+          {#each versions as version (version.id)}
+            {@const current = version.versionNumber === installedVersion}
+            <li>
+              <div class="version">
+                <div class="row-info">
+                  <span class="row-title">
+                    {version.name}
+                    {#if version.channel !== "release"}
+                      <span class="channel {version.channel}">
+                        {t(`project.channels.${version.channel}`)}
+                      </span>
+                    {/if}
+                  </span>
+                  <span class="row-meta">
+                    {version.published ? relativeTime(version.published) : version.versionNumber}
+                  </span>
+                </div>
                 <button
                   type="button"
-                  class="pill-button primary"
-                  disabled={current || busy !== null}
-                  onclick={() => install(version)}
+                  class="pill-button"
+                  aria-expanded={card.expanded?.id === version.id}
+                  onclick={() => card.toggleChangelog(version)}
                 >
-                  {current
-                    ? t("project.installed")
-                    : busy === version.id
-                      ? t("project.installing")
-                      : t("project.install")}
+                  {t("project.showChangelog")}
                 </button>
+                {#if installedFile}
+                  <button
+                    type="button"
+                    class="pill-button primary"
+                    disabled={current || card.busy !== null}
+                    onclick={() => card.install(version)}
+                  >
+                    {current
+                      ? t("project.installed")
+                      : card.busy === version.id
+                        ? t("project.installing")
+                        : t("project.install")}
+                  </button>
+                {/if}
+              </div>
+              {#if card.expanded?.id === version.id}
+                {@const log = card.expanded.log}
+                {@const changelog = log.value}
+                {#if log.error}
+                  {@render retry(log.error, () => log.load())}
+                {:else if changelog === undefined}
+                  <p class="muted" role="status">{t("instance.loadingMore")}</p>
+                {:else if changelog.trim()}
+                  <div class="markup changelog">
+                    {@html renderMarkup(
+                      changelog,
+                      project.source === "modrinth" ? "markdown" : "html",
+                    )}
+                  </div>
+                {:else}
+                  <p class="muted">{t("project.noChangelog")}</p>
+                {/if}
               {/if}
-            </div>
-            {#if expanded === version.id}
-              {@const changelog = changelogs[version.id]}
-              {#if changelog === undefined}
-                <p class="muted">…</p>
-              {:else if changelog.trim()}
-                <div class="markup changelog">
-                  {@html renderMarkup(
-                    changelog,
-                    project.source === "modrinth" ? "markdown" : "html",
-                  )}
-                </div>
-              {:else}
-                <p class="muted">{t("project.noChangelog")}</p>
-              {/if}
-            {/if}
-          </li>
-        {/each}
-      </ul>
-    {/if}
-  </div>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+  {/if}
 
   {#snippet actions()}
     {#if page}
@@ -222,6 +196,7 @@
 </Dialog>
 
 <style>
+  .retry,
   .head {
     display: flex;
     align-items: center;

@@ -27,6 +27,87 @@ pub fn is_plain_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(['/', '\\', ':', '\0']) && !name.ends_with(['.', ' '])
 }
 
+pub(crate) fn portable_name(name: &str) -> bool {
+    if !is_plain_name(name)
+        || name.contains(['<', '>', '"', '|', '?', '*'])
+        || name.chars().any(char::is_control)
+    {
+        return false;
+    }
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_uppercase();
+    !matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) && !(stem.len() > 3
+        && (stem.starts_with("COM") || stem.starts_with("LPT"))
+        && matches!(
+            &stem[3..],
+            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+        ))
+}
+
+/// Bounds the decompressed size as well as the size advertised by the container.
+pub(crate) fn read_limited(reader: impl io::Read, limit: u64) -> io::Result<Vec<u8>> {
+    use io::Read;
+    let mut bytes = Vec::new();
+    reader.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "file exceeds the supported size",
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Directory junctions on Windows can point outside an instance just like symbolic links.
+pub(crate) fn is_link(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.is_symlink()
+    }
+}
+
+/// Checks existing components below the trusted game directory before a pack uses them.
+pub(crate) fn check_unlinked(root: &Path, relative: &Path) -> Result<()> {
+    let mut current = root.to_owned();
+    for component in relative.components() {
+        if !matches!(component, Component::Normal(_)) {
+            return Err(Error::io(
+                relative,
+                io::Error::from(io::ErrorKind::InvalidInput),
+            ));
+        }
+        current.push(component);
+        match std::fs::symlink_metadata(&current) {
+            Ok(meta) if is_link(&meta) => {
+                return Err(Error::io(
+                    &current,
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "linked paths are not supported here",
+                    ),
+                ));
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => break,
+            Err(err) => return Err(Error::io(&current, err)),
+        }
+    }
+    Ok(())
+}
+
 /// Writes `bytes` next to `path` and renames the result over it, so a crash or a full disk
 /// never leaves a half-written settings file behind.
 pub async fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -105,6 +186,15 @@ fn temporary_path(path: &Path) -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_reads_accept_the_exact_limit() {
+        assert_eq!(read_limited(&b"1234"[..], 4).unwrap(), b"1234");
+        assert_eq!(
+            read_limited(&b"12345"[..], 4).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
 
     #[test]
     fn keeps_paths_inside_their_folder() {

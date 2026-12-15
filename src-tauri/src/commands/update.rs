@@ -60,6 +60,9 @@ pub fn can_uninstall() -> bool {
 /// Starts the Windows uninstaller and closes the launcher so its files can be removed.
 #[tauri::command]
 pub fn uninstall_launcher(app: AppHandle) -> CommandResult<()> {
+    if app.state::<Launcher>().any_running() {
+        return Err(CommandError::GameRunning);
+    }
     let uninstaller = uninstaller()
         .ok_or_else(|| CommandError::Io(std::io::Error::from(std::io::ErrorKind::NotFound)))?;
     std::process::Command::new(uninstaller)

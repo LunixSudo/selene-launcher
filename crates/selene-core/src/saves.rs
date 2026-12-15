@@ -3,7 +3,7 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use fastnbt::Value;
@@ -84,6 +84,7 @@ pub fn saves_dir(game_dir: &Path) -> PathBuf {
 /// Worlds with a readable `level.dat`, most recently played first.
 pub fn worlds(game_dir: &Path) -> Result<Vec<World>> {
     let saves = saves_dir(game_dir);
+    crate::fs::check_unlinked(game_dir, Path::new(SAVES_DIR))?;
     let entries = match fs::read_dir(&saves) {
         Ok(entries) => entries,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -92,18 +93,30 @@ pub fn worlds(game_dir: &Path) -> Result<Vec<World>> {
 
     let mut worlds: Vec<World> = entries
         .flatten()
-        .filter_map(|entry| read_world(&entry.path()))
+        .filter_map(|entry| {
+            let relative = Path::new(SAVES_DIR).join(entry.file_name());
+            crate::fs::check_unlinked(game_dir, &relative.join("level.dat")).ok()?;
+            read_world(&entry.path())
+        })
         .collect();
     worlds.sort_by_key(|world| Reverse(world.last_played));
     Ok(worlds)
 }
 
+fn read_level(path: &Path) -> Result<Vec<u8>> {
+    const MAX_LEVEL_BYTES: u64 = 64 * 1024 * 1024;
+    let file = File::open(path).map_err(|err| Error::io(path, err))?;
+    crate::fs::read_limited(GzDecoder::new(file), MAX_LEVEL_BYTES)
+        .map_err(|err| Error::io(path, err))
+}
+
+pub(crate) fn is_readable_world(dir: &Path) -> bool {
+    read_world(dir).is_some()
+}
+
 fn read_world(dir: &Path) -> Option<World> {
     let folder = dir.file_name()?.to_str()?.to_owned();
-    let mut bytes = Vec::new();
-    GzDecoder::new(File::open(dir.join("level.dat")).ok()?)
-        .read_to_end(&mut bytes)
-        .ok()?;
+    let bytes = read_level(&dir.join("level.dat")).ok()?;
     let level: LevelDat = fastnbt::from_bytes(&bytes).ok()?;
     let data = level.data;
 
@@ -126,31 +139,39 @@ fn read_world(dir: &Path) -> Option<World> {
             .last_played
             .and_then(|millis| Timestamp::from_millisecond(millis).ok()),
         game_mode,
-        icon: icon.is_file().then_some(icon),
+        icon: icon
+            .symlink_metadata()
+            .ok()
+            .filter(|m| m.is_file() && !crate::fs::is_link(m))
+            .map(|_| icon),
     })
 }
 
 /// Packs a world into `backups/<folder>-<time>.zip` and returns the archive's path.
 pub fn back_up_world(game_dir: &Path, folder: &str) -> Result<PathBuf> {
     let world = world_dir(game_dir, folder)?;
+    crate::fs::check_unlinked(game_dir, Path::new(BACKUPS_DIR))?;
     let backups = game_dir.join(BACKUPS_DIR);
     fs::create_dir_all(&backups).map_err(|err| Error::io(&backups, err))?;
     let out = backups.join(format!(
         "{folder}-{}.zip",
-        Timestamp::now().strftime("%Y-%m-%d_%H-%M-%S")
+        Timestamp::now().strftime("%Y-%m-%d_%H-%M-%S-%9f")
     ));
-
-    let file = File::create(&out).map_err(|err| Error::io(&out, err))?;
-    let mut zip = zip::ZipWriter::new(file);
+    let mut temp =
+        tempfile::NamedTempFile::new_in(&backups).map_err(|err| Error::io(&backups, err))?;
+    let mut zip = zip::ZipWriter::new(temp.as_file_mut());
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     let mut stack = vec![world.clone()];
     while let Some(dir) = stack.pop() {
-        for entry in fs::read_dir(&dir)
-            .map_err(|err| Error::io(&dir, err))?
-            .flatten()
-        {
-            let path = entry.path();
-            if path.is_dir() {
+        for entry in fs::read_dir(&dir).map_err(|err| Error::io(&dir, err))? {
+            let path = entry.map_err(|err| Error::io(&dir, err))?.path();
+            let meta = path
+                .symlink_metadata()
+                .map_err(|err| Error::io(&path, err))?;
+            if crate::fs::is_link(&meta) || !(meta.is_file() || meta.is_dir()) {
+                continue;
+            }
+            if meta.is_dir() {
                 stack.push(path);
                 continue;
             }
@@ -164,21 +185,20 @@ pub fn back_up_world(game_dir: &Path, folder: &str) -> Result<PathBuf> {
             let name = relative.to_string_lossy().replace('\\', "/");
             zip.start_file(name, options)
                 .map_err(|err| Error::io(&out, err.into()))?;
-            let bytes = fs::read(&path).map_err(|err| Error::io(&path, err))?;
-            zip.write_all(&bytes).map_err(|err| Error::io(&out, err))?;
+            let mut input = File::open(&path).map_err(|err| Error::io(&path, err))?;
+            std::io::copy(&mut input, &mut zip).map_err(|err| Error::io(&out, err))?;
         }
     }
     zip.finish().map_err(|err| Error::io(&out, err.into()))?;
+    temp.persist_noclobber(&out)
+        .map_err(|err| Error::io(&out, err.error))?;
     Ok(out)
 }
 
 /// Changes the name the game shows for a world; the folder stays as it is.
 pub fn rename_world(game_dir: &Path, folder: &str, name: &str) -> Result<()> {
     let path = world_dir(game_dir, folder)?.join("level.dat");
-    let mut bytes = Vec::new();
-    GzDecoder::new(File::open(&path).map_err(|err| Error::io(&path, err))?)
-        .read_to_end(&mut bytes)
-        .map_err(|err| Error::io(&path, err))?;
+    let bytes = read_level(&path)?;
     let mut level: Value = fastnbt::from_bytes(&bytes)?;
     let Value::Compound(root) = &mut level else {
         return Err(Error::io(&path, std::io::ErrorKind::InvalidData.into()));
@@ -252,7 +272,14 @@ fn folder_for(saves: &Path, name: &str, current: &str) -> String {
 /// Resolves a world folder, refusing names that would point outside `saves`.
 pub fn world_dir(game_dir: &Path, folder: &str) -> Result<PathBuf> {
     let dir = saves_dir(game_dir).join(folder);
-    if crate::fs::is_plain_name(folder) && dir.is_dir() {
+    if !crate::fs::is_plain_name(folder) {
+        return Err(Error::io(&dir, std::io::ErrorKind::InvalidInput.into()));
+    }
+    crate::fs::check_unlinked(
+        game_dir,
+        &Path::new(SAVES_DIR).join(folder).join("level.dat"),
+    )?;
+    if dir.is_dir() {
         Ok(dir)
     } else {
         Err(Error::io(
@@ -341,6 +368,7 @@ fn compound(value: &Value) -> Option<&HashMap<String, Value>> {
 
 /// Screenshots, newest first.
 pub fn screenshots(game_dir: &Path) -> Result<Vec<Screenshot>> {
+    crate::fs::check_unlinked(game_dir, Path::new(SCREENSHOTS_DIR))?;
     let dir = game_dir.join(SCREENSHOTS_DIR);
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
@@ -353,6 +381,10 @@ pub fn screenshots(game_dir: &Path) -> Result<Vec<Screenshot>> {
         .filter(|path| {
             path.extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+        })
+        .filter(|path| {
+            path.symlink_metadata()
+                .is_ok_and(|m| m.is_file() && !crate::fs::is_link(&m))
         })
         .map(|path| Screenshot {
             name: path
@@ -374,6 +406,7 @@ pub fn screenshots(game_dir: &Path) -> Result<Vec<Screenshot>> {
 /// files count, as in [`screenshots`], so opening one never runs a program left in the folder.
 pub fn screenshot_path(game_dir: &Path, name: &str) -> Result<PathBuf> {
     let path = game_dir.join(SCREENSHOTS_DIR).join(name);
+    crate::fs::check_unlinked(game_dir, &Path::new(SCREENSHOTS_DIR).join(name))?;
     let png = path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("png"));
@@ -420,6 +453,30 @@ mod tests {
         assert_eq!(worlds[0].folder, "new");
         assert_eq!(worlds[0].game_mode, Some(GameMode::Creative));
         assert_eq!(worlds[1].name, "Old world");
+    }
+
+    #[test]
+    fn a_local_server_accepts_a_world_backed_up_by_the_launcher() {
+        let base = tempfile::tempdir().unwrap();
+        let game = base.path().join("instance");
+        write_level(&game.join("saves/Spawn"), "Spawn", 1_000, 1);
+        let archive = back_up_world(&game, "Spawn").unwrap();
+        let server = base.path().join("server-0000000000000001");
+        write_level(&server.join("survival"), "Previous", 2_000, 0);
+        fs::write(server.join("server.properties"), "level-name=survival\n").unwrap();
+        crate::server::workspace::reset_world(&server, Some(&archive)).unwrap();
+        assert_eq!(read_world(&server.join("survival")).unwrap().name, "Spawn");
+        let history = crate::server::workspace::history(&server).unwrap();
+        let snapshot = fs::read_dir(history)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert_eq!(
+            read_world(&snapshot.join("server/survival")).unwrap().name,
+            "Previous"
+        );
     }
 
     #[test]

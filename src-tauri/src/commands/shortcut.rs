@@ -76,11 +76,7 @@ async fn write_instance_shortcut(
     id: &str,
     icon: &[Vec<u8>],
 ) -> CommandResult<()> {
-    let instance = launcher
-        .instances
-        .get(id)
-        .await
-        .ok_or_else(|| CommandError::UnknownInstance(id.to_owned()))?;
+    let instance = launcher.instances.require(id).await?;
     let desktop = app
         .path()
         .desktop_dir()
