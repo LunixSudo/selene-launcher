@@ -1,0 +1,5 @@
+minimumReleaseAgeExclude:
+  - marked@18.4.2
+  - svelte-check@4.8.1
+  - svelte@5.61.1
+  - vite@8.4.4
