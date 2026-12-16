@@ -94,8 +94,7 @@
       <div class="actions">
         <button
           type="button"
-          class="round"
-          class:checking
+          class={["round", { checking }]}
           disabled={checking || !!instance.pack?.installing || !!library.updatingPacks[instance.id]}
           aria-label={t("updates.check")}
           {@attach tooltip(t("updates.check"))}
@@ -164,8 +163,7 @@
 
     {#key tab}
       <div
-        class="content"
-        class:files={tab === "worlds" || tab === "screenshots"}
+        class={["content", { files: tab === "worlds" || tab === "screenshots" }]}
         role="tabpanel"
         {@attach scrollFade}
       >
@@ -240,7 +238,7 @@
   }
 
   .heading {
-    flex: 1 1 380px;
+    flex: 1 1 220px;
     min-width: 0;
   }
 
@@ -292,10 +290,12 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
     gap: 10px;
     max-width: 100%;
     margin-left: auto;
     --target-height: 46px;
+    --target-width: 200px;
     white-space: nowrap;
   }
 

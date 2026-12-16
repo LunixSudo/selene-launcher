@@ -83,7 +83,8 @@
   .world-target {
     position: relative;
     min-width: min(150px, 100%);
-    width: min(220px, 100%);
+    width: var(--target-width, 220px);
+    max-width: 100%;
   }
 
   .world-target :global(.field) {

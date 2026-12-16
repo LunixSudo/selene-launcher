@@ -125,9 +125,9 @@
   .bar {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 2px;
     min-height: 58px;
-    padding: 8px 10px 8px 14px;
+    padding: 8px 6px 8px 12px;
   }
 
   .caption {
@@ -143,7 +143,8 @@
   strong {
     overflow: hidden;
     color: var(--text);
-    font-size: 14px;
+    font-size: 13px;
+    font-weight: 750;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
