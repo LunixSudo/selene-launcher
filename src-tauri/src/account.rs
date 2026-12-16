@@ -17,9 +17,9 @@ use crate::error::{CommandError, CommandResult};
 
 /// The service used for Microsoft refresh tokens in the OS credential store.
 const KEYRING_SERVICE: &str = "io.github.lunixsudo.selene";
-const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const SIGN_IN_TIMEOUT: Duration = Duration::from_mins(10);
 /// Sessions this close to expiring are renewed before launch so the game never gets a stale one.
-const EXPIRY_MARGIN: Duration = Duration::from_secs(5 * 60);
+const EXPIRY_MARGIN: Duration = Duration::from_mins(5);
 
 fn expired() -> CommandError {
     selene_core::Error::from(AuthError::SessionExpired).into()

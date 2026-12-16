@@ -113,9 +113,7 @@ export interface LauncherConfig {
 }
 
 export type GameWindow =
-  | { mode: "fullscreen" }
-  | { mode: "standard" }
-  | { mode: "custom"; width: number; height: number };
+  { mode: "fullscreen" } | { mode: "standard" } | { mode: "custom"; width: number; height: number };
 
 export interface Account {
   id: string;

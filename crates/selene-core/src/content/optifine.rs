@@ -17,7 +17,7 @@ const DOWNLOADS: &str = "https://optifine.net/downloads";
 const MIRROR: &str = "https://optifine.net/adloadx";
 /// The list changes a few times a year; this spares a second download when the window opens
 /// right after the button checked the list.
-const PAGE_KEPT: Duration = Duration::from_secs(10 * 60);
+const PAGE_KEPT: Duration = Duration::from_mins(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

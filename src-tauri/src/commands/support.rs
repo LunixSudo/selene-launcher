@@ -124,7 +124,7 @@ fn opener_error(err: tauri_plugin_opener::Error) -> CommandError {
 }
 
 pub(crate) fn system() -> String {
-    let os = sysinfo::System::long_os_version().unwrap_or_else(|| std::env::consts::OS.into());
+    let os = sysinfo::System::long_os_version().unwrap_or_else(|_| std::env::consts::OS.into());
     format!("{os}, {}", std::env::consts::ARCH)
 }
 

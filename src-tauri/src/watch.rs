@@ -6,7 +6,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
-use notify_debouncer_mini::{DebounceEventResult, Debouncer, new_debouncer};
+use notify_debouncer_mini::{DebounceEventResult, DebouncedEventBatch, Debouncer, new_debouncer};
 use tauri::{AppHandle, Emitter};
 
 const QUIET: Duration = Duration::from_millis(400);
@@ -20,7 +20,8 @@ impl FolderWatch {
         let app = app.clone();
         let mut debouncer =
             new_debouncer(QUIET, move |result: DebounceEventResult| match result {
-                Ok(events) if events.is_empty() => {}
+                Ok(DebouncedEventBatch::Events(events)) if events.is_empty() => {}
+                // A rescan means the OS dropped events. Reload the folder in that case too.
                 Ok(_) => {
                     let _ = app.emit("content-changed", ());
                 }

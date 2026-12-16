@@ -94,8 +94,7 @@
       <div class="actions">
         <button
           type="button"
-          class="round"
-          class:checking
+          class={["round", { checking }]}
           disabled={checking || !!instance.pack?.installing || !!library.updatingPacks[instance.id]}
           aria-label={t("updates.check")}
           {@attach tooltip(t("updates.check"))}
@@ -163,7 +162,11 @@
     </div>
 
     {#key tab}
-      <div class="content" role="tabpanel" {@attach scrollFade}>
+      <div
+        class={["content", { files: tab === "worlds" || tab === "screenshots" }]}
+        role="tabpanel"
+        {@attach scrollFade}
+      >
         {#if tab === "content"}
           <div class="kit">
             <div class="kinds">
@@ -235,7 +238,7 @@
   }
 
   .heading {
-    flex: 1 1 380px;
+    flex: 1 1 220px;
     min-width: 0;
   }
 
@@ -287,10 +290,12 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
     gap: 10px;
     max-width: 100%;
     margin-left: auto;
     --target-height: 46px;
+    --target-width: 200px;
     white-space: nowrap;
   }
 
@@ -391,6 +396,40 @@
     min-height: 0;
     overflow-y: auto;
     padding-bottom: 8px;
+  }
+
+  .files :global(.notice) {
+    width: fit-content;
+    margin: 0 auto 0 0;
+    padding: 8px 14px;
+    border-radius: var(--radius-md);
+    background: var(--surface-solid);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+
+  .files > :global(.notice) {
+    margin-bottom: 12px;
+  }
+
+  .files :global(.notice.error) {
+    color: var(--danger-text);
+  }
+
+  .files :global(.empty-state) {
+    padding: 40px 20px;
+    border-radius: var(--radius-lg);
+    background: var(--surface-strong);
+  }
+
+  .files :global(.empty-state p),
+  .files :global(.icon-button) {
+    color: var(--text-2);
+  }
+
+  .files :global(.icon-button svg) {
+    width: 18px;
+    height: 18px;
   }
 
   /* The kinds, the list's own buttons and Add share one line above the list. */

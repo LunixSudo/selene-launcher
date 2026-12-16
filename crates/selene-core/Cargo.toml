@@ -24,7 +24,7 @@ sha1 = "0.11.0"
 sha2 = "0.11.1"
 thiserror = "2.0.21"
 tempfile = "3.27.0"
-tokio = { version = "1.54.1", features = ["fs", "io-util", "rt", "macros", "process", "sync", "net", "time"] }
+tokio = { version = "1.54.2", features = ["fs", "io-util", "rt", "macros", "process", "sync", "net", "time"] }
 url = "2.5.8"
 zip = { version = "9.1.2", default-features = false, features = ["deflate"] }
 
@@ -33,4 +33,4 @@ workspace = true
 
 [dev-dependencies]
 http = "1.5.0"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "test-util"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "test-util"] }

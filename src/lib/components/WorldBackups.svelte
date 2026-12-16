@@ -63,7 +63,7 @@
     margin: 0;
     font-size: 13px;
     line-height: 1.5;
-    color: var(--text-muted);
+    color: var(--text-2);
   }
 
   .error {
@@ -76,6 +76,8 @@
     min-width: 0;
     max-height: min(40vh, 300px);
     overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
     margin: 0;
     padding: 0;
     border: 0;
@@ -91,11 +93,12 @@
   }
 
   label:hover,
-  label:has(:checked) {
+  label:focus-within {
     background: var(--field);
   }
 
   label:has(:checked) {
+    background: var(--accent-soft);
     box-shadow: inset 0 0 0 1px var(--accent);
   }
 
@@ -105,6 +108,12 @@
     height: 16px;
     margin: 0;
     accent-color: var(--accent);
+  }
+
+  small {
+    display: block;
+    margin-top: 2px;
+    font-variant-numeric: tabular-nums;
   }
 
   strong {
