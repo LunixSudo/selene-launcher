@@ -25,6 +25,7 @@ const PLACEHOLDERS: &[&str] = &[
 /// Physical cores, or logical ones when the system does not tell.
 pub fn cores() -> usize {
     System::physical_core_count()
+        .ok()
         .or_else(|| std::thread::available_parallelism().ok().map(usize::from))
         .unwrap_or(1)
 }
@@ -39,19 +40,23 @@ pub fn summary() -> String {
 fn read_summary() -> String {
     let system =
         System::new_with_specifics(RefreshKind::nothing().with_cpu(CpuRefreshKind::nothing()));
-    let processor = system
-        .cpus()
-        .first()
-        .map_or("unknown processor", |cpu| cpu.brand().trim());
-    let threads = system.cpus().len();
-    let cores = System::physical_core_count().unwrap_or(threads);
+    let processor = system.map_or_else(
+        |_| "unknown processor".to_owned(),
+        |system| {
+            let cpus = system.cpus();
+            let name = cpus
+                .first()
+                .map_or("unknown processor", |cpu| cpu.brand().trim());
+            format!("{name} ({} cores, {} threads)", cores(), cpus.len())
+        },
+    );
     let graphics = graphics_cards();
     let graphics = if graphics.is_empty() {
         "no graphics card found".to_owned()
     } else {
         graphics.join(", ")
     };
-    let mut line = format!("{processor} ({cores} cores, {threads} threads), {graphics}");
+    let mut line = format!("{processor}, {graphics}");
     let board = firmware_table().map(|table| describe_firmware(&table));
     if let Some(board) = board.filter(|board| !board.is_empty()) {
         line.push_str(", ");
@@ -62,9 +67,10 @@ fn read_summary() -> String {
 
 /// Free space and kind of the disk that holds `path`.
 pub fn disk(path: &Path) -> String {
-    let disks = Disks::new_with_refreshed_list();
+    let Ok(disks) = Disks::new_with_refreshed_list() else {
+        return "unknown disk".to_owned();
+    };
     let Some(disk) = disks
-        .list()
         .iter()
         .filter(|disk| path.starts_with(disk.mount_point()))
         .max_by_key(|disk| disk.mount_point().as_os_str().len())

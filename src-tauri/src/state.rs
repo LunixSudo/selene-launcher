@@ -324,7 +324,13 @@ impl Launcher {
 }
 
 pub(crate) fn total_memory_mb() -> u64 {
-    let mut system = sysinfo::System::new();
+    let mut system = match sysinfo::System::new() {
+        Ok(system) => system,
+        Err(error) => {
+            log::warn!("Could not read system memory: {error}");
+            return 0;
+        }
+    };
     system.refresh_memory();
     system.total_memory() / 1024 / 1024
 }
