@@ -64,6 +64,7 @@ pub struct LogSnapshot {
 pub enum Operation {
     Prepare,
     Import,
+    World,
     Launch,
 }
 
@@ -189,7 +190,7 @@ impl Launcher {
             let mut running = self.running_map();
             match running.get_mut(id) {
                 None => return Ok(()),
-                Some(run) if run.playing => {
+                Some(run) if run.playing || run.operation == Operation::World => {
                     return Err(CommandError::AlreadyRunning(id.to_owned()));
                 }
                 Some(run) => {
@@ -366,6 +367,18 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_world_operation_blocks_launch_until_files_are_ready() {
+        let data = std::env::temp_dir().join(format!("selene-copy-world-{}", std::process::id()));
+        let launcher = Launcher::new(&data, None).unwrap();
+        let _copying = launcher.start_running("home", Operation::World).unwrap();
+        assert!(!launcher.is_preparing_in_background("home"));
+        assert!(launcher.start_running("home", Operation::Launch).is_none());
+        assert!(launcher.start_running("home", Operation::World).is_none());
+        launcher.stop_running("home");
+        assert!(launcher.start_running("home", Operation::Launch).is_some());
+    }
 
     #[test]
     fn a_game_remains_visible_while_it_stops() {

@@ -167,6 +167,8 @@ pub fn run() {
             commands::saves::rename_world,
             commands::saves::open_world_folder,
             commands::saves::back_up_world,
+            commands::saves::world_backups,
+            commands::saves::restore_world,
             commands::saves::delete_world,
             commands::saves::servers,
             commands::saves::save_servers,

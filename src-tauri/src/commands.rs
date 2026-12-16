@@ -623,6 +623,7 @@ async fn install_game(
         &launcher.dirs,
         entry,
         instance.loader.as_ref(),
+        instance.java_path.as_deref(),
         |stage, progress| {
             // A stage whose files are all on disk already would flash 100% before the next one
             // starts again from zero.

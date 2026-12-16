@@ -379,14 +379,13 @@ fn version_id(loader: &LoaderVersion, game_version: &str) -> String {
     }
 }
 
-/// Installs the loader unless an earlier run already did, and returns what it adds to the
-/// game version. `java` must be able to run the installer; the game's own runtime can.
+/// Resolve the console runtime only if the installer actually needs to run.
 pub async fn install<F>(
     client: &Client,
     dirs: &GameDirs,
     loader: &LoaderVersion,
     game_version: &str,
-    java: &Path,
+    java: impl Future<Output = Result<std::path::PathBuf>>,
     on_progress: F,
 ) -> Result<ResolvedPatch>
 where
@@ -473,7 +472,10 @@ where
         log::warn!("prefetching {id} libraries failed, the installer will try: {err}");
     }
 
-    let result = run_installer(dirs, &installer, &profile, java, &on_progress).await;
+    let result = match java.await {
+        Ok(path) => run_installer(dirs, &installer, &profile, &path, &on_progress).await,
+        Err(err) => Err(err),
+    };
     let _ = tokio::fs::remove_file(&installer).await;
     let _ = tokio::fs::remove_file(installer.with_extension("jar.log")).await;
     let _ = tokio::fs::remove_dir(&work_dir).await;

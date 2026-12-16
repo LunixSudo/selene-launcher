@@ -1,5 +1,4 @@
 use std::io;
-use std::path::PathBuf;
 
 use super::{LaunchAccount, LaunchCommand, LaunchOptions, class_archive_args, tuned_jvm_args};
 use crate::game::{GameDirs, Installed};
@@ -27,7 +26,14 @@ impl LaunchOptions {
         request: LaunchRequest,
     ) -> Result<Self> {
         instance.ensure_pack_ready()?;
-        let java = java_executable(instance, installed)?;
+        let java = match &instance.java_path {
+            Some(path) => {
+                // The selected file may have moved during a long download.
+                crate::java::check_executable(path).await?;
+                path.clone()
+            }
+            None => installed.java.clone(),
+        };
         let game_dir = instances.game_dir(&instance.id);
         let world = request.world.filter(|_| request.server.is_none());
         if let Some(folder) = &world {
@@ -80,17 +86,6 @@ impl LaunchOptions {
             )?;
         }
         Ok(super::build_command(version, self))
-    }
-}
-
-fn java_executable(instance: &Instance, installed: &Installed) -> Result<PathBuf> {
-    let Some(path) = &instance.java_path else {
-        return Ok(installed.java.executable());
-    };
-    match path.metadata() {
-        Ok(meta) if meta.is_file() => Ok(path.clone()),
-        Err(err) if err.kind() != io::ErrorKind::NotFound => Err(Error::io(path, err)),
-        _ => Err(Error::JavaNotFound(path.clone())),
     }
 }
 

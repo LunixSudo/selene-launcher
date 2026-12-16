@@ -488,6 +488,14 @@ export const es: Messages = {
     channels: { release: "Estable", beta: "Beta", alpha: "Alfa" },
   },
   worlds: {
+    saved: "Copia guardada",
+    noBackups:
+      "Aquí aparecerán los archivos ZIP de la carpeta backups de esta instancia. Usa el botón de copia junto a un mundo para crear uno.",
+    restoreHint:
+      "Elige una copia. El mundo se restaurará en una carpeta nueva. Las partidas guardadas se conservarán.",
+    restore: "Restaurar",
+    restoring: "Restaurando…",
+    restored: "Mundo restaurado en «{folder}».",
     empty: "Aún no hay mundos",
     emptyHint: "Crea un mundo en el juego y aparecerá aquí.",
     rename: "Renombrar",
@@ -804,6 +812,8 @@ export const es: Messages = {
     },
   },
   errors: {
+    invalidArchive:
+      "No se pudo leer la copia. Revisa el ZIP y el archivo level.dat o elige otra copia.",
     packIncomplete: "La instalación del modpack está incompleta.",
     needsPlayerName: "Elige un nombre de jugador para terminar de iniciar sesión.",
     nameTaken: "Este nombre de jugador está ocupado.",

@@ -36,12 +36,12 @@ async fn main() -> selene_core::Result<()> {
         None => None,
     };
 
-    let installed = game::install(&client, &dirs, entry, loader.as_ref(), print_progress).await?;
+    let installed =
+        game::install(&client, &dirs, entry, loader.as_ref(), None, print_progress).await?;
     println!(
-        "\n{} with java {} at {}",
+        "\n{} with Java at {}",
         installed.version.id,
-        installed.java.version,
-        installed.java.executable().display()
+        installed.java.display()
     );
     println!("done in {:.1?}", started.elapsed());
     Ok(())

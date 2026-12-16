@@ -684,7 +684,6 @@ mod tests {
     async fn uses_instance_overrides_without_applying_bundled_java_flags() {
         use crate::game::{GameDirs, Installed};
         use crate::instance::{Instance, Instances};
-        use crate::java::JavaRuntime;
         use crate::version::JavaVersion;
 
         let root = tempfile::tempdir().unwrap();
@@ -698,11 +697,7 @@ mod tests {
         });
         let installed = Installed {
             version,
-            java: JavaRuntime {
-                component: "java21".into(),
-                version: "21".into(),
-                home: dirs.runtimes(),
-            },
+            java: dirs.runtimes().join("java"),
             asset_index: serde_json::from_str(r#"{"objects":{}}"#).unwrap(),
         };
         let request = || LaunchRequest {
@@ -717,7 +712,7 @@ mod tests {
             LaunchOptions::for_instance(&dirs, &instances, game, &installed, request()).await
         };
         let bundled = resolve(&instance).await.unwrap();
-        assert_eq!(bundled.java, installed.java.executable());
+        assert_eq!(bundled.java, installed.java);
         assert_eq!(bundled.max_memory_mb, 3072);
         assert_eq!(bundled.world, None);
         assert!(

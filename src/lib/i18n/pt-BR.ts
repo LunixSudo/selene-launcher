@@ -484,6 +484,14 @@ export const ptBR: Messages = {
     channels: { release: "Estável", beta: "Beta", alpha: "Alfa" },
   },
   worlds: {
+    saved: "Backup salvo",
+    noBackups:
+      "Os arquivos ZIP da pasta backups desta instância aparecem aqui. Use o botão de backup ao lado de um mundo para criar uma cópia.",
+    restoreHint:
+      "Escolha um backup. O mundo será restaurado em uma nova pasta. Os mundos salvos serão preservados.",
+    restore: "Restaurar",
+    restoring: "Restaurando…",
+    restored: "Mundo restaurado na pasta “{folder}”.",
     empty: "Nenhum mundo ainda",
     emptyHint: "Crie um mundo no jogo e ele aparecerá aqui.",
     rename: "Renomear",
@@ -797,6 +805,8 @@ export const ptBR: Messages = {
     },
   },
   errors: {
+    invalidArchive:
+      "Não foi possível ler o backup. Verifique o ZIP e o arquivo level.dat ou escolha outro backup.",
     packIncomplete: "A instalação do modpack está incompleta.",
     needsPlayerName: "Escolha um nome de jogador para concluir o login.",
     nameTaken: "Este nome de jogador está em uso.",

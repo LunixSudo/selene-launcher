@@ -58,6 +58,9 @@ pub enum Error {
     #[error("data packs need a world to go into")]
     NoWorld,
 
+    #[error("invalid or unsupported ZIP archive")]
+    InvalidArchive,
+
     #[error("no version of this mod runs on this instance")]
     NoCompatibleVersion,
 

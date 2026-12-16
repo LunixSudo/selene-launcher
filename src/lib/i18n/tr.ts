@@ -482,6 +482,14 @@ export const tr: Messages = {
     channels: { release: "Kararlı", beta: "Beta", alpha: "Alfa" },
   },
   worlds: {
+    saved: "Yedek kaydedildi",
+    noBackups:
+      "Bu kurulumun backups klasöründeki ZIP arşivleri burada görünür. Yedek oluşturmak için dünyanın yanındaki arşiv simgesine tıkla.",
+    restoreHint:
+      "Bir yedek seç. Dünya yeni bir klasöre geri yüklenecek. Mevcut kayıtlar korunacak.",
+    restore: "Geri yükle",
+    restoring: "Geri yükleniyor…",
+    restored: "Dünya “{folder}” klasörüne geri yüklendi.",
     empty: "Henüz dünya yok",
     emptyHint: "Oyunda bir dünya oluştur, burada görünecek.",
     rename: "Yeniden adlandır",
@@ -798,6 +806,8 @@ export const tr: Messages = {
     },
   },
   errors: {
+    invalidArchive:
+      "Yedek okunamadı. ZIP arşivini ve level.dat dosyasını kontrol et veya başka bir yedek seç.",
     packIncomplete: "Mod paketi kurulumu tamamlanmadı.",
     needsPlayerName: "Girişi bitirmek için bir oyuncu adı seç.",
     nameTaken: "Bu oyuncu adı alınmış.",

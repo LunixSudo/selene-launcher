@@ -453,6 +453,13 @@ export const zhCN: Messages = {
     channels: { release: "正式版", beta: "Beta", alpha: "Alpha" },
   },
   worlds: {
+    saved: "备份已保存",
+    noBackups:
+      "这里会显示当前实例的 backups 文件夹中的 ZIP 文件。点击世界旁的备份按钮即可创建备份。",
+    restoreHint: "选择一个备份。世界将恢复到新文件夹，现有存档会保留。",
+    restore: "恢复",
+    restoring: "正在恢复…",
+    restored: "世界已恢复到“{folder}”文件夹。",
     empty: "还没有世界",
     emptyHint: "在游戏中创建世界后会显示在这里。",
     rename: "重命名",
@@ -751,6 +758,7 @@ export const zhCN: Messages = {
     },
   },
   errors: {
+    invalidArchive: "无法读取备份。请检查 ZIP 压缩包和其中的 level.dat 文件，或选择其他备份。",
     packIncomplete: "整合包尚未安装完成。",
     needsPlayerName: "请选择玩家名以完成登录。",
     nameTaken: "此玩家名已被占用。",

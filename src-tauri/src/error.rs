@@ -61,6 +61,7 @@ impl CommandError {
             Self::Core(selene_core::Error::PackIncomplete) => "packIncomplete",
             Self::Core(selene_core::Error::NoLoader) => "noLoader",
             Self::Core(selene_core::Error::NoWorld) => "noWorld",
+            Self::Core(selene_core::Error::InvalidArchive) => "invalidArchive",
             Self::Core(selene_core::Error::NoCompatibleVersion) => "noCompatibleVersion",
             Self::AlreadyRunning(_) => "alreadyRunning",
             Self::Core(selene_core::Error::JavaNotFound(_)) => "javaNotFound",
@@ -148,6 +149,7 @@ mod tests {
             (Error::UnknownInstance("demo".into()), "unknownInstance"),
             (Error::PackIncomplete, "packIncomplete"),
             (Error::NoWorld, "noWorld"),
+            (Error::InvalidArchive, "invalidArchive"),
             (Error::NoLoader, "noLoader"),
             (Error::NoCompatibleVersion, "noCompatibleVersion"),
         ] {

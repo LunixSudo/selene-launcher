@@ -1,3 +1,4 @@
+mod archive;
 pub mod auth;
 pub mod cache;
 pub mod cfpack;

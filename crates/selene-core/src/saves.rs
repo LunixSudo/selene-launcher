@@ -1,5 +1,10 @@
 //! Worlds, the server list and screenshots inside an instance's game folder.
 
+mod backups;
+
+pub(crate) use backups::unpack_world;
+pub use backups::{WorldBackup, back_up_world, restore_world, world_backups};
+
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -12,12 +17,10 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use zip::write::SimpleFileOptions;
 
 use crate::{Error, Result};
 
 const SAVES_DIR: &str = "saves";
-const BACKUPS_DIR: &str = "backups";
 const SCREENSHOTS_DIR: &str = "screenshots";
 const SERVERS_FILE: &str = "servers.dat";
 
@@ -110,10 +113,6 @@ fn read_level(path: &Path) -> Result<Vec<u8>> {
         .map_err(|err| Error::io(path, err))
 }
 
-pub(crate) fn is_readable_world(dir: &Path) -> bool {
-    read_world(dir).is_some()
-}
-
 fn read_world(dir: &Path) -> Option<World> {
     let folder = dir.file_name()?.to_str()?.to_owned();
     let bytes = read_level(&dir.join("level.dat")).ok()?;
@@ -147,55 +146,7 @@ fn read_world(dir: &Path) -> Option<World> {
     })
 }
 
-/// Packs a world into `backups/<folder>-<time>.zip` and returns the archive's path.
-pub fn back_up_world(game_dir: &Path, folder: &str) -> Result<PathBuf> {
-    let world = world_dir(game_dir, folder)?;
-    crate::fs::check_unlinked(game_dir, Path::new(BACKUPS_DIR))?;
-    let backups = game_dir.join(BACKUPS_DIR);
-    fs::create_dir_all(&backups).map_err(|err| Error::io(&backups, err))?;
-    let out = backups.join(format!(
-        "{folder}-{}.zip",
-        Timestamp::now().strftime("%Y-%m-%d_%H-%M-%S-%9f")
-    ));
-    let mut temp =
-        tempfile::NamedTempFile::new_in(&backups).map_err(|err| Error::io(&backups, err))?;
-    let mut zip = zip::ZipWriter::new(temp.as_file_mut());
-    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    let mut stack = vec![world.clone()];
-    while let Some(dir) = stack.pop() {
-        for entry in fs::read_dir(&dir).map_err(|err| Error::io(&dir, err))? {
-            let path = entry.map_err(|err| Error::io(&dir, err))?.path();
-            let meta = path
-                .symlink_metadata()
-                .map_err(|err| Error::io(&path, err))?;
-            if crate::fs::is_link(&meta) || !(meta.is_file() || meta.is_dir()) {
-                continue;
-            }
-            if meta.is_dir() {
-                stack.push(path);
-                continue;
-            }
-            // The game holds this lock while the world is open; it is never needed in a backup.
-            if path.file_name().is_some_and(|name| name == "session.lock") {
-                continue;
-            }
-            let Ok(relative) = path.strip_prefix(game_dir.join(SAVES_DIR)) else {
-                continue;
-            };
-            let name = relative.to_string_lossy().replace('\\', "/");
-            zip.start_file(name, options)
-                .map_err(|err| Error::io(&out, err.into()))?;
-            let mut input = File::open(&path).map_err(|err| Error::io(&path, err))?;
-            std::io::copy(&mut input, &mut zip).map_err(|err| Error::io(&out, err))?;
-        }
-    }
-    zip.finish().map_err(|err| Error::io(&out, err.into()))?;
-    temp.persist_noclobber(&out)
-        .map_err(|err| Error::io(&out, err.error))?;
-    Ok(out)
-}
-
-/// Changes the name the game shows for a world; the folder stays as it is.
+/// Changes the displayed name and tries to keep the folder name in sync.
 pub fn rename_world(game_dir: &Path, folder: &str, name: &str) -> Result<()> {
     let path = world_dir(game_dir, folder)?.join("level.dat");
     let bytes = read_level(&path)?;
@@ -254,7 +205,7 @@ fn folder_for(saves: &Path, name: &str, current: &str) -> String {
         base.push('_');
     }
     let free = |candidate: &str| {
-        candidate.eq_ignore_ascii_case(current) || !saves.join(candidate).exists()
+        candidate.eq_ignore_ascii_case(current) || saves.join(candidate).symlink_metadata().is_err()
     };
     if free(&base) {
         return base;
@@ -477,6 +428,127 @@ mod tests {
             read_world(&snapshot.join("server/survival")).unwrap().name,
             "Previous"
         );
+    }
+
+    #[test]
+    fn restores_copies_without_replacing_saved_or_unreadable_worlds() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path();
+        assert!(world_backups(game).unwrap().is_empty());
+        let original = game.join("saves/Home");
+        write_level(&original, "Old", 1_000, 0);
+        fs::create_dir(original.join("region")).unwrap();
+        fs::write(original.join("region/r.0.0.mca"), b"region").unwrap();
+        fs::write(original.join("session.lock"), b"locked").unwrap();
+        let archive = back_up_world(game, "Home").unwrap();
+        let bytes = fs::read(&archive).unwrap();
+        write_level(&original, "Current", 2_000, 1);
+        fs::create_dir(game.join("saves/Home (2)")).unwrap();
+        fs::write(game.join("backups/notes.txt"), b"notes").unwrap();
+        fs::create_dir(game.join("backups/folder.zip")).unwrap();
+        let backups = world_backups(game).unwrap();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(backups[0].size, bytes.len() as u64);
+        for expected in ["Home (3)", "Home (4)"] {
+            let folder = restore_world(game, &backups[0].file).unwrap();
+            assert_eq!(folder, expected);
+            let copy = game.join("saves").join(folder);
+            assert_eq!(read_world(&copy).unwrap().name, "Old");
+            assert_eq!(fs::read(copy.join("region/r.0.0.mca")).unwrap(), b"region");
+            assert!(!copy.join("session.lock").exists());
+        }
+        assert_eq!(read_world(&original).unwrap().name, "Current");
+        assert_eq!(fs::read(archive).unwrap(), bytes);
+    }
+
+    fn backup_fixture(game: &Path, entries: &[(&str, &[u8])]) {
+        let dir = game.join("backups");
+        fs::create_dir_all(&dir).unwrap();
+        let mut zip = zip::ZipWriter::new(File::create(dir.join("test.zip")).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        for &(name, data) in entries {
+            if name == "symlink" {
+                zip.add_symlink(name, "../outside", options).unwrap();
+            } else {
+                zip.start_file(name, options).unwrap();
+                zip.write_all(data).unwrap();
+            }
+        }
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn restores_a_flat_backup_even_if_saves_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path();
+        write_level(game, "Flat", 1_000, 0);
+        let level = fs::read(game.join("level.dat")).unwrap();
+        backup_fixture(game, &[("level.dat", &level), ("session.lock", b"stale")]);
+        let folder = restore_world(game, "test.zip").unwrap();
+        assert_eq!(worlds(game).unwrap()[0].name, "Flat");
+        assert!(
+            !game
+                .join("saves")
+                .join(folder)
+                .join("session.lock")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn restores_windows_zip_paths_and_skips_stale_locks() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path();
+        write_level(game, "Home", 1_000, 0);
+        let level = fs::read(game.join("level.dat")).unwrap();
+        backup_fixture(
+            game,
+            &[
+                (r"Home\level.dat", &level),
+                (r"Home\region\r.0.0.mca", b"region"),
+                (r"Home\session.lock", b"stale"),
+            ],
+        );
+        assert_eq!(restore_world(game, "test.zip").unwrap(), "Home");
+        assert_eq!(
+            fs::read(game.join("saves/Home/region/r.0.0.mca")).unwrap(),
+            b"region"
+        );
+        assert!(!game.join("saves/Home/session.lock").exists());
+    }
+
+    #[test]
+    fn rejects_damaged_and_ambiguous_backups_before_publishing_any_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path();
+        write_level(&game.join("saves/Keep"), "Keep", 1_000, 0);
+        let level = fs::read(game.join("saves/Keep/level.dat")).unwrap();
+        for name in [
+            "../escape",
+            "/absolute",
+            "C:/drive",
+            "other/level.dat",
+            "symlink",
+            "Home/CON.txt",
+            r"Home\..\file",
+            r"Home/..\file",
+            r"C:\drive",
+            r"\\server\share",
+            r"Home\NUL.txt",
+            r"Home\level.dat",
+        ] {
+            backup_fixture(game, &[("Home/level.dat", &level), (name, b"data")]);
+            assert!(restore_world(game, "test.zip").is_err(), "{name}");
+        }
+        backup_fixture(game, &[("level.dat", b"broken")]);
+        assert!(restore_world(game, "test.zip").is_err());
+        fs::write(game.join("backups/test.zip"), b"broken").unwrap();
+        for name in ["test.zip", "../other.zip", "missing.zip", "note.txt"] {
+            assert!(restore_world(game, name).is_err());
+        }
+        assert_eq!(fs::read_dir(game).unwrap().count(), 2);
+        assert_eq!(fs::read_dir(game.join("saves")).unwrap().count(), 1);
+        assert_eq!(fs::read(game.join("saves/Keep/level.dat")).unwrap(), level);
     }
 
     #[test]

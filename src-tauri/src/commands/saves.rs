@@ -1,11 +1,25 @@
 use std::path::{Path, PathBuf};
 
-use selene_core::saves::{self, Screenshot, Server, World};
+use selene_core::saves::{self, Screenshot, Server, World, WorldBackup};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::error::{CommandError, CommandResult};
-use crate::state::Launcher;
+use crate::state::{Launcher, Operation};
+
+/// Keep launches and other writes out until the filesystem operation finishes.
+async fn change_world<T>(
+    launcher: &Launcher,
+    id: &str,
+    work: impl Future<Output = CommandResult<T>>,
+) -> CommandResult<T> {
+    let Some(_cancelled) = launcher.start_running(id, Operation::World) else {
+        return Err(CommandError::AlreadyRunning(id.to_owned()));
+    };
+    let result = work.await;
+    launcher.stop_running(id);
+    result
+}
 
 #[tauri::command]
 pub async fn worlds(
@@ -30,16 +44,17 @@ pub async fn rename_world(
     folder: String,
     name: String,
 ) -> CommandResult<()> {
-    // The game rewrites level.dat while the world is open.
-    if launcher.is_running(&instance_id) {
-        return Err(CommandError::AlreadyRunning(instance_id));
-    }
     let name = name.trim().to_owned();
     if name.is_empty() {
         return Ok(());
     }
     let game_dir = launcher.game_dir(&instance_id)?;
-    blocking(move || saves::rename_world(&game_dir, &folder, &name)).await
+    change_world(
+        &launcher,
+        &instance_id,
+        blocking(move || saves::rename_world(&game_dir, &folder, &name)),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -62,11 +77,40 @@ pub async fn back_up_world(
     folder: String,
 ) -> CommandResult<PathBuf> {
     let game_dir = launcher.game_dir(&instance_id)?;
-    let backup = blocking(move || saves::back_up_world(&game_dir, &folder)).await?;
-    app.opener()
-        .reveal_item_in_dir(&backup)
-        .map_err(|err| CommandError::Io(std::io::Error::other(err)))?;
+    let backup = change_world(
+        &launcher,
+        &instance_id,
+        blocking(move || saves::back_up_world(&game_dir, &folder)),
+    )
+    .await?;
+    if let Err(err) = app.opener().reveal_item_in_dir(&backup) {
+        log::warn!("could not reveal the saved backup: {err}");
+    }
     Ok(backup)
+}
+
+#[tauri::command]
+pub async fn world_backups(
+    launcher: State<'_, Launcher>,
+    instance_id: String,
+) -> CommandResult<Vec<WorldBackup>> {
+    let game_dir = launcher.game_dir(&instance_id)?;
+    blocking(move || saves::world_backups(&game_dir)).await
+}
+
+#[tauri::command]
+pub async fn restore_world(
+    launcher: State<'_, Launcher>,
+    instance_id: String,
+    file: String,
+) -> CommandResult<String> {
+    let game_dir = launcher.game_dir(&instance_id)?;
+    change_world(
+        &launcher,
+        &instance_id,
+        blocking(move || saves::restore_world(&game_dir, &file)),
+    )
+    .await
 }
 
 /// Moves the world to the recycle bin, so a misclick can still be undone.
@@ -76,11 +120,8 @@ pub async fn delete_world(
     instance_id: String,
     folder: String,
 ) -> CommandResult<()> {
-    if launcher.is_running(&instance_id) {
-        return Err(CommandError::AlreadyRunning(instance_id));
-    }
     let dir = saves::world_dir(&launcher.game_dir(&instance_id)?, &folder)?;
-    move_to_trash(dir).await
+    change_world(&launcher, &instance_id, move_to_trash(dir)).await
 }
 
 #[tauri::command]

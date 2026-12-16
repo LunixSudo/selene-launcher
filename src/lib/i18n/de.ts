@@ -493,6 +493,14 @@ export const de: Messages = {
     channels: { release: "Release", beta: "Beta", alpha: "Alpha" },
   },
   worlds: {
+    saved: "Sicherung erstellt",
+    noBackups:
+      "Hier erscheinen ZIP-Dateien aus dem Ordner backups dieser Instanz. Erstelle eine Sicherung über das Archivsymbol neben einer Welt.",
+    restoreHint:
+      "Wähle eine Sicherung. Die Welt wird in einem neuen Ordner wiederhergestellt. Vorhandene Spielstände bleiben erhalten.",
+    restore: "Wiederherstellen",
+    restoring: "Wird wiederhergestellt…",
+    restored: "Welt im Ordner „{folder}“ wiederhergestellt.",
     empty: "Noch keine Welten",
     emptyHint: "Erstelle eine Welt im Spiel, dann erscheint sie hier.",
     rename: "Umbenennen",
@@ -807,6 +815,8 @@ export const de: Messages = {
     },
   },
   errors: {
+    invalidArchive:
+      "Sicherung nicht lesbar. Prüfe das ZIP-Archiv und die Datei level.dat oder wähle eine andere Sicherung.",
     packIncomplete: "Die Installation des Modpacks ist unvollständig.",
     needsPlayerName: "Wähle einen Spielernamen, um die Anmeldung abzuschließen.",
     nameTaken: "Dieser Spielername ist vergeben.",
