@@ -674,7 +674,7 @@ async fn fullscreen_when_loaded(app: AppHandle, instance_id: String, pid: u32) {
     const POLL: Duration = Duration::from_millis(500);
     const QUIET: Duration = Duration::from_secs(2);
     const SETTLE_LIMIT: Duration = Duration::from_secs(15);
-    const LOAD_LIMIT: Duration = Duration::from_secs(10 * 60);
+    const LOAD_LIMIT: Duration = Duration::from_mins(10);
 
     let launcher = app.state::<Launcher>();
     let started = Instant::now();

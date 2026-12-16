@@ -114,7 +114,7 @@ const CREDENTIAL_HEADERS: &[&str] = &[
 
 /// A host that failed is skipped for a while, so a blocked one does not cost a timeout for
 /// every file of a download.
-const HOST_RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
+const HOST_RETRY_AFTER: Duration = Duration::from_mins(5);
 static DOWN_HOSTS: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 
 /// Limits the requests made inside a scope to one kind of source.

@@ -82,13 +82,15 @@
         {/if}
         <div class="row-info">
           <span class="row-title" {@attach tooltip(worldTitle(world))}>{world.name}</span>
-          <span class="row-meta">
-            {#if world.folder !== world.name}
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.folder} /></svg>
-              {world.folder}{details ? " · " : ""}
-            {/if}
-            {details}
-          </span>
+          {#if world.folder !== world.name || details}
+            <span class="row-meta">
+              {#if world.folder !== world.name}
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.folder} /></svg>
+                {world.folder}{details ? " · " : ""}
+              {/if}
+              {details}
+            </span>
+          {/if}
         </div>
         <button
           type="button"
@@ -177,18 +179,35 @@
 {/key}
 
 <style>
-  .notice {
-    width: fit-content;
-    margin: 0 auto 0 0;
-    padding: 8px 14px;
-    border-radius: var(--radius-md);
-    background: var(--surface-solid);
-    color: var(--text);
-    font-size: 13px;
-    overflow-wrap: anywhere;
+  .rows {
+    background: var(--surface-strong);
+    backdrop-filter: none;
+  }
+
+  .row-item {
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .row-info {
+    gap: 2px;
+    margin-left: 6px;
+  }
+
+  .row-meta {
+    color: var(--text-2);
+  }
+
+  .row-item:focus-within {
+    background: var(--field);
+  }
+
+  .toolbar .pill-button {
+    background: var(--surface-strong);
   }
 
   .row-meta svg {
+    margin-right: 4px;
     width: 13px;
     height: 13px;
     vertical-align: -2px;
