@@ -1,19 +1,18 @@
 //! Portable server data and the text files shown in the launcher.
 
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+use zip::{ZipWriter, write::SimpleFileOptions};
 
 use super::{Engine, Server, invalid};
+use crate::archive::{self, ARCHIVE_LIMIT, ENTRY_LIMIT};
 use crate::fs::portable_name;
 use crate::{Error, Result};
 
 const TEXT_LIMIT: u64 = 1024 * 1024;
-const ARCHIVE_LIMIT: u64 = 64 * 1024 * 1024 * 1024;
-const ENTRY_LIMIT: usize = 250_000;
 const MANIFEST: &str = "selene-project.json";
 
 #[derive(Serialize)]
@@ -27,13 +26,6 @@ struct Manifest {
     format: u32,
     engine: Engine,
     version: String,
-}
-
-fn relative(name: &str) -> Result<&Path> {
-    if name.len() > 4096 || !name.split('/').all(portable_name) {
-        return Err(invalid("invalidPath"));
-    }
-    Ok(Path::new(name))
 }
 
 // These belong to the local installation or contain machine-specific state.
@@ -58,7 +50,7 @@ fn managed(name: &str) -> bool {
 }
 
 fn project_path(name: &str) -> Result<&Path> {
-    let path = relative(name)?;
+    let path = archive::relative(name).ok_or_else(|| invalid("invalidPath"))?;
     if managed(name.split('/').next().unwrap_or_default()) {
         return Err(invalid("invalidPath"));
     }
@@ -280,56 +272,11 @@ pub fn export_zip(dir: &Path, server: &Server, path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn archive(path: &Path) -> Result<ZipArchive<File>> {
-    let file = File::open(path).map_err(|e| Error::io(path, e))?;
-    let zip = ZipArchive::new(file).map_err(|_| invalid("incompatibleArchive"))?;
-    if zip.len() > ENTRY_LIMIT {
-        return Err(invalid("fileTooLarge"));
+fn archive_error(error: Error) -> Error {
+    match error {
+        Error::InvalidArchive => invalid("incompatibleArchive"),
+        other => other,
     }
-    Ok(zip)
-}
-
-/// The destination is a new private staging folder. Files are never extracted over live data.
-fn unpack(zip: &mut ZipArchive<File>, stage: &Path, world: bool) -> Result<()> {
-    let mut left = ARCHIVE_LIMIT;
-    for index in 0..zip.len() {
-        let entry = zip
-            .by_index(index)
-            .map_err(|_| invalid("incompatibleArchive"))?;
-        let name = entry
-            .name()
-            .map_err(|_| invalid("invalidPath"))?
-            .into_owned();
-        if !world && name == MANIFEST {
-            continue;
-        }
-        let clean = name.strip_suffix('/').unwrap_or(&name);
-        let rel = if world {
-            relative(clean)?
-        } else {
-            project_path(clean)?
-        };
-        let dest = stage.join(rel);
-        if entry.is_symlink() || entry.size() > left {
-            return Err(invalid("incompatibleArchive"));
-        }
-        if entry.is_dir() {
-            fs::create_dir_all(&dest).map_err(|e| Error::io(&dest, e))?;
-            continue;
-        }
-        if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
-        }
-        let mut out = File::create_new(&dest).map_err(|e| Error::io(&dest, e))?;
-        let size = entry.size();
-        let actual =
-            io::copy(&mut entry.take(size + 1), &mut out).map_err(|e| Error::io(&dest, e))?;
-        if actual != size {
-            return Err(invalid("incompatibleArchive"));
-        }
-        left -= actual;
-    }
-    Ok(())
 }
 
 pub fn history(dir: &Path) -> Result<PathBuf> {
@@ -439,7 +386,7 @@ fn stage_except(dir: &Path, keep: impl Fn(&str) -> bool) -> Result<tempfile::Tem
 }
 
 pub fn import_zip(dir: &Path, server: &Server, path: &Path) -> Result<()> {
-    let mut zip = archive(&zip_outside(dir, path)?)?;
+    let mut zip = archive::open(&zip_outside(dir, path)?).map_err(archive_error)?;
     let entry = zip
         .by_name(MANIFEST)
         .map_err(|_| invalid("incompatibleArchive"))?;
@@ -454,7 +401,14 @@ pub fn import_zip(dir: &Path, server: &Server, path: &Path) -> Result<()> {
         return Err(invalid("incompatibleArchive"));
     }
     let stage = stage_except(dir, managed)?;
-    unpack(&mut zip, stage.path(), false)?;
+    archive::unpack(&mut zip, stage.path(), |name| {
+        if name == MANIFEST {
+            return Ok(false);
+        }
+        project_path(name)?;
+        Ok(true)
+    })
+    .map_err(archive_error)?;
     replace_project(dir, &stage)
 }
 
@@ -492,30 +446,12 @@ pub fn reset_world(dir: &Path, template: Option<&Path>) -> Result<()> {
     ];
     let stage = stage_except(dir, |name| !names.iter().any(|w| w == name))?;
     if let Some(path) = template {
-        let mut zip = archive(&zip_outside(dir, path)?)?;
-        let world_dir = stage.path().join(&world);
-        fs::create_dir(&world_dir).map_err(|e| Error::io(&world_dir, e))?;
-        // Accept both a world at the ZIP root and Minecraft's own single-folder backups.
-        let root_level = zip.by_name("level.dat").is_ok();
-        if root_level {
-            unpack(&mut zip, &world_dir, true)?;
-        } else {
-            let outer =
-                tempfile::tempdir_in(stage.path()).map_err(|e| Error::io(stage.path(), e))?;
-            unpack(&mut zip, outer.path(), true)?;
-            let entries = fs::read_dir(outer.path())
-                .map_err(|e| Error::io(outer.path(), e))?
-                .collect::<io::Result<Vec<_>>>()
-                .map_err(|e| Error::io(outer.path(), e))?;
-            if entries.len() != 1 || !entries[0].path().join("level.dat").is_file() {
-                return Err(invalid("incompatibleArchive"));
-            }
-            fs::remove_dir(&world_dir).map_err(|e| Error::io(&world_dir, e))?;
-            fs::rename(entries[0].path(), &world_dir).map_err(|e| Error::io(&world_dir, e))?;
-        }
-        if !crate::saves::is_readable_world(&world_dir) {
-            return Err(invalid("incompatibleArchive"));
-        }
+        let scratch = tempfile::tempdir_in(stage.path()).map_err(|e| Error::io(stage.path(), e))?;
+        let source = crate::saves::unpack_world(&zip_outside(dir, path)?, scratch.path())
+            .map_err(archive_error)?;
+        let dest = stage.path().join(&world);
+        fs::rename(source, &dest).map_err(|e| Error::io(&dest, e))?;
+        scratch.close().map_err(|e| Error::io(stage.path(), e))?;
     }
     replace_project(dir, &stage)
 }
@@ -579,7 +515,7 @@ mod tests {
         write_text(&dir, file, "first", None).unwrap();
         let pack = base.path().join("project.zip");
         export_zip(&dir, &server, &pack).unwrap();
-        assert!(archive(&pack).unwrap().by_name("server.jar").is_err());
+        assert!(archive::open(&pack).unwrap().by_name("server.jar").is_err());
         write_text(&dir, file, "second", Some("first")).unwrap();
         server.engine = Engine::Vanilla;
         assert!(import_zip(&dir, &server, &pack).is_err());

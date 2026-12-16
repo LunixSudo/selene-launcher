@@ -480,6 +480,14 @@ export const pl: Messages = {
     channels: { release: "Wydanie", beta: "Beta", alpha: "Alfa" },
   },
   worlds: {
+    saved: "Zapisano kopię",
+    noBackups:
+      "Tutaj pojawią się archiwa ZIP z folderu backups tej instancji. Aby utworzyć kopię, kliknij ikonę archiwum obok świata.",
+    restoreHint:
+      "Wybierz kopię. Świat zostanie przywrócony w nowym folderze. Obecne zapisy pozostaną bez zmian.",
+    restore: "Przywróć",
+    restoring: "Przywracanie…",
+    restored: "Przywrócono świat w folderze „{folder}”.",
     empty: "Brak światów",
     emptyHint: "Utwórz świat w grze, a pojawi się tutaj.",
     rename: "Zmień nazwę",
@@ -789,6 +797,8 @@ export const pl: Messages = {
     },
   },
   errors: {
+    invalidArchive:
+      "Nie można odczytać kopii. Sprawdź archiwum ZIP i plik level.dat lub wybierz inną kopię.",
     packIncomplete: "Instalacja paczki modów nie została ukończona.",
     needsPlayerName: "Wybierz nick, aby dokończyć logowanie.",
     nameTaken: "Ten nick jest zajęty.",

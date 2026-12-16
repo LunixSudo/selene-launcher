@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use reqwest::Client;
 
 use crate::download::{self, Progress};
-use crate::java::{self, JavaRuntime};
+use crate::java;
 use crate::loader::{self, LoaderVersion};
 use crate::manifest::VersionEntry;
 use crate::rules::{self, Environment, Features};
@@ -31,7 +31,7 @@ pub enum Stage {
 #[derive(Debug, Clone)]
 pub struct Installed {
     pub version: VersionInfo,
-    pub java: JavaRuntime,
+    pub java: PathBuf,
     pub asset_index: AssetIndex,
 }
 
@@ -85,11 +85,15 @@ pub async fn install<F>(
     dirs: &GameDirs,
     entry: &VersionEntry,
     loader: Option<&LoaderVersion>,
+    java_path: Option<&Path>,
     on_progress: F,
 ) -> Result<Installed>
 where
     F: Fn(Stage, Progress) + Sync,
 {
+    if let Some(path) = java_path {
+        java::check_executable(path).await?;
+    }
     let mut version = VersionInfo::fetch(client, entry, &dirs.versions()).await?;
     if let Some(loader) = loader.filter(|loader| !loader.loader.uses_installer()) {
         let patch = loader::resolved_patch(client, loader, &entry.id, &dirs.versions()).await?;
@@ -107,10 +111,18 @@ where
     .await?;
 
     let (component, major) = java_of(&version);
-    let java = java::install_any(client, component, major, &dirs.runtimes(), |progress| {
-        on_progress(Stage::Java, progress);
-    })
-    .await?;
+    let runtimes = dirs.runtimes();
+    let managed_java = || {
+        java::install_any(client, component, major, &runtimes, |progress| {
+            on_progress(Stage::Java, progress);
+        })
+    };
+    let (java, console) = if let Some(path) = java_path {
+        (path.to_owned(), None)
+    } else {
+        let runtime = managed_java().await?;
+        (runtime.executable(), Some(runtime.console_executable()))
+    };
 
     if let Some(loader) = loader.filter(|loader| loader.loader.uses_installer()) {
         let patch = forge::install(
@@ -118,7 +130,12 @@ where
             dirs,
             loader,
             &entry.id,
-            &java.console_executable(),
+            async {
+                match console {
+                    Some(path) => Ok(path),
+                    None => Ok(managed_java().await?.console_executable()),
+                }
+            },
             |progress| on_progress(Stage::Loader, progress),
         )
         .await?;
@@ -207,12 +224,99 @@ mod tests {
         .unwrap();
         Installed {
             version,
-            java: JavaRuntime {
-                component: "jre-legacy".into(),
-                version: "8".into(),
-                home: PathBuf::from("java"),
-            },
+            java: PathBuf::from("java"),
             asset_index: serde_json::from_str(index).unwrap(),
+        }
+    }
+
+    fn cached_game(dirs: &GameDirs) -> VersionEntry {
+        let index = br#"{"objects":{}}"#;
+        let version = serde_json::json!({
+            "id": "test", "type": "release", "mainClass": "Minecraft",
+            "assetIndex": { "id": "test", "sha1": download::sha1_bytes(index),
+                "size": index.len(), "totalSize": 0, "url": "offline" },
+            "downloads": { "client": { "sha1": download::sha1_bytes(b"jar"), "size": 3, "url": "offline" } }
+        }).to_string();
+        let dir = dirs.versions().join("test");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("test.json"), &version).unwrap();
+        std::fs::write(dir.join("test.jar"), b"jar").unwrap();
+        let indexes = dirs.assets().join("indexes");
+        std::fs::create_dir_all(&indexes).unwrap();
+        std::fs::write(indexes.join("test.json"), index).unwrap();
+        VersionEntry {
+            id: "test".into(),
+            kind: crate::manifest::VersionKind::Release,
+            url: "offline".into(),
+            sha1: download::sha1_bytes(version.as_bytes()),
+            time: jiff::Timestamp::UNIX_EPOCH,
+            release_time: jiff::Timestamp::UNIX_EPOCH,
+            compliance_level: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn rejects_a_missing_or_directory_java_path_before_fetching_files() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = GameDirs::new(root.path());
+        let mut entry = cached_game(&dirs);
+        entry.sha1.clear();
+        for path in [root.path().join("missing"), dirs.assets()] {
+            let result = install(&Client::new(), &dirs, &entry, None, Some(&path), |_, _| {}).await;
+            assert!(matches!(result, Err(Error::JavaNotFound(file)) if file == path));
+        }
+    }
+
+    #[tokio::test]
+    async fn manual_java_works_offline_with_vanilla_and_installed_loaders() {
+        use crate::loader::Loader;
+
+        let root = tempfile::tempdir().unwrap();
+        let dirs = GameDirs::new(root.path());
+        let entry = cached_game(&dirs);
+        let java = root.path().join("custom java");
+        std::fs::write(&java, []).unwrap();
+        let client = Client::new();
+        for (loader, id) in [
+            (None, ""),
+            (Some(Loader::Forge), "test-forge-1"),
+            (Some(Loader::NeoForge), "neoforge-1"),
+        ] {
+            let loader = loader.map(|loader| {
+                let path = dirs.versions().join(id);
+                std::fs::create_dir_all(&path).unwrap();
+                std::fs::write(
+                    path.join(format!("{id}.json")),
+                    br#"{"mainClass":"Loader"}"#,
+                )
+                .unwrap();
+                LoaderVersion {
+                    loader,
+                    version: "1".into(),
+                }
+            });
+            let installed = install(
+                &client,
+                &dirs,
+                &entry,
+                loader.as_ref(),
+                Some(&java),
+                |stage, _| {
+                    assert_ne!(stage, Stage::Java);
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(installed.java, java);
+            assert_eq!(
+                installed.version.main_class,
+                if loader.is_some() {
+                    "Loader"
+                } else {
+                    "Minecraft"
+                }
+            );
+            assert!(!dirs.runtimes().exists());
         }
     }
 

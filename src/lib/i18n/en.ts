@@ -477,6 +477,14 @@ export const en: Messages = {
     channels: { release: "Release", beta: "Beta", alpha: "Alpha" },
   },
   worlds: {
+    saved: "Backup saved",
+    noBackups:
+      "ZIP files in this instance’s backups folder appear here. Use the archive button next to a world to create one.",
+    restoreHint:
+      "Choose a backup. The world will be restored to a new folder. Existing saves will stay intact.",
+    restore: "Restore",
+    restoring: "Restoring…",
+    restored: "World restored to “{folder}”.",
     empty: "No worlds yet",
     emptyHint: "Create a world in the game and it will show up here.",
     rename: "Rename",
@@ -787,6 +795,8 @@ export const en: Messages = {
     },
   },
   errors: {
+    invalidArchive:
+      "Could not read the backup. Check the ZIP and its level.dat file or choose another backup.",
     packIncomplete: "Modpack installation is incomplete.",
     needsPlayerName: "Pick a player name to finish signing in.",
     nameTaken: "This player name is taken.",

@@ -63,6 +63,12 @@ export interface PackVersion {
 
 export type GameMode = "survival" | "creative" | "adventure" | "spectator" | "hardcore";
 
+export interface WorldBackup {
+  file: string;
+  size: number;
+  modified: string | null;
+}
+
 export interface World {
   folder: string;
   name: string;
@@ -295,6 +301,8 @@ export type ErrorKind =
   | "invalidSkin"
   | "invalidSettingsFile"
   | "noLoader"
+  | "noWorld"
+  | "invalidArchive"
   | "noCompatibleVersion"
   | "alreadyRunning"
   | "packIncomplete"
@@ -455,6 +463,9 @@ export const api = {
   stopInstance: (id: string) => invoke<boolean>("stop_instance", { id }),
   cancelLaunch: (id: string) => invoke<void>("cancel_launch", { id }),
   worlds: (instanceId: string) => invoke<World[]>("worlds", { instanceId }),
+  worldBackups: (instanceId: string) => invoke<WorldBackup[]>("world_backups", { instanceId }),
+  restoreWorld: (instanceId: string, file: string) =>
+    invoke<string>("restore_world", { instanceId, file }),
   renameWorld: (instanceId: string, folder: string, name: string) =>
     invoke<void>("rename_world", { instanceId, folder, name }),
   openWorldFolder: (instanceId: string, folder: string) =>

@@ -140,6 +140,14 @@ impl JavaRuntime {
     }
 }
 
+pub(crate) async fn check_executable(path: &Path) -> Result<()> {
+    match fs::metadata(path).await {
+        Ok(meta) if meta.is_file() => Ok(()),
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(Error::io(path, err)),
+        _ => Err(Error::JavaNotFound(path.to_owned())),
+    }
+}
+
 /// Mojang's name for the platform this launcher was built for.
 pub fn platform() -> Option<&'static str> {
     platform_key(std::env::consts::OS, std::env::consts::ARCH)

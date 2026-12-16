@@ -1,16 +1,16 @@
 <script lang="ts">
   import { convertFileSrc } from "@tauri-apps/api/core";
-  import { api, type World } from "#lib/api.ts";
+  import type { World } from "#lib/api.ts";
   import { coverOf, ICONS } from "#lib/appearance.ts";
-  import { describeError } from "#lib/errors.ts";
-  import { relativeTime } from "#lib/format.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { UI_ICONS } from "#lib/icons.ts";
   import { settle } from "#lib/settle.ts";
   import { library } from "#lib/state/instances.svelte.ts";
+  import { WorldListState, worldDetails, worldTitle } from "#lib/state/world-list.svelte.ts";
   import { tooltip } from "#lib/tooltip.ts";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Dialog from "./Dialog.svelte";
+  import WorldBackups from "./WorldBackups.svelte";
 
   let { instanceId }: { instanceId: string } = $props();
 
@@ -22,101 +22,49 @@
     hardcore: "heart",
   };
 
-  let worlds = $state.raw<World[] | null>(null);
-  let error = $state<string | null>(null);
-  let backingUp = $state<string | null>(null);
-  let deleting = $state<World | null>(null);
-  let confirming = $state(false);
-  let renaming = $state<World | null>(null);
-  let renameOpen = $state(false);
-  let newName = $state("");
-  let renameError = $state<string | null>(null);
-
   const status = $derived(library.launches[instanceId]?.status);
   const busy = $derived(status !== undefined && status !== "failed");
+  const list = $derived(new WorldListState(instanceId, busy));
 
-  $effect(() => {
-    void instanceId;
-    // Worlds change while the game runs; reload once it closes.
-    void status;
-    void load();
-  });
-
-  async function load() {
-    try {
-      worlds = await api.worlds(instanceId);
-    } catch (err) {
-      error = describeError(err);
-    }
-  }
-
-  async function backUp(world: World) {
-    backingUp = world.folder;
-    error = null;
-    try {
-      await api.backUpWorld(instanceId, world.folder);
-    } catch (err) {
-      error = describeError(err);
-    } finally {
-      backingUp = null;
-    }
-  }
-
-  function askDelete(world: World) {
-    deleting = world;
-    confirming = true;
-  }
-
-  async function remove(world: World) {
-    await api.deleteWorld(instanceId, world.folder);
-    await load();
-  }
-
-  function askRename(world: World) {
-    renaming = world;
-    newName = world.name;
-    renameError = null;
-    renameOpen = true;
-  }
-
-  async function rename() {
-    if (!renaming) {
-      return;
-    }
-    renameError = null;
-    try {
-      await api.renameWorld(instanceId, renaming.folder, newName);
-      renameOpen = false;
-      await load();
-    } catch (err) {
-      renameError = describeError(err);
-    }
-  }
-
-  function details(world: World): string {
-    const parts = [];
-    if (world.gameMode) {
-      parts.push(t(`worlds.modes.${world.gameMode}`));
-    }
-    if (world.lastPlayed) {
-      parts.push(relativeTime(world.lastPlayed));
-    }
-    return parts.join(" · ");
-  }
+  $effect(() => list.connect());
 </script>
 
-{#if error}
-  <p class="error" role="alert">{error}</p>
+<div class="toolbar">
+  {#if list.notice}
+    <span class="notice" role="status">{list.notice}</span>
+  {/if}
+  <button
+    type="button"
+    class="pill-button"
+    disabled={busy || list.working}
+    onclick={() => list.showBackups()}
+  >
+    {t("workbench.backups")}
+  </button>
+</div>
+
+{#if list.error}
+  <p class="notice error" role="alert">{list.error}</p>
 {/if}
 
-{#if worlds && worlds.length === 0}
+{#if list.loadError}
+  <div class="toolbar">
+    <p class="notice error" role="alert">{list.loadError}</p>
+    <button type="button" class="pill-button" onclick={() => list.load()}>
+      {t("account.retry")}
+    </button>
+  </div>
+{:else if !list.worlds}
+  <p class="notice" role="status">{t("instance.loadingMore")}</p>
+{:else if list.worlds.length === 0}
   <div class="empty-state">
     <h3>{t("worlds.empty")}</h3>
     <p>{t("worlds.emptyHint")}</p>
   </div>
-{:else if worlds}
+{:else}
   <ul class="rows" {@attach settle}>
-    {#each worlds as world (world.folder)}
+    {#each list.worlds as world (world.folder)}
+      {@const details = worldDetails(world)}
       <li class="row-item">
         {#if world.icon}
           <img class="row-icon" src={convertFileSrc(world.icon)} alt="">
@@ -133,16 +81,22 @@
           </span>
         {/if}
         <div class="row-info">
-          <span class="row-title">{world.name}</span>
-          <span class="row-meta">{details(world)}</span>
+          <span class="row-title" {@attach tooltip(worldTitle(world))}>{world.name}</span>
+          <span class="row-meta">
+            {#if world.folder !== world.name}
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.folder} /></svg>
+              {world.folder}{details ? " · " : ""}
+            {/if}
+            {details}
+          </span>
         </div>
         <button
           type="button"
           class="icon-button"
           {@attach tooltip(t("worlds.rename"))}
           aria-label={t("worlds.rename")}
-          disabled={busy}
-          onclick={() => askRename(world)}
+          disabled={busy || list.working}
+          onclick={() => list.askRename(world)}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.edit} /></svg>
         </button>
@@ -151,17 +105,17 @@
           class="icon-button"
           {@attach tooltip(t("worlds.openFolder"))}
           aria-label={t("worlds.openFolder")}
-          onclick={() => api.openWorldFolder(instanceId, world.folder)}
+          onclick={() => list.openFolder(world)}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.folder} /></svg>
         </button>
         <button
           type="button"
           class="icon-button"
-          {@attach tooltip(backingUp === world.folder ? t("worlds.backingUp") : t("worlds.backup"))}
+          {@attach tooltip(t("worlds.backup"))}
           aria-label={t("worlds.backup")}
-          disabled={backingUp !== null}
-          onclick={() => backUp(world)}
+          disabled={busy || list.working}
+          onclick={() => list.backUp(world)}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.backup} /></svg>
         </button>
@@ -170,8 +124,8 @@
           class="icon-button danger"
           {@attach tooltip(t("worlds.delete"))}
           aria-label={t("worlds.delete")}
-          disabled={busy}
-          onclick={() => askDelete(world)}
+          disabled={busy || list.working}
+          onclick={() => list.askDelete(world)}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.delete} /></svg>
         </button>
@@ -180,35 +134,69 @@
   </ul>
 {/if}
 
-{#if deleting}
-  {@const world = deleting}
-  <ConfirmDialog
-    bind:open={confirming}
-    title={t("worlds.deleteTitle", { name: world.name })}
-    message={t("worlds.deleteMessage")}
-    confirmLabel={t("worlds.delete")}
-    onconfirm={() => remove(world)}
-  />
-{/if}
-
-<Dialog bind:open={renameOpen} title={t("worlds.renameTitle")} onsubmit={rename}>
-  <label class="form-field">
-    <span>{t("worlds.name")}</span>
-    <input bind:value={newName} required maxlength="64" spellcheck="false">
-  </label>
-  {#if renameError}
-    <p class="error" role="alert">{renameError}</p>
+{#key list}
+  {#if list.deleting}
+    {@const world = list.deleting}
+    <ConfirmDialog
+      bind:open={list.confirming}
+      title={t("worlds.deleteTitle", { name: worldTitle(world) })}
+      message={t("worlds.deleteMessage")}
+      confirmLabel={t("worlds.delete")}
+      onconfirm={() => list.remove(world)}
+    />
   {/if}
 
-  {#snippet actions()}
-    <button type="button" onclick={() => (renameOpen = false)}>{t("create.cancel")}</button>
-    <button type="submit" class="primary" disabled={!newName.trim()}>
-      {t("servers.save")}
-    </button>
-  {/snippet}
-</Dialog>
+  <Dialog
+    bind:open={list.renameOpen}
+    title={t("worlds.renameTitle")}
+    onsubmit={() => list.rename()}
+  >
+    <label class="form-field">
+      <span>{t("worlds.name")}</span>
+      <input
+        bind:value={list.newName}
+        disabled={list.working}
+        required
+        maxlength="64"
+        spellcheck="false"
+      >
+    </label>
+    {#if list.renameError}
+      <p class="error" role="alert">{list.renameError}</p>
+    {/if}
+
+    {#snippet actions()}
+      <button type="button" onclick={() => (list.renameOpen = false)}>{t("create.cancel")}</button>
+      <button type="submit" class="primary" disabled={list.working || !list.newName.trim()}>
+        {t("servers.save")}
+      </button>
+    {/snippet}
+  </Dialog>
+
+  <WorldBackups {list} />
+{/key}
 
 <style>
+  .notice {
+    width: fit-content;
+    margin: 0 auto 0 0;
+    padding: 8px 14px;
+    border-radius: var(--radius-md);
+    background: var(--surface-solid);
+    color: var(--text);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+
+  .row-meta svg {
+    width: 13px;
+    height: 13px;
+    vertical-align: -2px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+  }
+
   .placeholder {
     display: grid;
     place-items: center;
@@ -225,8 +213,8 @@
   }
 
   .error {
-    margin: 0;
-    color: var(--danger);
+    margin-block: 0;
+    color: var(--danger-text);
     font-size: 13px;
   }
 </style>
