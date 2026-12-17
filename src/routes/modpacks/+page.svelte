@@ -1,164 +1,52 @@
 <script lang="ts">
-  import {
-    api,
-    type CatalogHit,
-    type CatalogSort,
-    type Instance,
-    type PackVersion,
-    type Source,
-  } from "#lib/api.ts";
+  import { onMount } from "svelte";
+  import type { CatalogHit, CatalogSort, Instance, Source } from "#lib/api.ts";
   import BackLink from "#lib/components/BackLink.svelte";
   import CatalogResult from "#lib/components/CatalogResult.svelte";
   import ModpackDialog from "#lib/components/ModpackDialog.svelte";
   import Segmented from "#lib/components/Segmented.svelte";
   import Select from "#lib/components/Select.svelte";
-  import { describeError } from "#lib/errors.ts";
   import { locale, t } from "#lib/i18n/index.svelte.ts";
   import { nearEnd } from "#lib/near-end.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
+  import { projectKey } from "#lib/state/catalog-search.svelte.ts";
   import { library } from "#lib/state/instances.svelte.ts";
+  import { installedPacks, Modpacks } from "#lib/state/modpacks.svelte.ts";
   import { goto } from "$app/navigation";
 
-  const SEARCH_DELAY_MS = 300;
+  const search = new Modpacks();
   const SOURCES: { value: Source; label: string }[] = [
     { value: "modrinth", label: "Modrinth" },
     { value: "curseforge", label: "CurseForge" },
   ];
   const SORTS: CatalogSort[] = ["relevance", "downloads", "newest", "updated"];
 
-  interface Request {
-    text: string;
-    from: Source;
-    sort: CatalogSort;
-    gameVersion: string;
-  }
-
-  let source = $state<Source>("modrinth");
-  let sort = $state<CatalogSort>("downloads");
-  let query = $state("");
-  let gameVersion = $state("");
-  let releases = $state.raw<string[]>([]);
-  let hits = $state.raw<CatalogHit[]>([]);
-  let page = $state(0);
-  let hasMore = $state(false);
-  let loading = $state(false);
-  let error = $state<string | null>(null);
-  let installing = $state<Record<string, true>>({});
   let dialogOpen = $state(false);
   let chosen = $state.raw<{ hit: CatalogHit; instances: Instance[] } | null>(null);
-  let lastRequest: Request | null = null;
 
   const sortOptions = $derived(
     SORTS.map((value) => ({ value, label: t(`content.sorts.${value}`) })),
   );
   const versionOptions = $derived([
     { value: "", label: t("modpacks.anyVersion") },
-    ...releases.map((value) => ({ value, label: value })),
+    ...search.releases.map((value) => ({ value, label: value })),
   ]);
 
-  $effect(() => {
-    api
-      .versions()
-      .then((all) => {
-        releases = all.filter((entry) => entry.kind === "release").map((entry) => entry.id);
-      })
-      .catch(() => {});
+  onMount(() => {
+    void search.loadReleases();
   });
-
-  $effect(() => {
-    const request = { text: query, from: source, sort, gameVersion };
-    const timer = setTimeout(() => void search(request, 0), SEARCH_DELAY_MS);
-    return () => clearTimeout(timer);
-  });
-
-  async function search(request: Request, next: number) {
-    lastRequest = request;
-    loading = true;
-    error = null;
-    try {
-      const results = await api.searchModpacks(
-        request.from,
-        request.text,
-        request.gameVersion || null,
-        request.sort,
-        next,
-      );
-      if (request !== lastRequest) {
-        return;
-      }
-      const shown = new Set(next === 0 ? [] : hits.map(key));
-      hits = [...(next === 0 ? [] : hits), ...results.hits.filter((hit) => !shown.has(key(hit)))];
-      hasMore = results.hasMore;
-      page = next;
-    } catch (err) {
-      if (request === lastRequest) {
-        error = describeError(err);
-      }
-    } finally {
-      if (request === lastRequest) {
-        loading = false;
-      }
-    }
-  }
-
-  function loadMore() {
-    if (!loading && hasMore && lastRequest) {
-      void search(lastRequest, page + 1);
-    }
-  }
-
-  function installedOf(hit: CatalogHit): Instance[] {
-    return library.instances.filter(
-      (instance) => instance.pack?.source === hit.source && instance.pack.projectId === hit.id,
-    );
-  }
-
-  /** Versions of each installed pack, to tell whether an update is there at all. */
-  const packVersions = $state<Record<string, PackVersion[]>>({});
-  const asked = new Set<string>();
-
-  $effect(() => {
-    for (const hit of hits) {
-      const id = key(hit);
-      if (asked.has(id) || installedOf(hit).length !== 1) {
-        continue;
-      }
-      asked.add(id);
-      api
-        .modpackVersions(hit.source, hit.id)
-        .then((versions) => {
-          packVersions[id] = versions;
-        })
-        .catch(() => {});
-    }
-  });
-
-  /** The only copy is on the newest release, the one an update would pick. */
-  function upToDate(hit: CatalogHit, instances: Instance[]): boolean {
-    const versions = packVersions[key(hit)];
-    const newest = versions?.find((version) => version.release) ?? versions?.[0];
-    return (
-      instances.length === 1 && newest !== undefined && newest.id === instances[0].pack?.versionId
-    );
-  }
+  $effect(() => search.schedule());
+  $effect(() => search.checkInstalled(library.instances));
 
   function choose(hit: CatalogHit, instances: Instance[]) {
     chosen = { hit, instances };
     dialogOpen = true;
   }
 
-  async function trackInstall(hit: CatalogHit, done: Promise<Instance | null>) {
-    installing[key(hit)] = true;
-    error = null;
-    const instance = await done;
-    delete installing[key(hit)];
-    if (!instance && library.importError) {
-      error = t(`errors.${library.importError.kind}`);
-    }
-  }
-
-  function key(hit: CatalogHit): string {
-    return `${hit.source}:${hit.id}`;
+  function trackInstall(hit: CatalogHit, done: Promise<Instance | null>) {
+    return search.trackInstall(hit, done, () =>
+      library.importError ? t(`errors.${library.importError.kind}`) : "",
+    );
   }
 
   const numberFormat = $derived(new Intl.NumberFormat(locale(), { notation: "compact" }));
@@ -175,39 +63,50 @@
       class="search"
       type="search"
       data-search
-      bind:value={query}
+      bind:value={search.query}
       placeholder={t("modpacks.search")}
       aria-label={t("modpacks.search")}
     >
     <Segmented
-      bind:value={source}
+      bind:value={search.source}
       options={SOURCES}
       name="modpack-source"
       label={t("instance.source")}
     />
     <div class="select">
-      <Select bind:value={gameVersion} options={versionOptions} />
+      <Select bind:value={search.gameVersion} options={versionOptions} />
     </div>
     <div class="select">
-      <Select bind:value={sort} options={sortOptions} />
+      <Select bind:value={search.sort} options={sortOptions} />
     </div>
   </div>
 
-  {#if error}
-    <p class="error" role="alert">{error}</p>
+  {#if search.releasesError}
+    <div class="error" role="alert">
+      <span>{t("welcome.version")} · {search.releasesError}</span>
+      <button type="button" class="pill-button" onclick={() => search.loadReleases()}>
+        {t("account.retry")}
+      </button>
+    </div>
+  {/if}
+  {#if search.installError}
+    <p class="error" role="alert">{search.installError}</p>
   {/if}
 
   <div class="scroll" {@attach scrollFade}>
-    {#if !loading && hits.length === 0 && !error}
+    {#if search.loading && !search.hits.length}
+      <p class="center" role="status">{t("instance.loadingMore")}</p>
+    {:else if !search.hits.length && !search.error}
       <p class="center">{t("instance.nothingFound")}</p>
     {/if}
 
     <ul class="catalog-results">
-      {#each hits as hit (key(hit))}
-        {@const instances = installedOf(hit)}
+      {#each search.hits as hit (projectKey(hit))}
+        {@const key = projectKey(hit)}
+        {@const instances = installedPacks(hit, library.instances)}
         {@const pending = instances.find((item) => item.pack?.installing)}
         <CatalogResult {hit} downloads={numberFormat.format(hit.downloads)}>
-          {#if installing[key(hit)]}
+          {#if search.installing[key]}
             <button type="button" class="install" disabled>{t("modpacks.installing")}</button>
           {:else if pending}
             <button type="button" class="install" onclick={() => goto(`/instance/${pending.id}`)}>
@@ -225,7 +124,17 @@
                 ? t("modpacks.installed")
                 : t("modpacks.installedCount", { count: instances.length })}
             </button>
-            {#if !upToDate(hit, instances)}
+            {#if search.checkErrors[key]}
+              <button
+                type="button"
+                class="install ghost"
+                title={search.checkErrors[key]}
+                onclick={() => search.check(hit, true)}
+              >
+                {t("account.retry")}
+              </button>
+            {:else if instances.length > 1 ||
+              (search.latest[key] && search.latest[key] !== instances[0].pack?.versionId)}
               <button type="button" class="install ghost" onclick={() => choose(hit, instances)}>
                 {t("modpacks.update")}
               </button>
@@ -242,10 +151,17 @@
       {/each}
     </ul>
 
-    {#if hasMore}
-      {#key hits.length}
-        <div class="more" {@attach nearEnd(loadMore)}>
-          {#if loading}
+    {#if search.error}
+      <div class="error" role="alert">
+        <span>{search.error}</span>
+        <button type="button" class="pill-button" onclick={() => search.retry()}>
+          {t("account.retry")}
+        </button>
+      </div>
+    {:else if search.hasMore}
+      {#key search.hits.length}
+        <div class="more" {@attach nearEnd(() => void search.more())}>
+          {#if search.loading}
             {t("instance.loadingMore")}
           {/if}
         </div>
@@ -262,7 +178,7 @@
     projectId={hit.id}
     title={hit.title}
     instances={chosen.instances}
-    {gameVersion}
+    gameVersion={search.gameVersion}
     oninstall={(done) => trackInstall(hit, done)}
   />
 {/if}
@@ -346,6 +262,9 @@
 
   .error {
     margin: 0;
-    color: var(--danger);
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    color: var(--danger-text);
   }
 </style>

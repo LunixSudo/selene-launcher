@@ -1,9 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use tokio::fs;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::loader::LoaderVersion;
 use crate::{Error, Result};
@@ -103,15 +105,39 @@ pub struct PackOrigin {
     pub installing: Option<String>,
 }
 
+type Writers = Mutex<HashMap<String, Weak<Mutex<()>>>>;
+
 /// Instances live in `root/<id>/`, each with its config and a `minecraft` game folder.
 #[derive(Debug, Clone)]
 pub struct Instances {
     root: PathBuf,
+    writers: Arc<Writers>,
 }
 
 impl Instances {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            writers: Arc::default(),
+        }
+    }
+
+    async fn writer(&self, id: &str) -> Result<OwnedMutexGuard<()>> {
+        let id = checked_id(id)?;
+        #[cfg(windows)]
+        let id = &id.to_lowercase()[..];
+        let lock = {
+            let mut writers = self.writers.lock().await;
+            writers.retain(|_, writer| writer.strong_count() > 0);
+            if let Some(writer) = writers.get(id).and_then(Weak::upgrade) {
+                writer
+            } else {
+                let writer = Arc::new(Mutex::new(()));
+                writers.insert(id.to_owned(), Arc::downgrade(&writer));
+                writer
+            }
+        };
+        Ok(lock.lock_owned().await)
     }
 
     pub fn game_dir(&self, id: &str) -> PathBuf {
@@ -216,13 +242,124 @@ impl Instances {
         fs::create_dir_all(&game_dir)
             .await
             .map_err(|err| Error::io(&game_dir, err))?;
-        self.save(&instance).await?;
+        self.save_new(&instance).await?;
         Ok(instance)
     }
 
-    pub async fn save(&self, instance: &Instance) -> Result<()> {
+    async fn save_new(&self, instance: &Instance) -> Result<()> {
         let path = self.root.join(checked_id(&instance.id)?).join(CONFIG_FILE);
         crate::fs::write_atomic(&path, &serde_json::to_vec_pretty(instance)?).await
+    }
+
+    /// Read the latest settings under the same lock as the write. A snapshot from
+    /// before a download or a game session may be many edits out of date.
+    pub(crate) async fn edit(
+        &self,
+        id: &str,
+        change: impl FnOnce(&mut Instance) -> Result<()>,
+    ) -> Result<Instance> {
+        self.edit_if_changed(id, |instance| {
+            change(instance)?;
+            Ok(true)
+        })
+        .await
+    }
+
+    pub(crate) async fn edit_if_changed(
+        &self,
+        id: &str,
+        change: impl FnOnce(&mut Instance) -> Result<bool>,
+    ) -> Result<Instance> {
+        let writer = self.writer(id).await?;
+        let mut current = self.require(id).await?;
+        if !change(&mut current)? {
+            return Ok(current);
+        }
+        let path = self.root.join(id).join(CONFIG_FILE);
+        tokio::task::spawn_blocking(move || {
+            // A cancelled command must not release the next writer halfway through a rename.
+            let _writer = writer;
+            crate::fs::write_atomic_blocking(&path, &serde_json::to_vec_pretty(&current)?)?;
+            Ok(current)
+        })
+        .await
+        .map_err(|err| Error::io(self.root.join(id), std::io::Error::other(err)))?
+    }
+
+    pub async fn set_memory(
+        &self,
+        id: &str,
+        amount: Option<u32>,
+        total_mb: u64,
+    ) -> Result<Instance> {
+        let max = crate::memory::max_mb(total_mb);
+        let min = u32::try_from(crate::memory::MIN_MB).unwrap_or(max);
+        self.edit(id, |instance| {
+            instance.max_memory_mb = amount.map(|mb| mb.clamp(min.min(max), max));
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn update_card(
+        &self,
+        id: &str,
+        name: &str,
+        icon: Option<String>,
+        cover: Option<String>,
+        group: Option<String>,
+    ) -> Result<Instance> {
+        self.edit(id, |instance| {
+            let name = name.trim();
+            if !name.is_empty() {
+                name.clone_into(&mut instance.name);
+            }
+            instance.icon = icon;
+            instance.cover = cover;
+            instance.group = group
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty());
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn set_launch_options(
+        &self,
+        id: &str,
+        auto_java_args: bool,
+        java_args: &str,
+        java_path: Option<PathBuf>,
+    ) -> Result<Instance> {
+        self.edit(id, |instance| {
+            instance.auto_java_args = auto_java_args;
+            java_args.trim().clone_into(&mut instance.java_args);
+            instance.java_path = java_path.filter(|path| !path.as_os_str().is_empty());
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn record_start(
+        &self,
+        id: &str,
+        version: String,
+        started: Timestamp,
+    ) -> Result<Instance> {
+        self.edit(id, |instance| {
+            instance.record_game_start(version, started);
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn add_play_time(&self, id: &str, seconds: u64) -> Result<()> {
+        self.edit(id, |instance| {
+            instance.play_seconds = instance.play_seconds.saturating_add(seconds);
+            Ok(())
+        })
+        .await?;
+        Ok(())
     }
 
     /// Copies an instance with its mods, worlds and settings under a new name.
@@ -244,7 +381,12 @@ impl Instances {
         let copied = tokio::task::spawn_blocking(move || copy_dir(&from, &to))
             .await
             .map_err(|err| Error::io(&target, std::io::Error::other(err)))?;
-        if let Err(err) = copied.and(self.save(&instance).await) {
+        if let Err(err) = async {
+            copied?;
+            self.save_new(&instance).await
+        }
+        .await
+        {
             let _ = fs::remove_dir_all(&target).await;
             return Err(err);
         }
@@ -254,7 +396,8 @@ impl Instances {
     /// Deleting an instance that is already gone is not an error: a cancelled import may
     /// have cleaned it up first.
     pub async fn delete(&self, id: &str) -> Result<()> {
-        let path = self.root.join(checked_id(id)?);
+        let _writer = self.writer(id).await?;
+        let path = self.root.join(id);
         match fs::remove_dir_all(&path).await {
             Ok(()) => Ok(()),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -384,6 +527,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn other_instances_remain_writable_and_cancelled_waiters_leave_no_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let instances = Instances::new(dir.path());
+        let first = instances.create("One", "1.21.4", None).await.unwrap();
+        let second = instances.create("Two", "1.21.4", None).await.unwrap();
+        let held = instances.writer(&first.id).await.unwrap();
+        let clone = instances.clone();
+        let queued = clone.add_play_time(&first.id, 100);
+        assert!(futures_util::poll!(Box::pin(queued)).is_pending());
+        instances.add_play_time(&second.id, 12).await.unwrap();
+        drop(held);
+        instances.add_play_time(&first.id, 5).await.unwrap();
+        assert_eq!(instances.require(&first.id).await.unwrap().play_seconds, 5);
+        assert_eq!(
+            instances.require(&second.id).await.unwrap().play_seconds,
+            12
+        );
+    }
+
+    #[tokio::test]
     async fn creates_lists_and_deletes() {
         let dir = tempfile::tempdir().unwrap();
         let instances = Instances::new(dir.path());
@@ -394,9 +557,14 @@ mod tests {
         assert_eq!(second.id, "survival-2");
         assert!(instances.game_dir(&first.id).is_dir());
 
-        let mut played = first.clone();
-        played.last_played = Some("2026-11-16T12:34:56.123456789Z".parse().unwrap());
-        instances.save(&played).await.unwrap();
+        let played = instances
+            .record_start(
+                &first.id,
+                first.version.clone(),
+                "2026-11-16T12:34:56.123456789Z".parse().unwrap(),
+            )
+            .await
+            .unwrap();
         let listed = instances.list().await.unwrap();
         assert_eq!(listed, [played, second.clone()]);
         let stored = serde_json::to_value(&listed[0]).unwrap();

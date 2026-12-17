@@ -2,6 +2,7 @@ import {
   api,
   type CatalogHit,
   type CatalogItem,
+  type CatalogPage,
   type CatalogSort,
   type CategoryTag,
   type ContentKind,
@@ -25,27 +26,73 @@ function savedSource(): Source {
   return "modrinth";
 }
 
-interface Request {
-  instanceId: string;
-  kind: ContentKind;
-  source: Source;
-  text: string;
-  categories: string[];
-  sort: CatalogSort;
+type LoadPage = (page: number) => Promise<CatalogPage>;
+
+export class CatalogPages {
+  hits = $state.raw<CatalogHit[]>([]);
+  loading = $state(false);
+  hasMore = $state(false);
+  error = $state("");
+  private request?: LoadPage;
+  private next = 0;
+
+  protected start(request: LoadPage) {
+    // Drop the previous selection before the typing delay, even if the new search fails.
+    this.request = request;
+    this.hits = [];
+    this.hasMore = false;
+    this.loading = true;
+    this.error = "";
+    this.next = 0;
+    const timer = setTimeout(() => void this.fetchPage(request, 0), SEARCH_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+      if (this.request === request) this.request = undefined;
+    };
+  }
+
+  more() {
+    if (this.request && this.hasMore && !this.loading && !this.error) {
+      return this.fetchPage(this.request, this.next);
+    }
+  }
+
+  retry() {
+    if (this.request && this.error && !this.loading) {
+      return this.fetchPage(this.request, this.next);
+    }
+  }
+
+  private async fetchPage(request: LoadPage, page: number) {
+    this.loading = true;
+    this.error = "";
+    try {
+      const result = await request(page);
+      if (this.request !== request) return;
+      const seen = new Set(this.hits.map(projectKey));
+      const added = result.hits.filter((hit) => {
+        const key = projectKey(hit);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      this.hits = [...this.hits, ...added];
+      this.hasMore = result.hasMore;
+      this.next = page + 1;
+    } catch (error) {
+      if (this.request === request) this.error = describeError(error);
+    } finally {
+      if (this.request === request) this.loading = false;
+    }
+  }
 }
 
-export class CatalogSearch {
+export class CatalogSearch extends CatalogPages {
   source = $state<Source>(savedSource());
   query = $state("");
   sort = $state<CatalogSort>("relevance");
   categories = $state.raw<CategoryTag[]>([]);
   selected = $state<string[]>([]);
-  hits = $state.raw<CatalogHit[]>([]);
-  loading = $state(false);
-  hasMore = $state(false);
-  error = $state("");
-  private request?: Request;
-  private page = 0;
 
   loadCategories(kind: ContentKind) {
     const source = this.source;
@@ -71,59 +118,10 @@ export class CatalogSearch {
   }
 
   schedule(instanceId: string, kind: ContentKind) {
-    const request = {
-      instanceId,
-      kind,
-      source: this.source,
-      text: this.query,
-      sort: this.sort,
-      categories: [...this.selected],
-    };
-    // Invalidate old results immediately, including the debounce interval.
-    this.request = request;
-    this.hits = [];
-    this.hasMore = false;
-    this.loading = true;
-    this.error = "";
-    const timer = setTimeout(() => void this.fetchPage(request, 0), SEARCH_DELAY_MS);
-    return () => {
-      clearTimeout(timer);
-      if (this.request === request) this.request = undefined;
-    };
-  }
-
-  more() {
-    if (this.request && this.hasMore && !this.loading) {
-      return this.fetchPage(this.request, this.page + 1);
-    }
-  }
-
-  private async fetchPage(request: Request, page: number) {
-    this.loading = true;
-    this.error = "";
-    try {
-      const result = await api.searchCatalog(
-        request.instanceId,
-        request.kind,
-        request.source,
-        request.text,
-        request.categories,
-        request.sort,
-        page,
-      );
-      if (this.request !== request) return;
-      if (page === 0) this.hits = result.hits;
-      else {
-        // A project published between requests can shift a result onto both pages.
-        const seen = new Set(this.hits.map(projectKey));
-        this.hits = [...this.hits, ...result.hits.filter((hit) => !seen.has(projectKey(hit)))];
-      }
-      this.hasMore = result.hasMore;
-      this.page = page;
-    } catch (error) {
-      if (this.request === request) this.error = describeError(error);
-    } finally {
-      if (this.request === request) this.loading = false;
-    }
+    const { source, query, sort } = this;
+    const categories = [...this.selected];
+    return this.start((page) =>
+      api.searchCatalog(instanceId, kind, source, query, categories, sort, page),
+    );
   }
 }

@@ -148,7 +148,14 @@ async fn a_loader_change_is_saved_without_touching_other_instance_settings() {
         loader: Loader::Fabric,
         version: "1".into(),
     });
-    profile.instances.save(&instance).await.unwrap();
+    profile
+        .instances
+        .edit(&instance.id, |current| {
+            current.loader.clone_from(&instance.loader);
+            Ok(())
+        })
+        .await
+        .unwrap();
     let updated = content
         .change_loader_build(&instance.id, "2".into())
         .await
@@ -178,13 +185,30 @@ async fn an_interrupted_update_keeps_its_target_and_blocks_a_different_release()
         addons: vec!["mods/own.jar".into()],
         installing: Some("v2".into()),
     });
-    profile.instances.save(&instance).await.unwrap();
+    profile
+        .instances
+        .edit(&instance.id, |current| {
+            current.pack.clone_from(&instance.pack);
+            Ok(())
+        })
+        .await
+        .unwrap();
     assert!(matches!(
         instance.ensure_pack_ready(),
         Err(Error::PackIncomplete)
     ));
     assert!(matches!(
         content.update_pack(&instance.id, Some("v3"), |_| {}).await,
+        Err(Error::PackIncomplete)
+    ));
+    assert!(matches!(
+        content
+            .change_version(&instance.id, "1.21.5".into(), None, |_| {})
+            .await,
+        Err(Error::PackIncomplete)
+    ));
+    assert!(matches!(
+        content.change_loader_build(&instance.id, "2".into()).await,
         Err(Error::PackIncomplete)
     ));
     assert_eq!(

@@ -146,7 +146,14 @@
 {/if}
 
 {#if error}
-  <p class="error" role="alert">{error}</p>
+  <p class="error" role="alert">
+    {error}
+    {#if !actions.error && search.error}
+      <button type="button" class="pill-button" onclick={() => search.retry()}>
+        {t("account.retry")}
+      </button>
+    {/if}
+  </p>
 {/if}
 
 {#if actions.manual.length > 0}
@@ -196,7 +203,7 @@
   {/each}
 </ul>
 
-{#if search.hasMore}
+{#if search.hasMore && !search.error}
   {#key search.hits.length}
     <div class="more" {@attach nearEnd(() => void search.more())}>
       {#if search.loading}

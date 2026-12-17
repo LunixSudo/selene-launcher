@@ -238,12 +238,10 @@ pub async fn set_instance_memory(
     instance_id: String,
     max_memory_mb: Option<u32>,
 ) -> CommandResult<Instance> {
-    let mut instance = launcher.instances.require(&instance_id).await?;
-    let max = memory::max_mb(launcher.total_memory_mb);
-    let min = u32::try_from(memory::MIN_MB).unwrap_or(max);
-    instance.max_memory_mb = max_memory_mb.map(|amount| amount.clamp(min.min(max), max));
-    launcher.instances.save(&instance).await?;
-    Ok(instance)
+    Ok(launcher
+        .instances
+        .set_memory(&instance_id, max_memory_mb, launcher.total_memory_mb)
+        .await?)
 }
 
 /// Renames the instance and changes how its card looks.
@@ -256,18 +254,10 @@ pub async fn update_instance(
     cover: Option<String>,
     group: Option<String>,
 ) -> CommandResult<Instance> {
-    let mut instance = launcher.instances.require(&id).await?;
-    let name = name.trim();
-    if !name.is_empty() {
-        name.clone_into(&mut instance.name);
-    }
-    instance.icon = icon;
-    instance.cover = cover;
-    instance.group = group
-        .map(|group| group.trim().to_owned())
-        .filter(|group| !group.is_empty());
-    launcher.instances.save(&instance).await?;
-    Ok(instance)
+    Ok(launcher
+        .instances
+        .update_card(&id, &name, icon, cover, group)
+        .await?)
 }
 
 #[tauri::command]
@@ -291,12 +281,10 @@ pub async fn set_launch_options(
     java_args: String,
     java_path: Option<PathBuf>,
 ) -> CommandResult<Instance> {
-    let mut instance = launcher.instances.require(&instance_id).await?;
-    instance.auto_java_args = auto_java_args;
-    java_args.trim().clone_into(&mut instance.java_args);
-    instance.java_path = java_path.filter(|path| !path.as_os_str().is_empty());
-    launcher.instances.save(&instance).await?;
-    Ok(instance)
+    Ok(launcher
+        .instances
+        .set_launch_options(&instance_id, auto_java_args, &java_args, java_path)
+        .await?)
 }
 
 #[tauri::command]
@@ -566,18 +554,18 @@ async fn run_game(
         .spawn()
         .map_err(CommandError::Spawn)?;
 
-    let game_version = instance.version.clone();
-    let mut latest = launcher
+    let instance = match launcher
         .instances
-        .get(&instance.id)
+        .record_start(&instance.id, instance.version.clone(), Timestamp::now())
         .await
-        .unwrap_or(instance);
-    latest.record_game_start(game_version, Timestamp::now());
-    if let Err(err) = launcher.instances.save(&latest).await {
-        // The process is already alive and still needs its log reader and stop handler.
-        log::warn!("could not save the game start: {err}");
-    }
-    let instance = latest;
+    {
+        Ok(latest) => latest,
+        Err(err) => {
+            // The process is already alive and still needs its log reader and stop handler.
+            log::warn!("could not save the game start: {err}");
+            instance
+        }
+    };
     launcher.clear_log(&instance.id);
 
     let (stop, stopped) = oneshot::channel();
@@ -747,7 +735,13 @@ async fn watch_game(
     }
     let launcher = app.state::<Launcher>();
     launcher.stop_running(&instance_id);
-    add_play_time(&launcher, &instance_id, started.elapsed().as_secs()).await;
+    if let Err(err) = launcher
+        .instances
+        .add_play_time(&instance_id, started.elapsed().as_secs())
+        .await
+    {
+        log::warn!("could not save play time: {err}");
+    }
 
     log::info!(
         "{instance_id} closed with code {code:?} after {} s{}",
@@ -933,14 +927,6 @@ fn emit_log(app: &AppHandle, instance_id: &str, lines: &mut Vec<LogLine>) {
         },
     );
     lines.clear();
-}
-
-async fn add_play_time(launcher: &Launcher, id: &str, seconds: u64) {
-    // Re-read the instance: it may have been renamed while the game was running.
-    if let Some(mut instance) = launcher.instances.get(id).await {
-        instance.play_seconds += seconds;
-        let _ = launcher.instances.save(&instance).await;
-    }
 }
 
 /// What the game printed during its last run.
