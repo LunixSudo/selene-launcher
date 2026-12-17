@@ -6,10 +6,8 @@
 </script>
 
 <script lang="ts">
-  import { getVersion } from "@tauri-apps/api/app";
-  import { open, save } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { api, type GameWindow, type LauncherConfig } from "#lib/api.ts";
+  import { onMount } from "svelte";
   import BackdropPicker from "#lib/components/BackdropPicker.svelte";
   import BackLink from "#lib/components/BackLink.svelte";
   import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
@@ -17,17 +15,16 @@
   import Segmented from "#lib/components/Segmented.svelte";
   import Select from "#lib/components/Select.svelte";
   import StylePresets from "#lib/components/StylePresets.svelte";
-  import { describeError } from "#lib/errors.ts";
   import { CHECKED_LOCALES, LANGUAGES, locale, setLocale, t } from "#lib/i18n/index.svelte.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
   import { backdropPreview } from "#lib/state/backdrop-preview.svelte.ts";
+  import { launcherSettings as launcher } from "#lib/state/launcher-settings.svelte.ts";
   import {
     ACCENTS,
     type Accent,
     AFTER_LAUNCH,
     BACKDROPS,
     FONTS,
-    replaceSettings,
     STYLES,
     settings,
     THEMES,
@@ -40,10 +37,8 @@
   const SPEEDS_MB = ["unlimited", "1", "2", "5", "10", "25"];
 
   let language = $state(locale());
-  let version = $state("");
-  let config = $state<LauncherConfig | null>(null);
-  let saveError = $state<string | null>(null);
-  let canUninstall = $state(false);
+  const config = $derived(launcher.config);
+  const transferring = $derived(launcher.loading || launcher.saving || launcher.transferring);
   let confirmingUninstall = $state(false);
   let reporting = $state(false);
   let section = $state<Section>(lastSection);
@@ -57,16 +52,6 @@
   );
 
   const DEFAULT_SIZE = { width: 1280, height: 720 };
-
-  function setGameWindow(window: GameWindow) {
-    saveConfig({ gameWindow: window });
-  }
-
-  function resize(window: GameWindow, side: "width" | "height", value: number) {
-    if (window.mode === "custom" && Number.isFinite(value) && value >= 200) {
-      setGameWindow({ ...window, [side]: Math.round(value) });
-    }
-  }
 
   const parallelOptions = $derived(
     PARALLEL.map((value) => ({
@@ -117,55 +102,10 @@
     })),
   );
 
-  $effect(() => {
-    api
-      .config()
-      .then((loaded) => {
-        config = loaded;
-      })
-      .catch(() => {});
+  onMount(() => {
+    void launcher.load();
+    void launcher.loadAbout();
   });
-
-  function saveConfig(changes: Partial<LauncherConfig>) {
-    if (!config) {
-      return;
-    }
-    config = { ...config, ...changes };
-    api
-      .setConfig(config)
-      .then(() => (saveError = null))
-      .catch((err) => (saveError = describeError(err)));
-  }
-
-  const SETTINGS_FILE_FILTER = { name: "Selene Launcher", extensions: ["json"] };
-
-  async function exportSettings() {
-    const path = await save({
-      defaultPath: "selene-launcher-settings.json",
-      filters: [SETTINGS_FILE_FILTER],
-    });
-    if (path) {
-      await api
-        .exportSettings(path, $state.snapshot(settings))
-        .then(() => (saveError = null))
-        .catch((err) => (saveError = describeError(err)));
-    }
-  }
-
-  async function importSettings() {
-    const path = await open({ filters: [SETTINGS_FILE_FILTER] });
-    if (!path) {
-      return;
-    }
-    try {
-      const imported = await api.importSettings(path);
-      replaceSettings(imported.interface);
-      config = imported.launcher;
-      saveError = null;
-    } catch (err) {
-      saveError = describeError(err);
-    }
-  }
 
   const themes = $derived(THEMES.map((value) => ({ value, label: t(`settings.themes.${value}`) })));
   const afterLaunch = $derived(
@@ -176,23 +116,6 @@
     if (language !== locale()) {
       setLocale(language);
     }
-  });
-
-  $effect(() => {
-    api
-      .canUninstall()
-      .then((available) => {
-        canUninstall = available;
-      })
-      .catch(() => {});
-  });
-
-  $effect(() => {
-    getVersion()
-      .then((current) => {
-        version = current;
-      })
-      .catch(() => {});
   });
 </script>
 
@@ -210,11 +133,27 @@
     </div>
   </header>
 
-  {#if saveError}
-    <p class="save-error" role="alert">{saveError}</p>
+  {#if launcher.loadError || launcher.saveError}
+    <div class="save-error" role="alert">
+      <span>{launcher.loadError || launcher.saveError}</span>
+      <button
+        type="button"
+        class="pill-button"
+        disabled={transferring}
+        onclick={() => (launcher.loadError ? launcher.load() : launcher.retrySave())}
+      >
+        {t("account.retry")}
+      </button>
+    </div>
+  {/if}
+  {#if launcher.actionError}
+    <p class="save-error" role="alert">{launcher.actionError}</p>
+  {/if}
+  {#if launcher.loading && !config && (section === "game" || section === "downloads")}
+    <p role="status">{t("instance.loadingMore")}</p>
   {/if}
 
-  <div class="content" {@attach scrollFade}>
+  <div class="content" inert={launcher.transferring} {@attach scrollFade}>
     {#if section === "appearance"}
       <section class="panel">
         <h2 class="sr-only">{t("settings.appearance")}</h2>
@@ -384,7 +323,7 @@
               type="checkbox"
               checked={window.mode === "fullscreen"}
               onchange={(event) =>
-                setGameWindow(
+                launcher.setGameWindow(
                   event.currentTarget.checked ? { mode: "fullscreen" } : { mode: "standard" },
                 )}
             >
@@ -399,7 +338,7 @@
               type="checkbox"
               checked={window.mode === "custom"}
               onchange={(event) =>
-                setGameWindow(
+                launcher.setGameWindow(
                   event.currentTarget.checked
                     ? { mode: "custom", ...DEFAULT_SIZE }
                     : { mode: "standard" },
@@ -415,7 +354,8 @@
                   min="200"
                   step="1"
                   value={window.width}
-                  onchange={(event) => resize(window, "width", event.currentTarget.valueAsNumber)}
+                  onchange={(event) =>
+                    launcher.resize(window, "width", event.currentTarget.valueAsNumber)}
                 >
               </label>
               <span class="times">×</span>
@@ -426,7 +366,8 @@
                   min="200"
                   step="1"
                   value={window.height}
-                  onchange={(event) => resize(window, "height", event.currentTarget.valueAsNumber)}
+                  onchange={(event) =>
+                    launcher.resize(window, "height", event.currentTarget.valueAsNumber)}
                 >
               </label>
             </div>
@@ -463,7 +404,7 @@
               class="switch"
               type="checkbox"
               checked={config.autoUpdateMods}
-              onchange={(event) => saveConfig({ autoUpdateMods: event.currentTarget.checked })}
+              onchange={(event) => launcher.save({ autoUpdateMods: event.currentTarget.checked })}
             >
           </label>
           <label class="row switch-row">
@@ -475,7 +416,7 @@
               class="switch"
               type="checkbox"
               checked={config.autoUpdateJava}
-              onchange={(event) => saveConfig({ autoUpdateJava: event.currentTarget.checked })}
+              onchange={(event) => launcher.save({ autoUpdateJava: event.currentTarget.checked })}
             >
           </label>
           <label class="row switch-row">
@@ -487,7 +428,8 @@
               class="switch"
               type="checkbox"
               checked={config.highPerformanceGpu}
-              onchange={(event) => saveConfig({ highPerformanceGpu: event.currentTarget.checked })}
+              onchange={(event) =>
+                launcher.save({ highPerformanceGpu: event.currentTarget.checked })}
             >
           </label>
         {/if}
@@ -502,7 +444,7 @@
               <Select
                 bind:value={
                   () => current.gameLanguage ?? "system",
-                  (value) => saveConfig({ gameLanguage: value === "system" ? null : value })
+                  (value) => launcher.save({ gameLanguage: value === "system" ? null : value })
                 }
                 options={gameLanguageOptions}
               />
@@ -514,7 +456,7 @@
             <h3>{t("settings.dataFolder")}</h3>
             <p>{t("settings.dataFolderHint")}</p>
           </div>
-          <button type="button" class="button" onclick={() => api.openDataFolder()}>
+          <button type="button" class="button" onclick={() => launcher.run("openDataFolder")}>
             {t("instances.openFolder")}
           </button>
         </div>
@@ -524,10 +466,20 @@
             <p>{t("settings.transferHint")}</p>
           </div>
           <div class="buttons">
-            <button type="button" class="button" onclick={exportSettings}>
+            <button
+              type="button"
+              class="button"
+              disabled={transferring || !config}
+              onclick={() => launcher.transfer("export")}
+            >
               {t("settings.exportSettings")}
             </button>
-            <button type="button" class="button" onclick={importSettings}>
+            <button
+              type="button"
+              class="button"
+              disabled={transferring}
+              onclick={() => launcher.transfer("import")}
+            >
               {t("settings.importSettings")}
             </button>
           </div>
@@ -538,7 +490,7 @@
             <p>{t("settings.problemHint")}</p>
           </div>
           <div class="buttons">
-            <button type="button" class="button" onclick={() => api.openLogsFolder()}>
+            <button type="button" class="button" onclick={() => launcher.run("openLogsFolder")}>
               {t("settings.openLogs")}
             </button>
             <button type="button" class="button" onclick={() => (reporting = true)}>
@@ -563,7 +515,7 @@
               <Select
                 bind:value={
                   () => String(current.maxDownloads ?? "auto"),
-                  (value) => saveConfig({ maxDownloads: value === "auto" ? null : Number(value) })
+                  (value) => launcher.save({ maxDownloads: value === "auto" ? null : Number(value) })
                 }
                 options={parallelOptions}
               />
@@ -581,10 +533,7 @@
                     current.speedLimitKib === null
                       ? "unlimited"
                       : String(current.speedLimitKib / 1024),
-                  (value) =>
-    saveConfig({
-      speedLimitKib: value === "unlimited" ? null : Number(value) * 1024,
-    })
+                  (value) => launcher.save({ speedLimitKib: value === "unlimited" ? null : Number(value) * 1024 })
                 }
                 options={speedOptions}
               />
@@ -635,7 +584,7 @@
         </label>
         <div class="row">
           <div>
-            <h3>Selene Launcher {version}</h3>
+            <h3>Selene Launcher {launcher.version}</h3>
             {#if launcherUpdate.error}
               <p class="error">{launcherUpdate.error}</p>
             {:else if launcherUpdate.checked && !launcherUpdate.available}
@@ -666,7 +615,7 @@
         </div>
       </section>
 
-      {#if canUninstall}
+      {#if launcher.canUninstall}
         <section class="panel">
           <div class="row">
             <div>
@@ -708,7 +657,7 @@
   title={t("settings.uninstallTitle")}
   message={t("settings.uninstallMessage")}
   confirmLabel={t("settings.uninstallButton")}
-  onconfirm={() => api.uninstallLauncher()}
+  onconfirm={() => launcher.run("uninstallLauncher")}
 />
 
 <style>
@@ -868,8 +817,11 @@
   }
 
   .save-error {
+    display: flex;
+    align-items: center;
+    gap: 12px;
     margin: 0;
-    color: var(--danger);
+    color: var(--danger-text);
     font-size: 13px;
   }
 

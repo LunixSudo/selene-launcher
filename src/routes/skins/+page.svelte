@@ -1,15 +1,5 @@
 <script lang="ts">
-  import { open } from "@tauri-apps/plugin-dialog";
-  import { inferModelType, loadImage, loadSkinToCanvas } from "skinview-utils";
-  import { untrack } from "svelte";
-  import {
-    api,
-    type CommandError,
-    isCommandError,
-    type SavedSkin,
-    type SkinProfile,
-    type SkinVariant,
-  } from "#lib/api.ts";
+  import { onMount } from "svelte";
   import BackLink from "#lib/components/BackLink.svelte";
   import PlayerHead from "#lib/components/PlayerHead.svelte";
   import Segmented from "#lib/components/Segmented.svelte";
@@ -17,13 +7,8 @@
   import TextureCrop from "#lib/components/TextureCrop.svelte";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
-  import { activeAccount, loadAccounts } from "#lib/state/accounts.svelte.ts";
   import { SKIN_ANIMATIONS, settings } from "#lib/state/settings.svelte.ts";
-  import {
-    currentSkinProfile,
-    refreshSkinProfile,
-    rememberSkinProfile,
-  } from "#lib/state/skin-profile.svelte.ts";
+  import { Skins } from "#lib/state/skins.svelte.ts";
   import { tooltip } from "#lib/tooltip.ts";
 
   const animationIcons = {
@@ -34,20 +19,17 @@
     wave: "M9 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0ZM5 15l2-5h9l3-6M9 11v5l-1 5m5-10v5l1 5M9 16h4",
   };
 
-  let profileError = $state<CommandError | null>(null);
-  let library = $state<SavedSkin[]>([]);
-  let selected = $state<string | null>(null);
-  let busy = $state(false);
-  let actionError = $state<CommandError | null>(null);
+  const skins = new Skins();
   let hoveredCape = $state<string | null>(null);
   let focusedCape = $state<string | null>(null);
-  let saving = $state(false);
-  let savedUrl = $state<string | null>(null);
+  let refresh = $state(0);
 
-  const account = $derived(activeAccount());
+  const account = $derived(skins.account);
   const accountId = $derived(account?.id);
-  const profile = $derived(currentSkinProfile(accountId));
-  const preview = $derived(library.find((skin) => skin.id === selected));
+  const profile = $derived(skins.profile);
+  const preview = $derived(skins.preview);
+  const empty = $derived(skins.loaded && !skins.library.length);
+  const busy = $derived(skins.busy || skins.writing);
   const shownSkin = $derived(preview?.image ?? (profile ? profile.skin?.url : account?.skin));
   const activeCape = $derived(profile?.capes.find((cape) => cape.active) ?? null);
   const capeOptions = $derived([
@@ -58,7 +40,7 @@
   const shownCape = $derived(
     (capeOptions.find((cape) => cape.id === previewCape) ?? activeCape)?.url ?? null,
   );
-  const savedCurrent = $derived(savedUrl !== null && savedUrl === profile?.skin?.url);
+  const savedCurrent = $derived(skins.savedUrl !== null && skins.savedUrl === profile?.skin?.url);
   const animationOptions = $derived(
     SKIN_ANIMATIONS.map((value) => ({ value, label: t(`skins.animations.${value}`) })),
   );
@@ -67,91 +49,15 @@
     { value: "slim" as const, label: t("skins.slim") },
   ]);
 
-  $effect(() => {
-    api
-      .savedSkins()
-      .then((skins) => {
-        library = skins;
-      })
-      .catch(() => {});
+  onMount(() => {
+    void skins.load();
   });
-
-  // Keyed by id: reloading the account list after each change hands out new objects, and
-  // reacting to those would ask Mojang for the profile again and again.
   $effect(() => {
-    const id = accountId;
-    profileError = null;
-    savedUrl = null;
+    void refresh;
     hoveredCape = null;
     focusedCape = null;
-    if (!id) return;
-    let active = true;
-    untrack(() => refreshSkinProfile(id))
-      .then(() => {
-        if (!active || account?.id !== id) return;
-        if (
-          profile &&
-          (account.name !== profile.name || account.skin !== (profile.skin?.url ?? null))
-        ) {
-          return loadAccounts();
-        }
-      })
-      .catch((error) => {
-        if (active) profileError = asError(error);
-      });
-    return () => {
-      active = false;
-    };
+    return skins.watchProfile(accountId);
   });
-
-  function asError(error: unknown): CommandError {
-    return isCommandError(error) ? error : { kind: "core", message: String(error) };
-  }
-
-  async function change(request: () => Promise<SkinProfile>) {
-    busy = true;
-    actionError = null;
-    try {
-      const changed = await request();
-      if (activeAccount()?.id !== changed.id) return;
-      rememberSkinProfile(changed);
-      selected = null;
-      await loadAccounts();
-    } catch (error) {
-      actionError = asError(error);
-    } finally {
-      busy = false;
-    }
-  }
-
-  async function addSkin() {
-    const path = await open({ filters: [{ name: t("skins.files"), extensions: ["png"] }] });
-    if (!path) {
-      return;
-    }
-    actionError = null;
-    try {
-      const added = await api.addSkin(path, "classic");
-      library = [added, ...library.filter((skin) => skin.id !== added.id)];
-      selected = added.id;
-      if ((await guessVariant(added.image)) === "slim") {
-        await setVariant(library[0], "slim");
-      }
-    } catch (error) {
-      actionError = asError(error);
-    }
-  }
-
-  /** Slim skins leave the outer pixels of the arms empty. */
-  async function guessVariant(image: string): Promise<SkinVariant> {
-    try {
-      const canvas = document.createElement("canvas");
-      loadSkinToCanvas(canvas, await loadImage(image));
-      return inferModelType(canvas) === "slim" ? "slim" : "classic";
-    } catch {
-      return "classic";
-    }
-  }
 
   /** Let the page scroll again when the pointer reaches either end of the cape row. */
   function scrollCapes(event: WheelEvent & { currentTarget: HTMLElement }) {
@@ -164,33 +70,6 @@
     row.scrollLeft += event.deltaY * step;
     if (before !== row.scrollLeft) {
       event.preventDefault();
-    }
-  }
-
-  async function saveCurrent() {
-    saving = true;
-    actionError = null;
-    try {
-      const saved = await api.saveCurrentSkin();
-      library = [saved, ...library.filter((skin) => skin.id !== saved.id)];
-      savedUrl = profile?.skin?.url ?? null;
-    } catch (error) {
-      actionError = asError(error);
-    } finally {
-      saving = false;
-    }
-  }
-
-  async function setVariant(skin: SavedSkin, variant: SkinVariant) {
-    skin.variant = variant;
-    await api.setSkinVariant(skin.id, variant);
-  }
-
-  async function removeSkin(skin: SavedSkin) {
-    await api.removeSkin(skin.id);
-    library = library.filter((saved) => saved.id !== skin.id);
-    if (selected === skin.id) {
-      selected = null;
     }
   }
 </script>
@@ -240,7 +119,7 @@
           {#if account}
             <strong>{account.name}</strong>
           {/if}
-          {#if !library.length}
+          {#if empty}
             <p class="caption">{t("skins.empty")}</p>
           {/if}
         </div>
@@ -266,23 +145,25 @@
       </fieldset>
       {#if preview}
         <p class="caption">{t("skins.previewing", { name: preview.name })}</p>
-        <Segmented
-          bind:value={() => preview.variant, (variant) => setVariant(preview, variant)}
-          options={variants}
-          name="variant"
-          label={t("skins.arms")}
-        />
+        <fieldset class="variant" disabled={busy}>
+          <Segmented
+            bind:value={() => preview.variant, (variant) => skins.setVariant(preview.id, variant)}
+            options={variants}
+            name="variant"
+            label={t("skins.arms")}
+          />
+        </fieldset>
         <div class="actions">
-          <button type="button" class="pill-button" onclick={() => (selected = null)}>
+          <button type="button" class="pill-button" onclick={() => (skins.selected = null)}>
             {t("skins.back")}
           </button>
           <button
             type="button"
             class="pill-button primary"
             disabled={busy || !profile}
-            onclick={() => change(() => api.applySkin(preview.id))}
+            onclick={() => skins.apply(preview.id)}
           >
-            {busy ? t("skins.applying") : t("skins.apply")}
+            {skins.busy ? t("skins.applying") : t("skins.apply")}
           </button>
         </div>
       {:else if profile && shownSkin}
@@ -291,10 +172,14 @@
           <button
             type="button"
             class="pill-button"
-            disabled={saving || savedCurrent}
-            onclick={saveCurrent}
+            disabled={!skins.canWrite || savedCurrent}
+            onclick={() => skins.saveCurrent()}
           >
-            {savedCurrent ? t("skins.saved") : saving ? t("skins.saving") : t("skins.saveCurrent")}
+            {savedCurrent
+              ? t("skins.saved")
+              : skins.saving
+                ? t("skins.saving")
+                : t("skins.saveCurrent")}
           </button>
         {/if}
       {/if}
@@ -316,7 +201,7 @@
                 if (event.currentTarget.matches(":focus-visible")) focusedCape = cape.id;
               }}
               onblur={() => (focusedCape = null)}
-              onclick={() => change(() => api.setCape(cape.id === "none" ? null : cape.id))}
+              onclick={() => skins.setCape(cape.id)}
             >
               <span class="cape-art" class:none={!cape.url} aria-hidden="true">
                 {#if cape.url}
@@ -337,36 +222,55 @@
     <div class="content" {@attach scrollFade}>
       {#if !account}
         <p class="notice">{t("skins.signIn")}</p>
-      {:else if profileError}
-        <p class="notice" role="alert">{t(`errors.${profileError.kind}`)}</p>
+      {:else if skins.profileError}
+        <div class="notice error row" role="alert">
+          <span>{skins.profileError}</span>
+          <button type="button" class="pill-button" onclick={() => refresh++}>
+            {t("account.retry")}
+          </button>
+        </div>
       {/if}
-      {#if actionError}
-        <p class="notice error" role="alert">{t(`errors.${actionError.kind}`)}</p>
+      {#if skins.actionError}
+        <p class="notice error" role="alert">{skins.actionError}</p>
       {/if}
 
       <section class="panel">
         <div class="panel-header">
           <div>
             <h2>{t("skins.library")}</h2>
-            {#if !library.length}
+            {#if empty}
               <p>{t("skins.libraryHint")}</p>
             {/if}
           </div>
-          <button type="button" class="pill-button primary add" onclick={addSkin}>
+          <button
+            type="button"
+            class="pill-button primary add"
+            disabled={!skins.canWrite}
+            onclick={() => skins.add()}
+          >
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M10 4v12" /></svg>
             {t("skins.add")}
           </button>
         </div>
-        {#if library.length}
+        {#if skins.loadError}
+          <div class="notice error row" role="alert">
+            <span>{skins.loadError}</span>
+            <button type="button" class="pill-button" onclick={() => skins.load()}>
+              {t("account.retry")}
+            </button>
+          </div>
+        {:else if !skins.loaded}
+          <p role="status">{t("instance.loadingMore")}</p>
+        {:else if skins.library.length}
           <div class="skins">
-            {#each library as skin (skin.id)}
-              <div class="tile" class:selected={skin.id === selected}>
+            {#each skins.library as skin (skin.id)}
+              <div class="tile" class:selected={skin.id === skins.selected}>
                 <button
                   type="button"
                   class="pick"
-                  aria-pressed={selected === skin.id}
+                  aria-pressed={skins.selected === skin.id}
                   {@attach tooltip(skin.name)}
-                  onclick={() => (selected = skin.id)}
+                  onclick={() => (skins.selected = skin.id)}
                 >
                   <PlayerHead skin={skin.image} name={skin.name} size={44} />
                   <span class="tile-name">{skin.name}</span>
@@ -376,7 +280,8 @@
                   class="icon-button danger remove"
                   aria-label={t("skins.remove")}
                   {@attach tooltip(t("skins.remove"))}
-                  onclick={() => removeSkin(skin)}
+                  disabled={!skins.canWrite}
+                  onclick={() => skins.remove(skin.id)}
                 >
                   <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
                 </button>
@@ -393,12 +298,7 @@
               <h3>{t("skins.reset")}</h3>
               <p>{t("skins.resetHint")}</p>
             </div>
-            <button
-              type="button"
-              class="pill-button"
-              disabled={busy}
-              onclick={() => change(() => api.resetSkin())}
-            >
+            <button type="button" class="pill-button" disabled={busy} onclick={() => skins.reset()}>
               {t("skins.resetButton")}
             </button>
           </div>
@@ -509,6 +409,13 @@
     border-radius: var(--radius-md);
     background: var(--surface);
     font-size: 13px;
+  }
+
+  .variant {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
   }
 
   .notice.error {

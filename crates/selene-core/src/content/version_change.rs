@@ -49,13 +49,20 @@ impl Content<'_> {
         loader: Option<LoaderVersion>,
         report: impl Fn(Progress) + Sync,
     ) -> Result<Instance> {
+        self.instances
+            .require(instance_id)
+            .await?
+            .ensure_pack_ready()?;
         self.move_mods(instance_id, &version, loader.as_ref(), &[], report)
             .await?;
-        let mut instance = self.instances.require(instance_id).await?;
-        instance.version = version;
-        instance.loader = loader;
-        self.instances.save(&instance).await?;
-        Ok(instance)
+        self.instances
+            .edit(instance_id, |instance| {
+                instance.ensure_pack_ready()?;
+                instance.version = version;
+                instance.loader = loader;
+                Ok(())
+            })
+            .await
     }
 
     /// Keep a pack's own mods intact when migrating the player's add-ons.
@@ -88,13 +95,14 @@ impl Content<'_> {
         instance_id: &str,
         version: String,
     ) -> Result<Instance> {
-        let mut instance = self.instances.require(instance_id).await?;
-        let Some(loader) = instance.loader.as_mut() else {
-            return Err(Error::NoCompatibleVersion);
-        };
-        loader.version = version;
-        self.instances.save(&instance).await?;
-        Ok(instance)
+        self.instances
+            .edit(instance_id, |instance| {
+                instance.ensure_pack_ready()?;
+                let loader = instance.loader.as_mut().ok_or(Error::NoCompatibleVersion)?;
+                loader.version = version;
+                Ok(())
+            })
+            .await
     }
 
     async fn change_plan(

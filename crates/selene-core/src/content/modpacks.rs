@@ -182,17 +182,35 @@ impl Content<'_> {
     /// resumes on the next launch using the separate installing marker.
     pub async fn install_pack(
         &self,
-        mut instance: Instance,
+        instance: Instance,
         pack: PackDownload,
         report: impl Fn(Progress) + Sync,
     ) -> Result<ImportResult> {
+        let expected = instance.pack.as_ref().ok_or(Error::NoCompatibleVersion)?;
+        let instance = self
+            .instances
+            .edit_if_changed(&instance.id, |current| {
+                let origin = current.pack.as_mut().ok_or(Error::NoCompatibleVersion)?;
+                if current.created_at != instance.created_at
+                    || origin.source != expected.source
+                    || origin.project_id != expected.project_id
+                    || origin.version_id != expected.version_id
+                {
+                    return Err(Error::NoCompatibleVersion);
+                }
+                match &origin.installing {
+                    Some(id) if id != &pack.version.id => Err(Error::PackIncomplete),
+                    Some(_) => Ok(false),
+                    None => {
+                        origin.installing = Some(pack.version.id.clone());
+                        Ok(true)
+                    }
+                }
+            })
+            .await?;
         let old_loader = instance.loader.as_ref().map(|loader| loader.loader);
-        let origin = instance.pack.as_mut().ok_or(Error::NoCompatibleVersion)?;
+        let origin = instance.pack.as_ref().ok_or(Error::NoCompatibleVersion)?;
         let updating = origin.version_id != pack.version.id || !origin.addons.is_empty();
-        if origin.installing.is_none() {
-            origin.installing = Some(pack.version.id.clone());
-            self.instances.save(&instance).await?;
-        }
 
         // Isolate concurrent downloads and remove the archive even on parse errors or cancellation.
         tokio::fs::create_dir_all(&self.dirs.root)
@@ -212,24 +230,36 @@ impl Content<'_> {
         let migrate = updating
             && (instance.version != version
                 || old_loader != loader.as_ref().map(|build| build.loader));
-        version.clone_into(&mut instance.version);
-        instance.loader = loader;
         if !updating {
-            self.instances.save(&instance).await?;
+            self.instances
+                .edit(&instance.id, |current| {
+                    pending_pack(current, &instance, &pack.version.id)?;
+                    version.clone_into(&mut current.version);
+                    current.loader.clone_from(&loader);
+                    Ok(())
+                })
+                .await?;
         }
 
         let game_dir = self.instances.game_dir(&instance.id);
         let (addons, manual) = read.install(self, &path, &game_dir, &report).await?;
-        let origin = instance.pack.as_mut().ok_or(Error::NoCompatibleVersion)?;
         if updating {
             mrpack::keep_switched_off(&game_dir, &origin.addons, &addons).await?;
             mrpack::remove_dropped(&game_dir, &origin.addons, &addons).await?;
         }
-        origin.version_id = pack.version.id;
-        origin.version_name = pack.version.name;
-        origin.addons = addons;
-        origin.installing = None;
-        self.instances.save(&instance).await?;
+        let instance = self
+            .instances
+            .edit(&instance.id, |current| {
+                let origin = pending_pack(current, &instance, &pack.version.id)?;
+                origin.version_id = pack.version.id;
+                origin.version_name = pack.version.name;
+                origin.addons = addons;
+                origin.installing = None;
+                version.clone_into(&mut current.version);
+                current.loader = loader;
+                Ok(())
+            })
+            .await?;
         // A failure migrating player additions must not undo the already installed pack.
         let mods_left_behind = if migrate && let Some(pack) = &instance.pack {
             self.move_mods(
@@ -262,32 +292,43 @@ impl Content<'_> {
         world: Option<&str>,
         swaps: &[(ModFile, RemoteFile)],
     ) -> Result<()> {
-        if world.is_some() {
+        if world.is_some() || swaps.is_empty() {
             return Ok(());
         }
-        let Some(mut instance) = self.instances.get(instance_id).await else {
-            return Ok(());
-        };
-        let Some(pack) = instance.pack.as_mut() else {
-            return Ok(());
-        };
-        let mut changed = false;
-        for (old, new) in swaps {
-            let old_path = format!(
-                "{}/{}",
-                kind.folder(),
-                old.file_name.trim_end_matches(DISABLED_SUFFIX)
-            );
-            if let Some(entry) = pack.addons.iter_mut().find(|path| **path == old_path) {
-                *entry = format!("{}/{}", kind.folder(), new.file_name);
-                changed = true;
-            }
-        }
-        if changed {
-            self.instances.save(&instance).await?;
-        }
+        self.instances
+            .edit_if_changed(instance_id, |instance| {
+                let Some(pack) = instance.pack.as_mut() else {
+                    return Ok(false);
+                };
+                let mut changed = false;
+                for (old, new) in swaps {
+                    let old_path = format!(
+                        "{}/{}",
+                        kind.folder(),
+                        old.file_name.trim_end_matches(DISABLED_SUFFIX)
+                    );
+                    if let Some(entry) = pack.addons.iter_mut().find(|path| **path == old_path) {
+                        *entry = format!("{}/{}", kind.folder(), new.file_name);
+                        changed = true;
+                    }
+                }
+                Ok(changed)
+            })
+            .await?;
         Ok(())
     }
+}
+
+fn pending_pack<'a>(
+    current: &'a mut Instance,
+    started: &Instance,
+    target: &str,
+) -> Result<&'a mut PackOrigin> {
+    let origin = current.pack.as_mut().ok_or(Error::NoCompatibleVersion)?;
+    if current.created_at != started.created_at || origin.installing.as_deref() != Some(target) {
+        return Err(Error::PackIncomplete);
+    }
+    Ok(origin)
 }
 
 /// A file name from a site, made safe to put on disk.
@@ -396,10 +437,16 @@ mod tests {
         ));
 
         let valid = serve_pack(test_archive()).await;
+        profile
+            .instances
+            .update_card(&id, "Renamed", None, None, None)
+            .await
+            .unwrap();
         content.install_pack(saved, valid, |_| {}).await.unwrap();
         assert_eq!(profile.instances.list().await.unwrap().len(), 1);
         let ready = profile.instances.require(&id).await.unwrap();
         ready.ensure_pack_ready().unwrap();
+        assert_eq!(ready.name, "Renamed");
         assert_eq!(ready.pack.unwrap().version_id, "v1");
         assert_eq!(tokio::fs::read(world).await.unwrap(), b"saved world");
         assert_eq!(
