@@ -106,11 +106,6 @@
     box-shadow: 0 24px 64px rgb(0 0 0 / 0.24);
   }
 
-  dialog::backdrop {
-    background: rgb(0 0 0 / 0.25);
-    backdrop-filter: blur(6px);
-  }
-
   form {
     display: grid;
     gap: 12px;

@@ -9,6 +9,7 @@
   import { api } from "#lib/api.ts";
   import { coverOf, sceneOf } from "#lib/appearance.ts";
   import Backdrop from "#lib/components/Backdrop.svelte";
+  import BackdropPreview from "#lib/components/BackdropPreview.svelte";
   import CommandPalette from "#lib/components/CommandPalette.svelte";
   import DropOverlay from "#lib/components/DropOverlay.svelte";
   import NavDrawer from "#lib/components/NavDrawer.svelte";
@@ -20,8 +21,14 @@
   import { trackNavigation } from "#lib/history.ts";
   import { locale } from "#lib/i18n/index.svelte.ts";
   import { playClick } from "#lib/sound.ts";
+  import { backdropPreview } from "#lib/state/backdrop-preview.svelte.ts";
   import { discordPresence, library, listenToGames } from "#lib/state/instances.svelte.ts";
-  import { applySettings, listenToWindowTheme, settings } from "#lib/state/settings.svelte.ts";
+  import {
+    applySettings,
+    listenToWindowTheme,
+    motionEnabled,
+    settings,
+  } from "#lib/state/settings.svelte.ts";
   import { ui } from "#lib/state/ui.svelte.ts";
   import { checkForUpdate } from "#lib/state/update.svelte.ts";
   import { afterNavigate } from "$app/navigation";
@@ -30,7 +37,7 @@
   let { children }: { children: Snippet } = $props();
   const editorWindow = getCurrentWindow().label.startsWith("editor-server-");
   const serverScreen = $derived(page.route.id === "/servers" || page.route.id === "/server-editor");
-  const stillBackdrop = $derived(!settings.motion || (serverScreen && !!detectGpu()?.weak));
+  const stillBackdrop = $derived(!motionEnabled() || (serverScreen && !!detectGpu()?.weak));
 
   let privacySettled = $state(false);
 
@@ -133,6 +140,7 @@
   function onkeydown(event: KeyboardEvent) {
     if (
       editorWindow ||
+      backdropPreview.kind ||
       event.defaultPrevented ||
       (event.target instanceof Element && event.target.closest(".cm-editor"))
     )
@@ -194,7 +202,7 @@
   <main class="editor-host">{@render children()}</main>
 {:else}
   <Backdrop
-    kind={backdrop}
+    kind={backdropPreview.kind ?? backdrop}
     still={stillBackdrop}
     cover={instance ? coverOf(instance.id, instance.cover) : null}
     scene={instance ? sceneOf(instance.id, instance.cover) : null}
@@ -206,11 +214,14 @@
         class="wall"
         style:background={coverOf(instance.id, instance.cover)}
         aria-hidden="true"
-        transition:fade={{ duration: 300 }}
+        transition:fade={{ duration: motionEnabled() ? 260 : 0 }}
       ></div>
     {/key}
   {/if}
-  <div class="app" class:pinned={settings.menuPinned}>
+  {#if backdropPreview.kind}
+    <BackdropPreview />
+  {/if}
+  <div class="app" class:pinned={settings.menuPinned} class:previewing={!!backdropPreview.kind}>
     <TitleBar />
     <main>
       {@render children()}
@@ -233,28 +244,41 @@
   }
   .wall {
     position: fixed;
-    inset: 0 0 auto;
+    inset: var(--titlebar-height) 0 auto;
     z-index: 0;
-    height: 340px;
+    height: 184px;
     image-rendering: pixelated;
-    opacity: 0.62;
-    mask-image: linear-gradient(to bottom, #000 30%, transparent);
+    mask-image: linear-gradient(transparent, #000 16%, #000 40%, transparent 92%);
     pointer-events: none;
   }
 
   .wall::after {
     position: absolute;
     inset: 0;
-    background: color-mix(in srgb, var(--background) 30%, transparent);
+    background: linear-gradient(
+      100deg,
+      var(--background),
+      color-mix(in srgb, var(--background) 82%, transparent) 38%,
+      color-mix(in srgb, var(--background) 44%, transparent)
+    );
     content: "";
   }
 
+  .app.previewing,
+  .app.previewing ~ :global(.drawer),
+  .app.previewing ~ :global(.handle) {
+    opacity: 0;
+  }
+
   .app {
+    transition: opacity 180ms var(--ease);
     position: relative;
     z-index: 1;
     display: flex;
     flex-direction: column;
     height: 100vh;
+    /* Only the page's scroll area should move when a focused control comes into view. */
+    overflow: clip;
   }
 
   main {
@@ -264,6 +288,13 @@
   }
 
   .pinned main {
-    padding-left: 298px;
+    padding-left: calc(var(--drawer-width) + 32px);
+  }
+
+  @media (width <= 960px) {
+    main {
+      padding-right: 22px;
+      padding-left: 32px;
+    }
   }
 </style>

@@ -83,11 +83,6 @@
     gap: 12px;
   }
 
-  dialog::backdrop {
-    background: rgb(0 0 0 / 0.35);
-    backdrop-filter: blur(6px);
-  }
-
   h2 {
     margin: 0;
     font-family: var(--font-display);

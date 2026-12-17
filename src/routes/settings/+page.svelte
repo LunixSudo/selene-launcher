@@ -20,6 +20,7 @@
   import { describeError } from "#lib/errors.ts";
   import { CHECKED_LOCALES, LANGUAGES, locale, setLocale, t } from "#lib/i18n/index.svelte.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
+  import { backdropPreview } from "#lib/state/backdrop-preview.svelte.ts";
   import {
     ACCENTS,
     type Accent,
@@ -198,8 +199,8 @@
 <section class="page">
   <header>
     <BackLink />
-    <h1 class="page-title">{t("settings.title")}</h1>
-    <div class="sections">
+    <div class="heading">
+      <h1 class="page-title">{t("settings.title")}</h1>
       <Segmented
         bind:value={section}
         options={sections}
@@ -216,9 +217,9 @@
   <div class="content" {@attach scrollFade}>
     {#if section === "appearance"}
       <section class="panel">
-        <h2 class="panel-title">{t("settings.appearance")}</h2>
+        <h2 class="sr-only">{t("settings.appearance")}</h2>
 
-        <div class="row column">
+        <div class="row presets">
           <div>
             <h3>{t("settings.presets")}</h3>
             <p>{t("settings.presetsHint")}</p>
@@ -226,16 +227,34 @@
           <StylePresets />
         </div>
 
-        <div class="row">
-          <div>
+        <div class="row colors">
+          <div class="choice">
             <h3>{t("settings.theme")}</h3>
+            <Segmented
+              bind:value={settings.theme}
+              options={themes}
+              name="theme"
+              label={t("settings.theme")}
+            />
           </div>
-          <Segmented
-            bind:value={settings.theme}
-            options={themes}
-            name="theme"
-            label={t("settings.theme")}
-          />
+          <div class="choice">
+            <h3>{t("settings.accent")}</h3>
+            <div class="accents" role="radiogroup" aria-label={t("settings.accent")}>
+              {#each Object.entries(ACCENTS) as [name, color] (name)}
+                <label class="accent" style:--swatch={color}>
+                  <input
+                    type="radio"
+                    name="accent"
+                    value={name}
+                    bind:group={settings.accent}
+                    aria-label={t(`settings.accents.${name as Accent}`)}
+                    {@attach tooltip(t(`settings.accents.${name as Accent}`))}
+                  >
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8l3.5 3.5L13 5" /></svg>
+                </label>
+              {/each}
+            </div>
+          </div>
         </div>
 
         <div class="row column">
@@ -245,36 +264,22 @@
           </div>
           <div class="styles" role="radiogroup" aria-label={t("settings.style")}>
             {#each STYLES as style (style)}
-              <label class="style {style}">
+              <label class="style radio-card {style}">
                 <input type="radio" name="style" value={style} bind:group={settings.style}>
                 <span class="preview" aria-hidden="true">
-                  <span></span>
-                  <span></span>
+                  <span class="window">
+                    <span class="brand"><img src="/favicon.png" alt="">Selene</span>
+                    <span class="mini-instance">
+                      <img src="/covers/plains.png" alt="">
+                      <span class="lines"></span>
+                      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10l8-5z" /></svg>
+                    </span>
+                  </span>
                 </span>
-                <span class="name">{t(`settings.styles.${style}`)}</span>
-              </label>
-            {/each}
-          </div>
-        </div>
-
-        <div class="row">
-          <div>
-            <h3>{t("settings.accent")}</h3>
-          </div>
-          <div class="accents" role="radiogroup" aria-label={t("settings.accent")}>
-            {#each Object.entries(ACCENTS) as [name, color] (name)}
-              <label
-                class="accent"
-                style:--swatch={color}
-                {@attach tooltip(t(`settings.accents.${name as Accent}`))}
-              >
-                <input
-                  type="radio"
-                  name="accent"
-                  value={name}
-                  bind:group={settings.accent}
-                  aria-label={t(`settings.accents.${name as Accent}`)}
-                >
+                <span class="name">
+                  {t(`settings.styles.${style}`)}
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8l3.5 3.5L13 5" /></svg>
+                </span>
               </label>
             {/each}
           </div>
@@ -282,11 +287,33 @@
       </section>
 
       <section class="panel">
-        <h2 class="panel-title">{t("settings.effects")}</h2>
+        <h2 class="sr-only">{t("settings.effects")}</h2>
         <div class="row column">
-          <div>
-            <h3>{t("settings.backdrop")}</h3>
-            <p>{t("settings.backdropHint")}</p>
+          <div class="backdrop-heading">
+            <div>
+              <h3>{t("settings.backdrop")}</h3>
+              <p>{t("settings.backdropHint")}</p>
+            </div>
+            <button
+              type="button"
+              class="pill-button"
+              aria-haspopup="dialog"
+              onclick={() => backdropPreview.open()}
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                aria-hidden="true"
+              >
+                <path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5" />
+              </svg>
+              {t("settings.previewBackdrop")}
+            </button>
           </div>
           <BackdropPicker
             bind:value={settings.backdrop}
@@ -298,9 +325,17 @@
         <label class="row switch-row">
           <div>
             <h3>{t("settings.motion")}</h3>
-            <p>{t("settings.motionHint")}</p>
+            <p id="motion-hint">{t("settings.motionHint")}</p>
           </div>
-          <input class="switch" type="checkbox" bind:checked={settings.motion}>
+          <input
+            class="switch"
+            type="checkbox"
+            role="switch"
+            aria-checked={settings.motion}
+            aria-label={t("settings.motion")}
+            aria-describedby="motion-hint"
+            bind:checked={settings.motion}
+          >
         </label>
         <label class="row switch-row">
           <div>
@@ -323,7 +358,7 @@
         <div class="row column">
           <div class="fonts" role="radiogroup" aria-label={t("settings.fonts")}>
             {#each FONTS as font (font)}
-              <label class="font" data-font={font}>
+              <label class="font radio-card" data-font={font}>
                 <input type="radio" name="font" value={font} bind:group={settings.font}>
                 <span class="sample" aria-hidden="true">Аа</span>
                 <span class="font-name">{t(`settings.fontNames.${font}`)}</span>
@@ -677,14 +712,44 @@
 />
 
 <style>
+  .page {
+    container-type: inline-size;
+  }
+
   header {
     display: grid;
     gap: 4px;
     padding-top: 8px;
   }
 
-  .sections {
-    margin-top: 8px;
+  .heading,
+  .choice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 16px;
+  }
+
+  .heading {
+    justify-content: space-between;
+  }
+
+  .heading :global(.segmented) {
+    max-width: 100%;
+  }
+
+  .heading :global(.segmented label) {
+    text-align: center;
+  }
+
+  .content > .panel {
+    transition: opacity 210ms var(--ease);
+  }
+
+  @starting-style {
+    .content > .panel {
+      opacity: 0.4;
+    }
   }
 
   .row.size {
@@ -737,7 +802,8 @@
     display: grid;
     grid-auto-rows: max-content;
     align-content: start;
-    gap: 20px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
     min-height: 0;
     margin-right: -12px;
     padding-right: 12px;
@@ -750,28 +816,51 @@
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    padding: 12px 18px;
+    padding: 14px 20px;
   }
 
   .row + .row {
     border-top: 1px solid var(--border);
   }
 
+  .backdrop-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .backdrop-heading button {
+    flex: none;
+    gap: 8px;
+  }
+
   .row.column {
     flex-direction: column;
     align-items: stretch;
+    gap: 12px;
+  }
+
+  .row.presets {
+    display: grid;
+    grid-template-columns: minmax(270px, 1fr) minmax(430px, 1.15fr);
+  }
+
+  .colors {
+    flex-wrap: wrap;
   }
 
   h3 {
     margin: 0;
-    font-size: 14px;
-    font-weight: 600;
+    font-size: 15px;
+    font-weight: 800;
   }
 
   .row p {
-    margin: 2px 0 0;
+    margin: 3px 0 0;
     color: var(--text-muted);
-    font-size: 12px;
+    font-size: 13px;
+    line-height: 1.4;
   }
 
   .row p.error {
@@ -784,20 +873,15 @@
     font-size: 13px;
   }
 
-  input[type="radio"] {
-    position: absolute;
-    opacity: 0;
-    pointer-events: none;
-  }
-
   .styles {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 12px;
   }
 
   .style {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 8px;
     cursor: pointer;
   }
@@ -805,103 +889,191 @@
   .preview {
     position: relative;
     display: block;
-    height: 84px;
+    height: clamp(80px, 10cqi, 110px);
     overflow: hidden;
-    border: 2px solid var(--border);
     border-radius: var(--radius-md);
-    /* A stand-in for the default Windows 11 wallpaper the window sits on. */
-    background:
-      radial-gradient(circle at 70% 120%, #7fb4ff, transparent 60%),
-      linear-gradient(160deg, #0b3a8c, #1f6fe0);
-    transition: border-color 150ms var(--ease);
+    background: var(--background) url("/covers/snowfall.png") 28% 22% / cover;
+    box-shadow: inset 0 0 0 1px var(--border);
+    transition: box-shadow 150ms var(--ease);
   }
 
-  .preview span {
+  /* The same landscape behind all three windows makes the opacity easy to compare. */
+  .window {
     position: absolute;
-    border-radius: 8px;
-  }
-
-  .preview span:first-child {
-    inset: 12px 40% 12px 12px;
-  }
-
-  .preview span:last-child {
-    inset: 12px 12px 12px 64%;
-  }
-
-  .glass .preview span {
-    border: 1px solid rgb(255 255 255 / 0.4);
-    background: rgb(255 255 255 / 0.25);
-    backdrop-filter: blur(6px);
-  }
-
-  .mica .preview {
-    background: linear-gradient(160deg, #8fa4c9, #b7c6e0);
-  }
-
-  .mica .preview span {
-    background: rgb(255 255 255 / 0.55);
-  }
-
-  .solid .preview {
-    background: var(--background);
-  }
-
-  .solid .preview span {
+    inset: 20% 9% -8px 18%;
+    padding: clamp(6px, 1cqi, 12px);
+    border: 1px solid var(--edge-top);
+    border-radius: var(--radius-sm) var(--radius-sm) 0 0;
     background: var(--surface-solid);
-    box-shadow: 0 1px 3px rgb(0 0 0 / 0.15);
+  }
+
+  .glass .window {
+    background: color-mix(in srgb, var(--surface-solid) 47%, transparent);
+  }
+
+  .mica .window {
+    background: color-mix(in srgb, var(--surface-solid) 82%, transparent);
+  }
+
+  .brand,
+  .mini-instance {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .brand {
+    font-family: var(--font-display);
+    font-weight: var(--display-weight);
+    font-size: 11px;
+  }
+
+  .brand img {
+    width: 14px;
+    height: 14px;
+  }
+
+  .mini-instance {
+    margin-top: clamp(5px, 0.9cqi, 12px);
+    padding: 5px;
+    border-radius: 7px;
+    background: var(--field);
+  }
+
+  .mini-instance img {
+    width: clamp(18px, 2.4cqi, 28px);
+    aspect-ratio: 1;
+    border-radius: 4px;
+    object-fit: cover;
+    image-rendering: pixelated;
+  }
+
+  .lines,
+  .lines::after {
+    width: 44%;
+    height: 3px;
+    border-radius: 3px;
+    background: var(--text);
+    opacity: 0.65;
+  }
+
+  .lines {
+    margin-bottom: 7px;
+  }
+
+  .lines::after {
+    display: block;
+    transform: translateY(7px);
+    content: "";
+  }
+
+  .mini-instance svg {
+    flex: none;
+    width: 25%;
+    height: 16px;
+    padding: 2px;
+    margin-left: auto;
+    border-radius: 999px;
+    background: var(--accent);
+    fill: var(--accent-text);
+  }
+
+  .style:hover .preview {
+    box-shadow: 0 0 0 2px var(--text-muted);
   }
 
   .style:has(input:checked) .preview {
-    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent);
   }
 
   .style:has(input:focus-visible) .preview {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
+    outline: 2px solid var(--text);
+    outline-offset: 4px;
   }
 
   .name {
-    font-size: 13px;
-    text-align: center;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 4px;
+    color: var(--text-2);
+    font-size: 14px;
+    font-weight: 750;
   }
 
   .style:has(input:checked) .name {
-    font-weight: 600;
+    color: var(--text);
+  }
+
+  .name svg,
+  .accent svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.3;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    visibility: hidden;
+  }
+
+  .name svg {
+    color: var(--accent-fg);
+  }
+
+  .accent input:checked + svg,
+  .style:has(input:checked) .name svg {
+    visibility: visible;
   }
 
   .accents {
     display: flex;
-    gap: 10px;
+    gap: 12px;
+    padding: 4px;
   }
 
   .accent {
-    width: 26px;
-    height: 26px;
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
     border-radius: 50%;
     background: var(--swatch);
+    color: var(--accent-text);
     cursor: pointer;
     transition: box-shadow 150ms var(--ease);
+  }
+
+  .accent input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .accent:hover {
+    box-shadow: 0 0 0 3px var(--field);
   }
 
   .accent:has(input:checked) {
     box-shadow:
       0 0 0 2px var(--surface-solid),
-      0 0 0 4px var(--swatch);
+      0 0 0 4px var(--accent-fg);
   }
 
   .accent:has(input:focus-visible) {
     outline: 2px solid var(--text);
-    outline-offset: 4px;
+    outline-offset: 6px;
   }
 
   .fonts {
     display: grid;
-    grid-auto-columns: minmax(96px, 1fr);
-    grid-auto-flow: column;
-    gap: 10px;
-    overflow-x: auto;
-    scrollbar-width: thin;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
   }
 
   .font {
@@ -909,15 +1081,20 @@
     justify-items: center;
     gap: 4px;
     padding: 12px 8px 10px;
-    white-space: nowrap;
+    background: var(--field);
     border: 2px solid var(--border);
     border-radius: var(--radius-md);
     cursor: pointer;
     transition: border-color 150ms var(--ease);
   }
 
+  .font:hover {
+    border-color: var(--text-muted);
+  }
+
   .font:has(input:checked) {
     border-color: var(--accent);
+    background: var(--accent-soft);
   }
 
   .font:has(input:focus-visible) {
@@ -946,8 +1123,9 @@
   }
 
   .font-name {
-    color: var(--text-muted);
-    font-size: 12px;
+    color: var(--text-2);
+    font-size: 13px;
+    font-weight: 700;
   }
 
   .select {
@@ -986,5 +1164,38 @@
     border-color: transparent;
     background: var(--accent);
     color: var(--accent-text);
+  }
+
+  @container (max-width: 825px) {
+    .row.presets {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .row,
+    .row.column {
+      gap: 10px;
+      padding: 11px 16px;
+    }
+
+    .choice {
+      flex: 1 1 100%;
+      justify-content: space-between;
+    }
+  }
+
+  @container (max-width: 650px) {
+    .heading :global(.segmented label) {
+      padding-inline: 10px;
+    }
+
+    .row:has(.buttons) {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+
+    .buttons {
+      flex-wrap: wrap;
+      justify-content: flex-start;
+    }
   }
 </style>

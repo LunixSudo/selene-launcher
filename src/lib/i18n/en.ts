@@ -315,7 +315,11 @@ export const en: Messages = {
     backdropHint:
       "An animated background behind the window. Pretty, but it costs the GPU a little.",
     motion: "Smooth animations",
-    motionHint: "Page transitions, soft dialogs and a shine across the Play button.",
+    previewBackdrop: "Preview",
+    previousBackdrop: "Previous background",
+    nextBackdrop: "Next background",
+    useBackdrop: "Use background",
+    motionHint: "Animate presses, tabs and windows. Turn off to freeze the live background too.",
     clickSound: "Click sound",
     clickSoundHint: "A quiet click when you press a button.",
     uninstall: "Uninstall Selene Launcher",
@@ -664,6 +668,10 @@ export const en: Messages = {
     aurora: "Aurora",
     liquid: "Liquid glass",
     bokeh: "Lights",
+    eclipse: "Eclipse",
+    peaks: "Highlands",
+    tide: "Tide",
+    dunes: "Dunes",
     waves: "Waves",
   },
   welcome: {

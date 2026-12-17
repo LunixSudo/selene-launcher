@@ -320,7 +320,12 @@ export const es: Messages = {
     backdropHint:
       "Un fondo animado tras la ventana. Bonito, pero gasta un poco la tarjeta gráfica.",
     motion: "Animaciones suaves",
-    motionHint: "Transiciones entre páginas, diálogos suaves y un destello en el botón Jugar.",
+    previewBackdrop: "Vista previa",
+    previousBackdrop: "Fondo anterior",
+    nextBackdrop: "Fondo siguiente",
+    useBackdrop: "Usar fondo",
+    motionHint:
+      "Anima pulsaciones, pestañas y ventanas. Al desactivarlo también se detiene el fondo animado.",
     clickSound: "Sonido al pulsar",
     clickSoundHint: "Un clic suave al pulsar un botón.",
     uninstall: "Desinstalar Selene Launcher",
@@ -680,6 +685,10 @@ export const es: Messages = {
     aurora: "Aurora",
     liquid: "Cristal líquido",
     bokeh: "Luces",
+    eclipse: "Eclipse",
+    peaks: "Montañas",
+    tide: "Marea",
+    dunes: "Dunas",
     waves: "Ondas",
   },
   welcome: {

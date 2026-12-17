@@ -2,13 +2,13 @@
   import { flip } from "svelte/animate";
   import { fade, fly } from "svelte/transition";
   import { t } from "#lib/i18n/index.svelte.ts";
-  import { settings } from "#lib/state/settings.svelte.ts";
+  import { motionEnabled } from "#lib/state/settings.svelte.ts";
   import { dismissToast, type Toast, toasts } from "#lib/state/toasts.svelte.ts";
 
   /** Long enough to read two lines; a pointer over the message holds it. */
   const SHOWN_MS = 5000;
 
-  const duration = $derived(settings.motion ? 420 : 160);
+  const duration = $derived(motionEnabled() ? 330 : 0);
 
   /** Starts the countdown, held while the pointer or focus is on the message. */
   function countdown(id: number) {
@@ -46,8 +46,8 @@
       class="toast"
       role="status"
       animate:flip={{ duration }}
-      in:fly={{ x: 48, duration, opacity: 0 }}
-      out:fade={{ duration: 160 }}
+      in:fly={{ y: 14, duration, opacity: 0 }}
+      out:fade={{ duration: duration ? 140 : 0 }}
       {@attach countdown(entry.id)}
     >
       <span class="mark" aria-hidden="true">

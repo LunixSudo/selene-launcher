@@ -103,7 +103,8 @@
     {#each pinned as instance (instance.id)}
       <a
         class="pin"
-        class:on={page.url.pathname === `/instance/${instance.id}`}
+        {@attach tooltip(instance.name)}
+        aria-current={page.url.pathname === `/instance/${instance.id}` ? "page" : undefined}
         href={`/instance/${instance.id}`}
         onclick={leave}
       >
@@ -143,6 +144,7 @@
   .mini svg {
     width: 15px;
     height: 15px;
+    filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.9));
   }
 
   .scrim {
@@ -176,7 +178,7 @@
     box-shadow: inset 0 0 0 1px var(--border);
     color: var(--text-muted);
     transition:
-      transform 240ms var(--ease),
+      transform 305ms var(--ease),
       color 150ms var(--ease);
   }
 
@@ -185,13 +187,13 @@
   }
 
   .handle.open {
-    transform: translateX(274px);
+    transform: translateX(calc(var(--drawer-width) + 10px));
   }
 
   .handle svg {
     width: 16px;
     height: 16px;
-    transition: transform 400ms var(--spring);
+    transition: transform 360ms var(--spring);
   }
 
   .handle.open svg {
@@ -207,8 +209,8 @@
     display: flex;
     flex-direction: column;
     gap: 3px;
-    width: 264px;
-    padding: 12px;
+    width: var(--drawer-width);
+    padding: 10px;
     overflow-y: auto;
     border-radius: var(--radius-lg);
     background: var(--surface-strong);
@@ -220,7 +222,7 @@
     opacity: 0;
     transform: translateX(-300px);
     transition:
-      transform 240ms var(--ease),
+      transform 305ms var(--ease),
       opacity 200ms var(--ease);
   }
 
@@ -274,7 +276,7 @@
     gap: 12px;
     width: 100%;
     border: none;
-    border-radius: 999px;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text-2);
     font-weight: 700;
@@ -287,15 +289,17 @@
   }
 
   .nav {
-    height: 44px;
-    padding: 0 14px;
-    font-size: 15px;
+    min-height: 42px;
+    gap: 10px;
+    padding: 4px 9px;
+    font-size: 14px;
   }
 
   .pin {
-    height: 40px;
-    padding: 0 12px;
-    font-size: 14px;
+    min-height: 40px;
+    padding: 4px 6px;
+    gap: 8px;
+    font-size: 13.5px;
   }
 
   .nav:hover,
@@ -310,10 +314,10 @@
   }
 
   .nav.on,
-  .pin.on {
-    background: var(--accent);
-    box-shadow: 0 6px 16px -6px color-mix(in srgb, var(--accent) 65%, transparent);
-    color: var(--accent-text);
+  .pin[aria-current] {
+    background: var(--accent-soft);
+    color: var(--accent-fg);
+    font-weight: 800;
   }
 
   .hint {
@@ -324,7 +328,7 @@
   }
 
   .nav.on .hint {
-    color: rgb(255 255 255 / 0.75);
+    color: inherit;
   }
 
   .group {
@@ -339,8 +343,10 @@
     flex: none;
     place-items: center;
     background: var(--surface-hover);
+    width: 28px;
     height: 28px;
-    border-radius: 9px;
+    border-radius: 8px;
+    image-rendering: pixelated;
     box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18);
     color: #ffffff;
   }

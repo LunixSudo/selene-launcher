@@ -155,8 +155,8 @@
   }
 
   .tile svg {
-    width: 24px;
-    height: 24px;
+    width: 20px;
+    height: 20px;
     stroke: #ffffff;
   }
 
@@ -178,40 +178,43 @@
     overflow: hidden;
     isolation: isolate;
     border-radius: var(--radius-lg);
-    background: var(--surface);
+    background: var(--panel-bg);
     box-shadow:
       inset 0 1px 0 var(--edge-top),
       0 0 0 1px var(--border);
     backdrop-filter: var(--glass);
+    transition: translate 310ms var(--spring);
   }
 
   .card:is(:hover, :focus-within) {
-    outline: 1px solid var(--border);
-    outline-offset: -1px;
+    outline: 1px solid color-mix(in srgb, var(--text) 20%, transparent);
+  }
+
+  .card:has(h2 a:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 
   .cover {
     position: relative;
     flex: none;
-    height: 84px;
+    height: 100px;
     image-rendering: pixelated;
   }
 
   .tile {
     position: absolute;
-    bottom: -22px;
-    left: 14px;
+    bottom: 10px;
+    left: 12px;
     z-index: 1;
     display: grid;
     place-items: center;
-    width: 46px;
-    height: 46px;
-    border-radius: 14px;
-    background: rgb(24 20 48 / 0.4);
-    box-shadow:
-      inset 0 0 0 1px rgb(255 255 255 / 0.4),
-      0 6px 18px rgb(0 0 0 / 0.22);
-    backdrop-filter: blur(12px);
+    width: 36px;
+    height: 36px;
+    border-radius: var(--radius-sm);
+    background: rgb(16 14 38 / 0.62);
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.25);
+    pointer-events: none;
   }
 
   .more {
@@ -226,22 +229,30 @@
     padding: 0;
     border: none;
     border-radius: 50%;
-    background: rgb(0 0 0 / 0.3);
+    background: rgb(14 12 32 / 0.65);
     color: #ffffff;
     opacity: 0;
     transition: opacity 150ms var(--ease);
-    backdrop-filter: blur(8px);
   }
 
-  .more:focus-visible,
-  .card:hover .more {
+  .card:where(:hover, :focus-within) .more {
     opacity: 1;
+  }
+
+  @media (hover: none) {
+    .more {
+      opacity: 1;
+    }
+  }
+
+  .more:hover {
+    background: rgb(14 12 32 / 0.9);
   }
 
   .body {
     flex: 1;
     min-width: 0;
-    padding: 32px 16px 0;
+    padding: 12px 15px 0;
   }
 
   h2 {
@@ -249,6 +260,7 @@
     overflow: hidden;
     font-size: 17px;
     font-weight: 800;
+    letter-spacing: -0.015em;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -256,6 +268,10 @@
   h2 a {
     color: inherit;
     text-decoration: none;
+  }
+
+  h2 a:focus-visible {
+    outline: none;
   }
 
   h2 a::after {
@@ -274,22 +290,25 @@
     align-items: center;
     gap: 8px;
     min-width: 0;
-    margin-top: 8px;
+    margin-top: 7px;
     font-size: 13px;
   }
 
   .chip {
     flex: none;
-    padding: 3px 9px;
-    border-radius: 999px;
-    background: var(--accent-soft);
-    color: var(--accent-fg);
+    padding: 3px 8px;
+    border-radius: 7px;
+    background: var(--field);
+    color: var(--text-2);
     font-size: 11.5px;
     font-weight: 800;
   }
 
   .version {
-    flex: none;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-weight: 750;
   }
 
@@ -314,7 +333,7 @@
   }
 
   /* The last played instance takes two columns and shows its cover across the whole tile. */
-  @container (min-width: 500px) {
+  @container collection (min-width: 496px) {
     .card.wide {
       grid-column: span 2;
     }
@@ -322,7 +341,7 @@
 
   .wide {
     justify-content: flex-end;
-    min-height: 250px;
+    min-height: 242px;
     color: #ffffff;
   }
 
@@ -336,12 +355,9 @@
   .wide .cover::after {
     position: absolute;
     inset: 0;
-    background: linear-gradient(
-      to top,
-      rgb(10 8 26 / 0.88),
-      rgb(10 8 26 / 0.45) 55%,
-      rgb(10 8 26 / 0.05)
-    );
+    background:
+      linear-gradient(to top, rgb(9 7 24 / 0.94), rgb(12 9 32 / 0.54) 52%, transparent 90%),
+      linear-gradient(65deg, rgb(13 9 33 / 0.48), transparent 80%);
     content: "";
   }
 
@@ -356,9 +372,10 @@
   .wide .tile {
     position: static;
     flex: none;
-    width: 50px;
-    height: 50px;
-    border-radius: 16px;
+    width: 46px;
+    height: 46px;
+    border-radius: var(--radius-md);
+    background: rgb(255 255 255 / 0.12);
   }
 
   .wide .tile svg {
@@ -381,7 +398,7 @@
 
   .wide h2 {
     font-family: var(--font-display);
-    font-size: 26px;
+    font-size: clamp(23px, 2.5cqi, 28px);
     font-weight: var(--display-weight);
     line-height: 1.1;
   }
@@ -406,7 +423,8 @@
     display: flex;
     flex-wrap: wrap;
     gap: 10px;
-    padding: 10px 20px 16px;
+    padding: 14px 20px 18px;
+    --target-width: clamp(180px, 51%, 260px);
     --target-fill: rgb(255 255 255 / 0.14);
     --target-edge: rgb(255 255 255 / 0.22);
     --target-hover: rgb(255 255 255 / 0.22);
@@ -417,13 +435,10 @@
     flex: none;
     place-items: center;
     padding: 0 16px;
-  }
-
-  .open {
     height: 42px;
     border: none;
     border-radius: 999px;
-    background: rgb(255 255 255 / 0.14);
+    background: var(--target-fill);
     box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22);
     color: #ffffff;
     font-weight: 750;
@@ -479,7 +494,7 @@
   }
 
   .row .summary {
-    flex: 0 1 260px;
+    flex: 0 1 240px;
     min-width: 0;
     overflow: hidden;
     color: var(--text-muted);
@@ -488,6 +503,12 @@
     text-align: right;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  @container collection (width < 700px) {
+    .row .summary {
+      display: none;
+    }
   }
 
   .card.row .more {
@@ -503,5 +524,9 @@
   .card.row .more:hover {
     background: var(--field);
     color: var(--text);
+  }
+
+  :global(:where([data-motion="on"])) .card:where(:not(.row)):hover {
+    translate: 0 -2px;
   }
 </style>

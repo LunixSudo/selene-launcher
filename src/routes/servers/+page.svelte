@@ -96,7 +96,7 @@
   {#if screen.loading && !servers.length}
     <p>{s("loading")}</p>
   {:else if !servers.length && !serverLibrary.installing && !screen.libraryError}
-    <div class="panel empty-state">
+    <div class="empty-state">
       <h2>{s("empty")}</h2>
       <p>{s("hint")}</p>
       <button class="pill-button primary" type="button" onclick={() => form.show()}>
@@ -445,6 +445,7 @@
 <style>
   .server-page {
     --glass: none;
+    container: servers / inline-size;
     display: grid;
     grid-auto-rows: max-content;
     align-content: start;
@@ -454,7 +455,7 @@
   }
   .server-page :global(.panel),
   .library-list {
-    background: color-mix(in srgb, var(--surface-solid) 94%, transparent);
+    background: var(--panel-bg);
   }
   .page-title {
     min-width: 0;
@@ -525,9 +526,9 @@
   .actions .more {
     margin-left: auto;
   }
-  @media (max-width: 690px) {
-    .server-link code {
-      display: none;
+  @container servers (width < 690px) {
+    .server-link {
+      flex-wrap: wrap;
     }
     .server-row,
     .server-link {
@@ -579,13 +580,52 @@
     color: var(--accent);
   }
   .empty-state {
+    position: relative;
     display: grid;
-    justify-items: center;
+    isolation: isolate;
+    align-content: center;
+    justify-items: start;
     gap: 12px;
-    padding: clamp(24px, 8vw, 70px) 20px;
+    min-height: clamp(250px, 35cqi, 350px);
+    padding: clamp(24px, 5cqi, 54px);
+    overflow: hidden;
+    border-radius: var(--radius-lg);
+    background: #17172f;
+    color: white;
+    text-align: left;
+  }
+  .empty-state::before {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background:
+      linear-gradient(
+        90deg,
+        #17172f 1%,
+        rgb(23 23 47 / 0.9) 38%,
+        rgb(23 23 47 / 0.68) 62%,
+        transparent 98%
+      ),
+      url("/covers/snowfall.png") center 48% / cover;
+    image-rendering: pixelated;
+    content: "";
+  }
+  .empty-state h2 {
+    font-family: var(--font-display);
+    font-size: clamp(22px, 2.8cqi, 30px);
+    font-weight: var(--display-weight);
   }
   .empty-state p {
-    max-width: 52ch;
+    max-width: min(390px, 68%);
+    color: #e4e3f7;
+    font-size: 15px;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+  .empty-state button {
+    min-height: 40px;
+    margin-top: 8px;
+    padding-inline: 20px;
   }
   .form-pair {
     display: grid;

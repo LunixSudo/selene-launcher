@@ -1,69 +1,24 @@
-/* Extra animation, on only with "Smooth animations" in the settings. */
-
-:root[data-motion="on"] main > .page {
-  animation: page-in 460ms var(--ease) both;
-}
-
-/* Only on the way in: rows added or renamed later, like during an update, stay in place. */
-:root[data-motion="on"] :is(.grid, .rows):not(.settled) > *,
-:root[data-motion="on"] .content > .panel {
-  animation: rise 520ms var(--ease) both;
-}
-
-:root[data-motion="on"] :is(.grid:not(.settled), .rows:not(.settled), .content) > :nth-child(2) {
-  animation-delay: 40ms;
-}
-
-:root[data-motion="on"] :is(.grid:not(.settled), .rows:not(.settled), .content) > :nth-child(3) {
-  animation-delay: 80ms;
-}
-
-:root[data-motion="on"] :is(.grid:not(.settled), .rows:not(.settled), .content) > :nth-child(4) {
-  animation-delay: 120ms;
-}
-
-:root[data-motion="on"] :is(.grid:not(.settled), .rows:not(.settled), .content) > :nth-child(5) {
-  animation-delay: 160ms;
-}
-
-:root[data-motion="on"]
-  :is(.grid:not(.settled), .rows:not(.settled), .content)
-  > :nth-child(n + 6) {
-  animation-delay: 200ms;
-}
-
-/* Moving a blurred card repaints the backdrop. Only lift opaque cards. */
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  :root[data-motion="on"][data-style="solid"] .card {
-    transition: translate 160ms var(--ease);
-  }
-
-  :root[data-motion="on"][data-style="solid"] .card:hover {
-    translate: 0 -2px;
-  }
-}
-
-/* A shine that runs across the Play button on hover. */
-:root[data-motion="on"] .play::after {
+/* The marker is positioned by the selected control, so it never moves the label. */
+.selection-mark {
   position: absolute;
   inset: 0;
-  background: linear-gradient(
-    100deg,
-    transparent 30%,
-    rgb(255 255 255 / 0.35) 50%,
-    transparent 70%
-  );
-  translate: -120% 0;
+  z-index: -1;
+  visibility: hidden;
+  border-radius: inherit;
+  background: var(--segment);
+  box-shadow: 0 1px 3px var(--border);
   pointer-events: none;
-  content: "";
+  transform-origin: left center;
 }
 
-:root[data-motion="on"] .play:hover:not(:disabled)::after {
-  translate: 120% 0;
-  transition: translate 700ms var(--ease);
+main > .page {
+  animation: page-in 270ms var(--ease);
 }
 
-/* Download progress inside the Play button gets moving stripes. */
+[role="tabpanel"] {
+  animation: page-in 210ms var(--ease);
+}
+
 :root[data-motion="on"] .play.loading::before {
   background-image: repeating-linear-gradient(
     -45deg,
@@ -76,48 +31,32 @@
 
 :root[data-motion="on"] :is(.pill-button, .icon-button, .share) {
   transition:
-    transform 260ms var(--spring),
-    background 150ms var(--ease),
-    color 150ms var(--ease);
+    transform 310ms var(--spring),
+    background-color 155ms var(--ease),
+    color 155ms var(--ease),
+    box-shadow 180ms var(--ease);
 }
 
 :root[data-motion="on"] :is(.pill-button, .icon-button, .share):active:not(:disabled) {
+  transform: scale(0.96);
+  transition-duration: 85ms;
+}
+
+:root[data-motion="on"] :is(.segmented label, .views button) > :is(svg, span:not(.selection-mark)) {
+  transition: transform 280ms var(--spring);
+}
+
+:root[data-motion="on"]
+  :is(.segmented label, .views button):active
+  > :is(svg, span:not(.selection-mark)) {
   transform: scale(0.94);
-}
-
-:root[data-motion="on"] .tabs [role="tab"] {
-  transition:
-    background 220ms var(--ease),
-    color 220ms var(--ease),
-    transform 260ms var(--spring);
-}
-
-:root[data-motion="on"] .tabs [role="tab"]:active {
-  transform: scale(0.95);
-}
-
-:root[data-motion="on"] [role="tabpanel"] {
-  animation: fade-up 360ms var(--ease) both;
+  transition-duration: 85ms;
 }
 
 @keyframes page-in {
   from {
     opacity: 0;
-    transform: translateY(14px);
-  }
-}
-
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(16px);
-  }
-}
-
-@keyframes fade-up {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
+    translate: 0 6px;
   }
 }
 
@@ -125,9 +64,4 @@
   to {
     background-position: 28px 0;
   }
-}
-
-:root[data-motion="on"] .play {
-  position: relative;
-  overflow: hidden;
 }

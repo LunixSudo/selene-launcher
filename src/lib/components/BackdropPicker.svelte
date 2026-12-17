@@ -1,7 +1,7 @@
 <script lang="ts" generics="T extends string">
-  import { previewImage, SHADER_BACKDROPS, type ShaderBackdrop } from "#lib/backdrops.ts";
+  import { isShader, previewImage } from "#lib/backdrops.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
-  import { settings } from "#lib/state/settings.svelte.ts";
+  import { ACCENTS, currentTheme, settings } from "#lib/state/settings.svelte.ts";
 
   let {
     value = $bindable(),
@@ -22,97 +22,163 @@
     if (kind === "cover") {
       return cover ?? undefined;
     }
-    if (!SHADER_BACKDROPS.includes(kind as ShaderBackdrop)) {
+    if (!isShader(kind)) {
       return undefined;
     }
-    void settings.accent;
-    void settings.theme;
-    const image = previewImage(kind as ShaderBackdrop);
-    return image ? `url(${image})` : undefined;
+    const image = previewImage(kind, ACCENTS[settings.accent], currentTheme());
+    return `var(--background) url(${image}) center / cover no-repeat`;
   }
 </script>
 
 <fieldset class="backdrops">
   <legend class="sr-only">{label}</legend>
-  {#each options as option (option)}
-    <label class="backdrop">
-      <input type="radio" {name} value={option} bind:group={value}>
-      <span
-        class="preview {art(option)}"
-        style:background-image={picture(option)}
-        aria-hidden="true"
-      ></span>
-      <span class="name">{t(`backdrops.${option as "none"}`)}</span>
-    </label>
-  {/each}
+  <div class="gallery" class:instance={name === "instance-backdrop"}>
+    {#each options as option (option)}
+      <label class="backdrop radio-card">
+        <input type="radio" {name} value={option} bind:group={value}>
+        <span class="preview {art(option)}" style:background={picture(option)} aria-hidden="true">
+          {#if art(option) === "none"}
+            <svg class="off" viewBox="0 0 20 20" aria-hidden="true">
+              <circle cx="10" cy="10" r="7" />
+              <path d="M5 5l10 10" />
+            </svg>
+          {/if}
+          <svg class="tick" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M3 8l3.5 3.5L13 5" />
+          </svg>
+        </span>
+        <span class="name">{t(`backdrops.${option as "none"}`)}</span>
+      </label>
+    {/each}
+  </div>
 </fieldset>
 
 <style>
   .backdrops {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
-    gap: 12px;
+    container-type: inline-size;
+    min-width: 0;
     margin: 0;
     padding: 0;
     border: none;
   }
 
+  .gallery {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 14px 12px;
+  }
+
+  .instance {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+
+  :where(.instance) .backdrop:where(:first-child) {
+    grid-column: span 2;
+  }
+
+  @container (width < 854px) {
+    .gallery {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    :where(.instance) .backdrop:where(:nth-child(2)) {
+      grid-column: span 2;
+    }
+  }
+
+  @container (width < 530px) {
+    .gallery {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+
   .backdrop {
     display: grid;
-    gap: 8px;
+    grid-template-rows: clamp(72px, 9.5cqi, 126px) auto;
+    gap: 7px;
+    min-width: 0;
     cursor: pointer;
   }
 
-  input {
-    position: absolute;
-    opacity: 0;
-    pointer-events: none;
-  }
-
   .preview {
-    display: block;
-    height: 64px;
-    border: 2px solid var(--border);
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 100%;
     border-radius: var(--radius-md);
-    background-color: #1b1b21;
-    background-size: cover;
-    transition: border-color 150ms var(--ease);
-  }
-
-  .preview.none {
     background-color: var(--background);
+    box-shadow: inset 0 0 0 1px var(--border);
+    transition:
+      box-shadow 160ms var(--ease),
+      transform 350ms var(--spring);
   }
 
-  .preview.stars {
-    background-image:
-      radial-gradient(circle at 20% 30%, #fff 1px, transparent 1.5px),
-      radial-gradient(circle at 70% 20%, #fff 1px, transparent 1.5px),
-      radial-gradient(circle at 45% 70%, #fff 1.2px, transparent 1.8px),
-      radial-gradient(circle at 85% 65%, #fff 0.8px, transparent 1.3px),
-      radial-gradient(circle at 30% 85%, #fff 0.8px, transparent 1.3px),
-      radial-gradient(circle at 60% 40%, #fff 0.7px, transparent 1.2px),
-      radial-gradient(
-        circle at 85% 10%,
-        color-mix(in srgb, var(--accent) 45%, transparent),
-        transparent 55%
-      );
+  svg {
+    width: 22px;
+    height: 22px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+
+  .off {
+    color: var(--text-muted);
+  }
+
+  .tick {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    opacity: 0;
+    transform: scale(0.7);
+    transition:
+      opacity 140ms var(--ease),
+      transform 320ms var(--spring);
+    padding: 3px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--accent-text);
+    stroke-width: 2.2;
+  }
+
+  .backdrop:hover .preview {
+    box-shadow: 0 0 0 2px var(--text-muted);
   }
 
   .backdrop:has(input:checked) .preview {
-    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+
+  .backdrop:has(input:checked) .tick {
+    opacity: 1;
+    transform: scale(1);
   }
 
   .backdrop:has(input:focus-visible) .preview {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
+    outline: 2px solid var(--text);
+    outline-offset: 4px;
   }
 
   .name {
+    padding: 0 4px;
+    color: var(--text-2);
     font-size: 13px;
-    text-align: center;
+    font-weight: 750;
+    overflow-wrap: anywhere;
   }
 
   .backdrop:has(input:checked) .name {
-    font-weight: 600;
+    color: var(--text);
+  }
+
+  :global(:where([data-motion="on"])) .backdrop:hover .preview {
+    transform: translateY(-2px);
+  }
+
+  :global(:where([data-motion="on"])) .backdrop:active .preview {
+    transform: scale(0.97);
+    transition-duration: 90ms;
   }
 </style>

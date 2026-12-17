@@ -26,6 +26,14 @@
   } from "#lib/state/skin-profile.svelte.ts";
   import { tooltip } from "#lib/tooltip.ts";
 
+  const animationIcons = {
+    idle: "M10 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0ZM6 14l2-5h8l2 5M10 10v5l-1 6m5-11v5l1 6M10 15h4",
+    walk: "M12 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0ZM5 13l3-3 5-1 3 4h3m-6-4-2 6 4 2 1 4M10 18l-3 3",
+    run: "M14 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0ZM5 10l4-3 5 2-4 6 5 1-1 5m1-10 2 2 4-2M9 17l-3 2-4-2",
+    fly: "M10 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0ZM10 11 2 5l1 7 6 4 1-5h4l1 5 6-4 1-7-8 6m-3 4-1 5m3-5 1 5",
+    wave: "M9 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0ZM5 15l2-5h9l3-6M9 11v5l-1 5m5-10v5l1 5M9 16h4",
+  };
+
   let profileError = $state<CommandError | null>(null);
   let library = $state<SavedSkin[]>([]);
   let selected = $state<string | null>(null);
@@ -202,6 +210,40 @@
           cape={shownCape}
           animation={settings.skinAnimation}
         />
+      {:else}
+        <div class="placeholder">
+          <svg class="jersey" viewBox="0 0 40 36" shape-rendering="crispEdges" aria-hidden="true">
+            <path
+              fill="var(--gold)"
+              d="M5 4h1v2h2v1H6v2H5V7H3V6h2zM34 22h1v2h2v1h-2v2h-1v-2h-2v-1h2z"
+            />
+            <path
+              fill="var(--text-2)"
+              d="M32 4h1v1h1v1h-1v1h-1V6h-1V5h1zM7 25h1v1H7zM29 30h1v1h-1z"
+            />
+            <path fill="var(--background)" d="M13 7h14v1h4v2h3v10h-6v10H12V20H6V10h3V8h4z" />
+            <path fill="var(--accent)" d="M13 8h4v2h6V8h4v1h3v2h3v8h-6v10H13V19H7v-8h3V9h3z" />
+            <path
+              fill="#fff"
+              opacity=".38"
+              d="M7 11h3V9h3V8h4v2h-4v1h-3v2H7zm16-3h4v1h3v2h-3v-1h-4zM7 16h5v2H7zm21 0h5v2h-5z"
+            />
+            <path
+              opacity=".28"
+              d="M12 14h2v5h-2zm14 0h2v5h-2zM13 27h14v2H13zm3-19h1v2h6V8h1v3h-1v1h-6v-1h-1z"
+            />
+            <path
+              fill="var(--gold)"
+              d="M19 15h1v2h-1v3h1v1h4v1h-1v1h-5v-1h-1v-1h-1v-4h1v-1h2zm4 0h1v1h1v1h-1v1h-1v-1h-1v-1h1z"
+            />
+          </svg>
+          {#if account}
+            <strong>{account.name}</strong>
+          {/if}
+          {#if !library.length}
+            <p class="caption">{t("skins.empty")}</p>
+          {/if}
+        </div>
       {/if}
       <fieldset class="animations">
         <legend class="sr-only">{t("skins.animation")}</legend>
@@ -211,8 +253,13 @@
               type="radio"
               name="skin-animation"
               value={option.value}
+              aria-label={option.label}
               bind:group={settings.skinAnimation}
+              {@attach tooltip(option.label)}
             >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d={animationIcons[option.value]} />
+            </svg>
             <span>{option.label}</span>
           </label>
         {/each}
@@ -238,7 +285,7 @@
             {busy ? t("skins.applying") : t("skins.apply")}
           </button>
         </div>
-      {:else if profile}
+      {:else if profile && shownSkin}
         <p class="caption">{t("skins.current", { name: profile.name })}</p>
         {#if profile.skin}
           <button
@@ -250,8 +297,6 @@
             {savedCurrent ? t("skins.saved") : saving ? t("skins.saving") : t("skins.saveCurrent")}
           </button>
         {/if}
-      {:else if !account && !library.length}
-        <p class="caption">{t("skins.empty")}</p>
       {/if}
       {#if profile?.capes.length}
         <fieldset class="capes" onwheel={scrollCapes}>
@@ -276,6 +321,11 @@
               <span class="cape-art" class:none={!cape.url} aria-hidden="true">
                 {#if cape.url}
                   <TextureCrop src={cape.url} x={1} y={1} width={10} height={16} />
+                {:else}
+                  <svg viewBox="0 0 20 20" aria-hidden="true">
+                    <circle cx="10" cy="10" r="7" />
+                    <path d="M5 5l10 10" />
+                  </svg>
                 {/if}
               </span>
             </button>
@@ -288,7 +338,7 @@
       {#if !account}
         <p class="notice">{t("skins.signIn")}</p>
       {:else if profileError}
-        <p class="notice">{t(`errors.${profileError.kind}`)}</p>
+        <p class="notice" role="alert">{t(`errors.${profileError.kind}`)}</p>
       {/if}
       {#if actionError}
         <p class="notice error" role="alert">{t(`errors.${actionError.kind}`)}</p>
@@ -296,8 +346,16 @@
 
       <section class="panel">
         <div class="panel-header">
-          <h2 class="panel-title">{t("skins.library")}</h2>
-          <button type="button" class="pill-button" onclick={addSkin}>{t("skins.add")}</button>
+          <div>
+            <h2>{t("skins.library")}</h2>
+            {#if !library.length}
+              <p>{t("skins.libraryHint")}</p>
+            {/if}
+          </div>
+          <button type="button" class="pill-button primary add" onclick={addSkin}>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M10 4v12" /></svg>
+            {t("skins.add")}
+          </button>
         </div>
         {#if library.length}
           <div class="skins">
@@ -307,6 +365,7 @@
                   type="button"
                   class="pick"
                   aria-pressed={selected === skin.id}
+                  {@attach tooltip(skin.name)}
                   onclick={() => (selected = skin.id)}
                 >
                   <PlayerHead skin={skin.image} name={skin.name} size={44} />
@@ -324,8 +383,6 @@
               </div>
             {/each}
           </div>
-        {:else}
-          <p class="hint">{t("skins.libraryHint")}</p>
         {/if}
       </section>
 
@@ -365,20 +422,21 @@
   .layout {
     display: grid;
     flex: 1;
-    grid-template-columns: 300px minmax(0, 1fr);
-    gap: 20px;
+    grid-template-columns: clamp(244px, 36cqi, 368px) minmax(0, 1fr);
+    gap: clamp(12px, 2cqi, 20px);
     min-height: 0;
   }
 
   .stage {
     display: grid;
+    container-type: inline-size;
     grid-template-columns: minmax(0, 1fr);
     grid-auto-rows: max-content;
     align-content: start;
     justify-items: center;
     gap: 10px;
     min-height: 0;
-    padding: 16px;
+    padding: clamp(10px, 1.5cqi, 16px);
     overflow-y: auto;
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
@@ -392,24 +450,51 @@
     backdrop-filter: var(--glass);
   }
 
-  .stage:has(:global(.viewer-slot)) {
+  .stage:has(:global(.viewer-slot), .placeholder) {
     grid-template-rows: minmax(112px, 1fr);
+  }
+
+  .placeholder {
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: 5px;
+    max-width: 90%;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+
+  .placeholder strong,
+  h2 {
+    font-family: var(--font-display);
+    font-size: 19px;
+    font-weight: var(--display-weight);
+  }
+
+  .jersey {
+    width: min(60cqi, 28vh, 200px);
+    margin-bottom: 6px;
   }
 
   .caption {
     margin: 0;
-    color: var(--text-muted);
+    color: var(--text-2);
     font-size: 13px;
     text-align: center;
+    overflow-wrap: anywhere;
   }
 
   .actions {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: 8px;
   }
 
   .content {
     display: grid;
+    container-type: inline-size;
+    grid-template-columns: minmax(0, 1fr);
     grid-auto-rows: max-content;
     align-content: start;
     gap: 16px;
@@ -427,33 +512,62 @@
   }
 
   .notice.error {
-    color: var(--danger);
+    color: var(--danger-text);
   }
 
   .panel {
-    gap: 8px;
-    padding-bottom: 14px;
+    gap: 16px;
+    padding: 18px;
   }
 
-  .panel-header {
+  .panel-header,
+  .row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding-right: 14px;
+    gap: 16px;
   }
 
-  .hint {
+  h2,
+  h3 {
     margin: 0;
-    padding: 0 18px;
-    color: var(--text-muted);
+  }
+
+  h3 {
+    font-size: 15px;
+    font-weight: 800;
+  }
+
+  .panel p {
+    margin: 4px 0 0;
+    color: var(--text-2);
     font-size: 13px;
+    line-height: 1.4;
+  }
+
+  .add {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .add svg,
+  .animations svg,
+  .cape svg {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 1.8;
   }
 
   .skins {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-    gap: 8px;
-    padding: 0 14px;
+    grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+    gap: 10px;
   }
 
   fieldset {
@@ -463,50 +577,54 @@
   }
 
   .animations {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 4px;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 3px;
+    width: 100%;
+    min-width: 0;
+    padding: 4px;
+    border-radius: var(--radius-md);
+    background: var(--field);
   }
 
   .animations input {
     position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
     opacity: 0;
-    pointer-events: none;
+    cursor: pointer;
   }
 
-  .animations span {
+  .animations label {
+    position: relative;
     display: grid;
     place-items: center;
-    height: 26px;
-    padding: 0 10px;
-    border: none;
-    border-radius: 999px;
-    background: var(--field);
-    color: var(--text-muted);
+    gap: 2px;
+    padding: 6px 0;
+    border-radius: var(--radius-sm);
+    color: var(--text-2);
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 700;
+    cursor: pointer;
     transition:
       background 150ms var(--ease),
       color 150ms var(--ease);
   }
 
-  .animations label {
-    cursor: pointer;
-  }
-
-  .animations label:hover span {
+  .animations label:hover {
     color: var(--text);
-    box-shadow: inset 0 0 0 1px var(--border);
+    background: var(--surface-hover);
   }
 
-  .animations input:checked + span {
+  .animations label:has(input:checked) {
     background: var(--accent);
     color: var(--accent-text);
   }
 
-  .animations input:focus-visible + span {
-    outline: 2px solid var(--accent);
+  .animations label:has(input:focus-visible) {
+    outline: 2px solid var(--text);
     outline-offset: 2px;
   }
 
@@ -546,6 +664,7 @@
 
   .pick {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     justify-items: center;
     gap: 8px;
     width: 100%;
@@ -562,18 +681,18 @@
     background: var(--surface-hover);
   }
 
-  .cape.selected {
-    border-color: var(--accent);
-  }
-
+  .cape.selected,
   .selected .pick {
     border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+    background: var(--accent-soft);
   }
 
   .tile-name {
     max-width: 100%;
     overflow: hidden;
-    font-size: 12px;
+    font-size: 13px;
+    font-weight: 700;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -600,30 +719,35 @@
   }
 
   .cape-art.none {
-    border: 1.5px dashed var(--border);
+    display: grid;
+    place-items: center;
+    color: var(--text-2);
   }
 
-  .row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 12px 18px 0;
+  @container (max-width: 310px) {
+    .animations span {
+      display: none;
+    }
+
+    .actions .pill-button {
+      padding-inline: 10px;
+    }
   }
 
-  h3 {
-    margin: 0;
-    font-size: 14px;
-    font-weight: 600;
+  @container (max-width: 446px) {
+    .panel {
+      padding: 14px;
+    }
+
+    .panel-header,
+    .row {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 12px;
+    }
   }
 
-  .row p {
-    margin: 2px 0 0;
-    color: var(--text-muted);
-    font-size: 12px;
-  }
-
-  @container (max-width: 640px) {
+  @container (max-width: 514px) {
     .layout {
       display: flex;
       flex-direction: column;
@@ -638,11 +762,6 @@
 
     .stage:has(:global(.viewer-slot)) {
       grid-template-rows: clamp(140px, 34vh, 240px);
-    }
-
-    .actions,
-    .row {
-      flex-wrap: wrap;
     }
   }
 </style>

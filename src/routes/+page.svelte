@@ -13,7 +13,7 @@
   import { t } from "#lib/i18n/index.svelte.ts";
   import { UI_ICONS } from "#lib/icons.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
-  import { settle } from "#lib/settle.ts";
+  import { selectionMotion } from "#lib/selection-motion.ts";
   import { shortcutIcon } from "#lib/shortcut-icon.ts";
   import {
     deleteInstance,
@@ -130,6 +130,7 @@
       : null,
   );
 
+  const slideView = selectionMotion();
   const VIEWS: { value: InstanceView; icon: string }[] = [
     { value: "grid", icon: "M4.5 4.5h6v6h-6zM13.5 4.5h6v6h-6zM4.5 13.5h6v6h-6zM13.5 13.5h6v6h-6z" },
     { value: "list", icon: "M4.5 6.5h15M4.5 12h15M4.5 17.5h15" },
@@ -206,12 +207,15 @@
   <span class="count">{count}</span>
 {/snippet}
 
-<section class="page" class:wallpaper={settings.backdrop !== "none"}>
+<section class="page">
   <header>
     <div class="heading">
       <h1 class="page-title">{t("instances.title")}</h1>
       {#if played}
-        <p class="played">{t("instances.totalPlayTime", played)}</p>
+        <p class="played">
+          <span class="full">{t("instances.totalPlayTime", played)}</span>
+          <span class="short">{t("instances.playTime", { time: played.time })}</span>
+        </p>
       {/if}
     </div>
     <div class="actions">
@@ -221,10 +225,12 @@
         </svg>
         {t("instances.import")}
       </button>
-      <button type="button" class="pill-button primary" onclick={() => (creating = true)}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-        {t("instances.create")}
-      </button>
+      {#if library.instances.length > 0}
+        <button type="button" class="pill-button primary" onclick={() => (creating = true)}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+          {t("instances.create")}
+        </button>
+      {/if}
     </div>
   </header>
 
@@ -249,6 +255,7 @@
     <p class="status" role="alert">{t(`errors.${library.loadError.kind}`)}</p>
   {:else if library.loaded && library.instances.length === 0}
     <div class="empty">
+      <img class="island" src="/covers/haven.svg" alt="" width="276" height="156">
       <h2>{t("instances.empty")}</h2>
       <p>{t("instances.emptyHint")}</p>
       <div class="empty-actions">
@@ -271,7 +278,9 @@
           placeholder={t("instances.search")}
           aria-label={t("instances.search")}
         >
-        <kbd>Ctrl F</kbd>
+        {#if !query}
+          <kbd>Ctrl F</kbd>
+        {/if}
       </label>
       <div class="sort">
         <Select bind:value={settings.sort} options={sortOptions} />
@@ -286,6 +295,11 @@
             {@attach tooltip(t(`instances.views.${view.value}`))}
             onclick={() => (settings.instanceView = view.value)}
           >
+            <span
+              class="selection-mark"
+              aria-hidden="true"
+              {@attach slideView(settings.instanceView === view.value)}
+            ></span>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d={view.icon} /></svg>
           </button>
         {/each}
@@ -316,7 +330,7 @@
           </button>
         {/if}
         {#if !collapsed}
-          <div class="grid" class:list={settings.instanceView === "list"} {@attach settle}>
+          <div class="grid" class:list={settings.instanceView === "list"}>
             {#each instances as instance (instance.id)}
               <InstanceCard
                 {instance}
@@ -353,20 +367,8 @@
 
 <style>
   .page {
-    --home-control-surface: var(--surface);
     container: home / inline-size;
     padding-inline: 4px 8px;
-  }
-
-  .page.wallpaper {
-    --home-control-surface: var(--surface-solid);
-    --home-control-hover: var(--surface-solid-hover);
-  }
-
-  :global(:root:not([data-style="solid"])) .page.wallpaper {
-    /* Keep the controls legible even when a bright part of the wallpaper passes behind them. */
-    --home-control-surface: color-mix(in srgb, var(--surface-solid) 88%, transparent);
-    --home-control-hover: color-mix(in srgb, var(--surface-solid-hover) 88%, transparent);
   }
 
   header {
@@ -378,7 +380,7 @@
   }
 
   .page-title {
-    font-size: 42px;
+    font-size: clamp(32px, 4cqi, 42px);
     line-height: 1.05;
   }
 
@@ -392,17 +394,9 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 42px;
-    padding: 0 20px;
+    height: 40px;
+    padding: 0 18px;
     font-size: 14.5px;
-  }
-
-  .wallpaper .actions .pill-button:not(.primary) {
-    background: var(--home-control-surface);
-  }
-
-  .wallpaper .actions .pill-button:not(.primary):hover:enabled {
-    background: var(--home-control-hover);
   }
 
   .actions svg,
@@ -421,11 +415,15 @@
     min-width: 0;
   }
 
+  .short {
+    display: none;
+  }
+
   .played {
     margin: 6px 0 0;
     overflow: hidden;
     color: var(--text-2);
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 650;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -477,10 +475,10 @@
     gap: 10px;
     min-width: 0;
     max-width: 390px;
-    height: 42px;
+    height: 40px;
     padding: 0 8px 0 16px;
-    border-radius: 999px;
-    background: var(--home-control-surface);
+    border-radius: var(--radius-md);
+    background: var(--panel-bg);
     box-shadow:
       inset 0 1px 0 var(--edge-top),
       inset 0 0 0 1px var(--border);
@@ -505,7 +503,7 @@
   }
 
   .search input::-webkit-search-cancel-button {
-    display: none;
+    cursor: pointer;
   }
 
   .search:focus-within {
@@ -516,8 +514,8 @@
 
   kbd {
     flex: none;
-    padding: 3px 9px;
-    border-radius: 999px;
+    padding: 2px 7px;
+    border-radius: 6px;
     background: var(--field);
     box-shadow: inset 0 0 0 1px var(--border);
     color: var(--text-2);
@@ -527,15 +525,15 @@
   }
 
   .sort {
-    width: 220px;
+    width: clamp(168px, 23cqi, 212px);
   }
 
   .sort :global(.field) {
-    height: 42px;
+    height: 40px;
     padding: 0 14px 0 18px;
     border: none;
-    border-radius: 999px;
-    background: var(--home-control-surface);
+    border-radius: var(--radius-md);
+    background: var(--panel-bg);
     box-shadow:
       inset 0 1px 0 var(--edge-top),
       inset 0 0 0 1px var(--border);
@@ -550,25 +548,27 @@
 
   .views {
     display: flex;
+    isolation: isolate;
     gap: 2px;
     margin: 0 0 0 auto;
     padding: 4px;
     border: none;
-    border-radius: 999px;
-    background: var(--home-control-surface);
+    border-radius: var(--radius-md);
+    background: var(--panel-bg);
     box-shadow:
       inset 0 1px 0 var(--edge-top),
       inset 0 0 0 1px var(--border);
   }
 
   .views button {
+    position: relative;
     display: grid;
     place-items: center;
-    width: 40px;
-    height: 34px;
+    width: 38px;
+    height: 32px;
     padding: 0;
     border: none;
-    border-radius: 999px;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text-muted);
     transition:
@@ -581,17 +581,20 @@
   }
 
   .views button[aria-pressed="true"] {
-    background: var(--accent);
-    color: var(--accent-text);
+    color: var(--accent-fg);
   }
 
-  /* Reaches into the page padding so the lifted cards' shadows are not cut off at its edge. */
+  .views button[aria-pressed="true"] .selection-mark {
+    visibility: visible;
+  }
+
+  /* Keep the scroll bar and focus rings clear of the cards. */
   .scroll {
     flex: 1;
     min-height: 0;
-    margin: -14px -24px -24px;
+    margin: -14px -20px -24px;
     overflow-y: auto;
-    padding: 14px 24px 24px;
+    padding: 14px 20px 24px;
   }
 
   .group {
@@ -599,7 +602,7 @@
     align-items: center;
     gap: 8px;
     min-height: 24px;
-    margin: 0 0 10px;
+    margin: 0 0 9px;
     padding: 0;
     border: none;
     background: none;
@@ -608,22 +611,19 @@
     font-weight: 800;
   }
 
-  .group-heading {
-    padding-inline-start: 24px;
+  button.group:hover {
+    color: var(--text);
   }
 
-  .wallpaper .group {
-    width: fit-content;
-    padding-inline: 8px;
-    border-radius: 999px;
-    background: var(--home-control-surface);
+  .group-heading {
+    padding-inline-start: 24px;
   }
 
   .count {
     display: grid;
     place-items: center;
-    min-width: 36px;
-    min-height: 22px;
+    min-width: 24px;
+    min-height: 20px;
     padding-inline: 8px;
     border-radius: 999px;
     background: var(--field);
@@ -649,7 +649,7 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
     gap: 16px;
-    container-type: inline-size;
+    container: collection / inline-size;
   }
 
   .grid.list {
@@ -659,29 +659,42 @@
 
   .grid + .group,
   .group + .group {
-    margin-top: 18px;
+    margin-top: 22px;
   }
 
   .empty {
-    display: grid;
+    display: flex;
     flex: 1;
-    place-content: center;
+    flex-direction: column;
+    align-items: center;
+    justify-content: safe center;
     gap: 6px;
-    border: 1px dashed var(--border);
-    border-radius: var(--radius-lg);
+    min-height: 0;
+    padding-bottom: 8vh;
+    overflow-y: auto;
     text-align: center;
+  }
+
+  .island {
+    width: auto;
+    height: clamp(96px, 22vh, 174px);
+    margin-bottom: 8px;
   }
 
   .empty h2 {
     margin: 0;
     font-family: var(--font-display);
-    font-size: 18px;
+    font-size: 25px;
     font-weight: var(--display-weight);
   }
 
   .empty p {
+    max-width: 360px;
     margin: 0;
-    color: var(--text-muted);
+    color: var(--text-2);
+    font-size: 15px;
+    line-height: 1.5;
+    text-wrap: balance;
   }
 
   .empty-actions {
@@ -691,6 +704,11 @@
     margin-top: 14px;
   }
 
+  .empty-actions .pill-button {
+    height: 40px;
+    padding-inline: 20px;
+  }
+
   a.pill-button {
     display: grid;
     place-items: center;
@@ -698,23 +716,35 @@
     text-decoration: none;
   }
 
-  @container home (width <= 660px) {
+  @container home (width <= 760px) {
     header {
-      flex-wrap: wrap;
-      align-items: flex-start;
       gap: 12px;
+      padding-top: 6px;
     }
 
-    .heading {
-      width: 100%;
+    .actions .pill-button {
+      gap: 4px;
+      padding: 0 14px;
+      font-size: 14px;
     }
 
-    .page-title {
-      font-size: 34px;
+    .played {
+      margin-top: 3px;
+      font-size: 13px;
+    }
+
+    .short {
+      display: inline;
+    }
+
+    .full,
+    kbd {
+      display: none;
     }
   }
 
   @container home (width <= 500px) {
+    header,
     .actions,
     .filters {
       flex-wrap: wrap;

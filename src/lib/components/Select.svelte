@@ -125,15 +125,17 @@
       }
       return;
     }
-    const moves: Record<string, number> = {
-      ArrowDown: 1,
-      ArrowUp: -1,
-      PageDown: 8,
-      PageUp: -8,
+    const positions: Record<string, number> = {
+      ArrowDown: active + 1,
+      ArrowUp: active - 1,
+      PageDown: active + 8,
+      PageUp: active - 8,
+      Home: 0,
+      End: options.length - 1,
     };
-    if (event.key in moves) {
+    if (Object.hasOwn(positions, event.key)) {
       event.preventDefault();
-      active = Math.min(options.length - 1, Math.max(0, active + moves[event.key]));
+      active = Math.min(options.length - 1, Math.max(0, positions[event.key]));
       scrollToActive();
     } else if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
@@ -244,11 +246,16 @@
     color: var(--text-muted);
   }
 
+  .field:hover {
+    border-color: color-mix(in srgb, var(--text) 20%, transparent);
+  }
+
   .field.open {
     border-color: var(--accent);
   }
 
   .field svg {
+    flex: none;
     transition: transform 150ms var(--ease);
   }
 
@@ -280,6 +287,7 @@
 
   [role="option"] {
     display: flex;
+    overflow-wrap: anywhere;
     align-items: center;
     justify-content: space-between;
     min-height: 32px;
@@ -295,8 +303,8 @@
   }
 
   [role="option"][aria-selected="true"] {
-    color: var(--accent);
-    font-weight: 600;
+    color: var(--accent-fg);
+    font-weight: 750;
   }
 
   @keyframes drop {

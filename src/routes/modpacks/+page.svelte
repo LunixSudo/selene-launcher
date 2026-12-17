@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { openUrl } from "@tauri-apps/plugin-opener";
   import {
     api,
     type CatalogHit,
@@ -9,6 +8,7 @@
     type Source,
   } from "#lib/api.ts";
   import BackLink from "#lib/components/BackLink.svelte";
+  import CatalogResult from "#lib/components/CatalogResult.svelte";
   import ModpackDialog from "#lib/components/ModpackDialog.svelte";
   import Segmented from "#lib/components/Segmented.svelte";
   import Select from "#lib/components/Select.svelte";
@@ -161,9 +161,7 @@
     return `${hit.source}:${hit.id}`;
   }
 
-  function compact(count: number): string {
-    return new Intl.NumberFormat(locale(), { notation: "compact" }).format(count);
-  }
+  const numberFormat = $derived(new Intl.NumberFormat(locale(), { notation: "compact" }));
 </script>
 
 <section class="page">
@@ -201,67 +199,46 @@
 
   <div class="scroll" {@attach scrollFade}>
     {#if !loading && hits.length === 0 && !error}
-      <p class="muted center">{t("instance.nothingFound")}</p>
+      <p class="center">{t("instance.nothingFound")}</p>
     {/if}
 
-    <ul>
+    <ul class="catalog-results">
       {#each hits as hit (key(hit))}
         {@const instances = installedOf(hit)}
         {@const pending = instances.find((item) => item.pack?.installing)}
-        <li>
-          {#if hit.iconUrl}
-            <img src={hit.iconUrl} alt="" loading="lazy">
-          {:else}
-            <span class="icon" aria-hidden="true"></span>
-          {/if}
-          <div class="info">
-            <span class="title">
-              {hit.title}
-              <span class="muted">· {hit.author}</span>
-            </span>
-            <span class="description">{hit.description}</span>
-            <span class="muted">
-              {t("instance.downloads", { count: compact(hit.downloads) })}
-              ·
-              <button type="button" class="link" onclick={() => openUrl(hit.pageUrl)}>
-                {t("instance.openPage")}
-              </button>
-            </span>
-          </div>
-          <div class="actions">
-            {#if installing[key(hit)]}
-              <button type="button" class="install" disabled>{t("modpacks.installing")}</button>
-            {:else if pending}
-              <button type="button" class="install" onclick={() => goto(`/instance/${pending.id}`)}>
-                {t("updates.resumePack")}
-              </button>
-            {:else if instances.length > 0}
-              <button
-                type="button"
-                class="install done"
-                title={instances.map((instance) => instance.name).join(", ")}
-                onclick={() =>
-                  instances.length === 1 ? goto(`/instance/${instances[0].id}`) : goto("/")}
-              >
-                {instances.length === 1
-                  ? t("modpacks.installed")
-                  : t("modpacks.installedCount", { count: instances.length })}
-              </button>
-              {#if !upToDate(hit, instances)}
-                <button type="button" class="install ghost" onclick={() => choose(hit, instances)}>
-                  {t("modpacks.update")}
-                </button>
-              {/if}
-              <button type="button" class="install ghost" onclick={() => choose(hit, [])}>
-                {t("modpacks.add")}
-              </button>
-            {:else}
-              <button type="button" class="install" onclick={() => choose(hit, [])}>
-                {t("modpacks.install")}
+        <CatalogResult {hit} downloads={numberFormat.format(hit.downloads)}>
+          {#if installing[key(hit)]}
+            <button type="button" class="install" disabled>{t("modpacks.installing")}</button>
+          {:else if pending}
+            <button type="button" class="install" onclick={() => goto(`/instance/${pending.id}`)}>
+              {t("updates.resumePack")}
+            </button>
+          {:else if instances.length > 0}
+            <button
+              type="button"
+              class="install done"
+              title={instances.map((instance) => instance.name).join(", ")}
+              onclick={() =>
+                instances.length === 1 ? goto(`/instance/${instances[0].id}`) : goto("/")}
+            >
+              {instances.length === 1
+                ? t("modpacks.installed")
+                : t("modpacks.installedCount", { count: instances.length })}
+            </button>
+            {#if !upToDate(hit, instances)}
+              <button type="button" class="install ghost" onclick={() => choose(hit, instances)}>
+                {t("modpacks.update")}
               </button>
             {/if}
-          </div>
-        </li>
+            <button type="button" class="install ghost" onclick={() => choose(hit, [])}>
+              {t("modpacks.add")}
+            </button>
+          {:else}
+            <button type="button" class="install" onclick={() => choose(hit, [])}>
+              {t("modpacks.install")}
+            </button>
+          {/if}
+        </CatalogResult>
       {/each}
     </ul>
 
@@ -291,6 +268,10 @@
 {/if}
 
 <style>
+  .page {
+    container: packs / inline-size;
+  }
+
   header {
     display: grid;
     gap: 4px;
@@ -298,128 +279,61 @@
   }
 
   .filters {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto repeat(2, minmax(140px, 18%));
     align-items: center;
     gap: 8px;
   }
 
   .search {
-    flex: 1;
     min-width: 0;
-    max-width: 420px;
-    height: 36px;
+    height: 40px;
     padding: 0 16px;
     border: 1px solid var(--border);
-    border-radius: 999px;
-    background: var(--surface);
+    border-radius: var(--radius-md);
+    background: var(--panel-bg);
     color: var(--text);
     font: inherit;
   }
 
-  .select {
-    width: 180px;
+  .search::placeholder {
+    color: var(--text-muted);
   }
 
-  .actions {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    gap: 6px;
+  .select :global(.field) {
+    height: 40px;
+    border-radius: var(--radius-md);
+    background: var(--panel-bg);
+  }
+
+  @container packs (width < 790px) {
+    .filters {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .filters :global(.segmented label) {
+      flex: 1;
+    }
   }
 
   .scroll {
     flex: 1;
     min-height: 0;
-    margin: 0 -24px -24px;
+    margin: 0 -18px -24px;
     overflow-y: auto;
-    padding: 0 24px 24px;
-  }
-
-  ul {
-    display: grid;
-    gap: 6px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  li {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    padding: 12px 14px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--surface);
-    backdrop-filter: var(--glass);
-  }
-
-  img,
-  .icon {
-    flex: none;
-    width: 56px;
-    height: 56px;
-    border-radius: 14px;
-    background: var(--field);
-    object-fit: cover;
-  }
-
-  .info {
-    display: grid;
-    flex: 1;
-    gap: 2px;
-    min-width: 0;
-  }
-
-  .title {
-    font-weight: 600;
-  }
-
-  .description {
-    display: -webkit-box;
-    overflow: hidden;
-    font-size: 13px;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-  }
-
-  .muted {
-    color: var(--text-muted);
-    font-size: 12px;
-    font-weight: 400;
+    padding: 0 18px 24px;
   }
 
   .center {
     padding: 32px 0;
     text-align: center;
+    color: var(--text-muted);
   }
 
-  .install {
-    flex: none;
-    min-width: 110px;
-    height: 32px;
-    padding: 0 14px;
-    border: none;
-    border-radius: 999px;
-    background: var(--accent);
-    color: var(--accent-text);
-    font-weight: 600;
-  }
-
-  .install:disabled {
-    opacity: 0.7;
-  }
-
-  .install.done {
-    background: color-mix(in srgb, var(--accent) 16%, transparent);
-    color: var(--accent);
-  }
-
+  .install.done,
   .install.ghost {
     background: var(--field);
     color: var(--text);
-    font-weight: 500;
   }
 
   .more {
@@ -433,18 +347,5 @@
   .error {
     margin: 0;
     color: var(--danger);
-  }
-
-  .link {
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--accent);
-    font: inherit;
-    cursor: pointer;
-  }
-
-  .link:hover {
-    text-decoration: underline;
   }
 </style>
