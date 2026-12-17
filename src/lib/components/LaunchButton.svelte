@@ -72,7 +72,7 @@
     padding: 0 18px;
     overflow: hidden;
     border: none;
-    border-radius: 14px;
+    border-radius: 12px;
     background: var(--accent);
     box-shadow:
       inset 0 1px 0 rgb(255 255 255 / 0.22),
@@ -81,7 +81,9 @@
     font-size: 14.5px;
     font-weight: 800;
     transition:
-      filter 150ms var(--ease),
+      color 140ms var(--ease),
+      background-color 140ms var(--ease),
+      filter 140ms var(--ease),
       transform 260ms var(--spring);
   }
 
@@ -114,7 +116,19 @@
   }
 
   .play[data-variant="card"] {
+    height: 37px;
     margin: 14px;
+  }
+
+  .play:where([data-variant="card"], [data-variant="row"]):not(
+    .running,
+    .loading,
+    :hover,
+    :focus-visible
+  ) {
+    background: var(--accent-soft);
+    box-shadow: none;
+    color: var(--accent-fg);
   }
 
   .play:not([data-variant="detail"]) span {
@@ -144,12 +158,12 @@
 
   .play[data-variant="wide"] {
     min-width: 0;
-    max-width: 200px;
+    max-width: 240px;
     height: 42px;
     padding: 0 28px;
     border-radius: 999px;
     font-size: 15.5px;
-    flex: 1 1 auto;
+    flex: 1 1 130px;
   }
 
   .play[data-variant="wide"].running {
@@ -187,7 +201,16 @@
     filter: brightness(1.08);
   }
 
+  :global([data-motion="on"]) .glyph {
+    transition: translate 290ms var(--spring);
+  }
+
+  :global([data-motion="on"]) .play:hover:enabled:not(.running, .loading) .glyph {
+    translate: 1.5px 0;
+  }
+
   .play:active:not(:disabled) {
     transform: scale(0.97);
+    transition-duration: 90ms;
   }
 </style>

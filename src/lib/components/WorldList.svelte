@@ -4,7 +4,6 @@
   import { coverOf, ICONS } from "#lib/appearance.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { UI_ICONS } from "#lib/icons.ts";
-  import { settle } from "#lib/settle.ts";
   import { library } from "#lib/state/instances.svelte.ts";
   import { WorldListState, worldDetails, worldTitle } from "#lib/state/world-list.svelte.ts";
   import { tooltip } from "#lib/tooltip.ts";
@@ -62,7 +61,7 @@
     <p>{t("worlds.emptyHint")}</p>
   </div>
 {:else}
-  <ul class="rows" {@attach settle}>
+  <ul class="rows">
     {#each list.worlds as world (world.folder)}
       {@const details = worldDetails(world)}
       <li class="row-item">

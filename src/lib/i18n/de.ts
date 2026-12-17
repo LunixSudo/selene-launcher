@@ -323,7 +323,12 @@ export const de: Messages = {
     backdropHint:
       "Ein animierter Hintergrund hinter dem Fenster. Schön, kostet die Grafikkarte aber etwas.",
     motion: "Flüssige Animationen",
-    motionHint: "Seitenübergänge, weiche Dialoge und ein Glanz über den Spielen-Button.",
+    previewBackdrop: "Vorschau",
+    previousBackdrop: "Vorheriger Hintergrund",
+    nextBackdrop: "Nächster Hintergrund",
+    useBackdrop: "Übernehmen",
+    motionHint:
+      "Tastendruck, Tabs und Fenster animieren. Beim Ausschalten hält auch der Hintergrund an.",
     clickSound: "Klickgeräusch",
     clickSoundHint: "Ein leises Klicken beim Drücken eines Buttons.",
     uninstall: "Selene Launcher deinstallieren",
@@ -682,6 +687,10 @@ export const de: Messages = {
     aurora: "Polarlicht",
     liquid: "Flüssiges Glas",
     bokeh: "Lichter",
+    eclipse: "Finsternis",
+    peaks: "Bergpass",
+    tide: "Gezeiten",
+    dunes: "Dünen",
     waves: "Wellen",
   },
   welcome: {

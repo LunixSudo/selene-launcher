@@ -112,8 +112,8 @@
     width: 250px;
     height: 32px;
     margin-right: 8px;
-    padding: 0 6px 0 14px;
-    border-radius: 999px;
+    padding: 0 6px 0 12px;
+    border-radius: var(--radius-sm);
     background: var(--surface);
     box-shadow:
       inset 0 1px 0 var(--edge-top),
@@ -129,24 +129,14 @@
     color: var(--text-2);
   }
 
-  .search svg {
-    flex: none;
-    width: 16px;
-    height: 16px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.8;
-    stroke-linecap: round;
-  }
-
   .search-label {
     flex: 1;
     text-align: left;
   }
 
   kbd {
-    padding: 2px 8px;
-    border-radius: 999px;
+    padding: 2px 7px;
+    border-radius: 6px;
     background: var(--field);
     box-shadow: 0 0 0 1px var(--border);
     color: var(--text-2);
@@ -226,6 +216,16 @@
     width: 16px;
     height: 16px;
     stroke-width: 1.6;
+    stroke-linecap: round;
+  }
+
+  .controls > .search svg {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
     stroke-linecap: round;
   }
 </style>

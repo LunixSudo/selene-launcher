@@ -20,6 +20,7 @@
   import { UI_ICONS } from "#lib/icons.ts";
   import { LOADER_NAMES } from "#lib/loaders.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
+  import { selectionMotion } from "#lib/selection-motion.ts";
   import { DataPackWorlds } from "#lib/state/data-pack-worlds.svelte.ts";
   import { library, loadInstances } from "#lib/state/instances.svelte.ts";
   import { tooltip } from "#lib/tooltip.ts";
@@ -52,6 +53,7 @@
     kinds.map((value) => ({ value, label: t(`content.kinds.${value}`) })),
   );
   const crash = $derived(instance ? library.crashes[instance.id] : undefined);
+  const slideTab = selectionMotion();
   const tab = $derived(chosenTab ?? tabs[0]);
   const worlds = $derived(new DataPackWorlds(page.params.id ?? ""));
   const pickingWorld = $derived(kind === "dataPack" && (tab === "content" || tab === "catalog"));
@@ -157,6 +159,7 @@
           onclick={() => (chosenTab = name)}
         >
           {t(`instance.${name}`)}
+          <span class="tab-mark" aria-hidden="true" {@attach slideTab(tab === name)}></span>
         </button>
       {/each}
     </div>
@@ -224,6 +227,10 @@
 {/if}
 
 <style>
+  .page {
+    container: instance / inline-size;
+  }
+
   /* In a narrow window the buttons move under the name instead of squeezing it. */
   header {
     display: flex;
@@ -244,7 +251,7 @@
 
   h1 {
     overflow: hidden;
-    font-size: 40px;
+    font-size: clamp(29px, 3.25cqi, 38px);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -253,33 +260,31 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    margin-top: 14px;
+    margin-top: 9px;
   }
 
   .fact {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    height: 32px;
-    padding: 0 13px;
-    border-radius: 999px;
-    background: var(--surface);
-    box-shadow:
-      inset 0 1px 0 var(--edge-top),
-      inset 0 0 0 1px var(--border);
+    min-height: 26px;
+    color: var(--text-2);
     font-size: 13.5px;
     font-weight: 750;
-    white-space: nowrap;
-    backdrop-filter: var(--glass);
+    overflow-wrap: anywhere;
   }
 
-  .fact:has(.chip) {
-    padding-left: 4px;
+  .fact + .fact::before {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: var(--text-muted);
+    content: "";
   }
 
   .chip {
     padding: 3px 10px;
-    border-radius: 999px;
+    border-radius: 7px;
     background: var(--accent-soft);
     color: var(--accent-fg);
     font-size: 11.5px;
@@ -296,6 +301,7 @@
     margin-left: auto;
     --target-height: 46px;
     --target-width: 200px;
+    --target-fill: var(--panel-bg);
     white-space: nowrap;
   }
 
@@ -313,12 +319,12 @@
     display: grid;
     flex: none;
     place-items: center;
-    width: 46px;
-    height: 46px;
+    width: 40px;
+    height: 40px;
     padding: 0;
     border: none;
     border-radius: 50%;
-    background: var(--surface);
+    background: var(--panel-bg);
     box-shadow:
       inset 0 1px 0 var(--edge-top),
       inset 0 0 0 1px var(--border);
@@ -352,43 +358,59 @@
   .tabs {
     display: flex;
     flex: none;
-    gap: 2px;
-    width: fit-content;
-    max-width: 100%;
-    padding: 5px;
-    overflow-x: auto;
-    border-radius: 999px;
-    background: var(--surface);
-    box-shadow:
-      inset 0 1px 0 var(--edge-top),
-      inset 0 0 0 1px var(--border);
-    scrollbar-width: none;
-    backdrop-filter: var(--glass);
+    flex-wrap: wrap;
+    gap: 0 clamp(12px, 2cqi, 28px);
+    border-bottom: 1px solid var(--border);
   }
 
   .tabs button {
-    flex: none;
-    height: 38px;
-    padding: 0 17px;
+    position: relative;
+    min-height: 39px;
+    padding: 0 0 6px;
     border: none;
-    border-radius: 999px;
     background: transparent;
     color: var(--text-2);
     font-size: 14.5px;
     font-weight: 750;
-    transition:
-      background 150ms var(--ease),
-      color 150ms var(--ease);
+    transition: color 150ms var(--ease);
   }
 
-  .tabs button:hover {
+  .tabs button:hover,
+  .tabs button[aria-selected="true"] {
     color: var(--text);
   }
 
-  .tabs button[aria-selected="true"] {
+  .tab-mark {
+    visibility: hidden;
+    pointer-events: none;
+    transform-origin: left center;
+    position: absolute;
+    inset: auto 0 -1px;
+    height: 3px;
+    border-radius: 3px;
     background: var(--accent);
-    box-shadow: 0 6px 16px -8px color-mix(in srgb, var(--accent) 80%, transparent);
-    color: var(--accent-text);
+  }
+
+  .tabs button[aria-selected="true"] .tab-mark {
+    visibility: visible;
+  }
+
+  @container instance (width < 840px) {
+    .actions {
+      justify-content: flex-start;
+      gap: 8px;
+      margin: 4px auto 0 0;
+      --target-width: 188px;
+    }
+
+    .heading {
+      flex-basis: 100%;
+    }
+
+    .tabs button {
+      min-height: 34px;
+      font-size: 13px;
+    }
   }
 
   .content {
@@ -453,7 +475,7 @@
   }
 
   .kit > :global(.toolbar) {
-    flex: 1 1 0;
+    flex: 1 0 auto;
     order: 1;
   }
 
@@ -465,6 +487,21 @@
     order: 2;
     height: 38px;
     margin-bottom: 12px;
+  }
+
+  @container instance (width < 760px) {
+    .kit > .kinds {
+      flex-basis: 100%;
+    }
+
+    .kit > .kinds :global(.segmented) {
+      flex: 1;
+    }
+
+    .kit > .kinds :global(label) {
+      flex: 1;
+      padding-inline: 8px;
+    }
   }
 
   .kit > .add svg {

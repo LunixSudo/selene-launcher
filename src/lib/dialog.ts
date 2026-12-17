@@ -9,7 +9,10 @@ const OPEN_MS = 220;
  * would leave the text a little blurred until the very end and then snap it sharp.
  */
 export function openModal(dialog: HTMLDialogElement) {
-  if (document.documentElement.dataset.motion !== "on") {
+  if (
+    document.documentElement.dataset.motion !== "on" ||
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  ) {
     dialog.showModal();
     return;
   }

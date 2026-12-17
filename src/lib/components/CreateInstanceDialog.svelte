@@ -112,7 +112,7 @@
   }
 </script>
 
-<dialog bind:this={dialog} onclose={() => (open = false)}>
+<dialog bind:this={dialog} aria-label={t("create.title")} onclose={() => (open = false)}>
   <form onsubmit={submit}>
     <h2>{t("create.title")}</h2>
 
@@ -203,18 +203,13 @@
 
 <style>
   dialog {
-    width: min(460px, calc(100vw - 32px));
+    width: min(486px, calc(100vw - 32px));
     padding: 0;
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     background: var(--surface-solid);
     color: var(--text);
     box-shadow: 0 24px 64px rgb(0 0 0 / 0.24);
-  }
-
-  dialog::backdrop {
-    background: rgb(0 0 0 / 0.25);
-    backdrop-filter: blur(6px);
   }
 
   form {
@@ -226,15 +221,16 @@
   h2 {
     margin: 0 0 4px;
     font-family: var(--font-display);
-    font-size: 20px;
+    font-size: 22px;
     font-weight: var(--display-weight);
   }
 
   label:not(.toggle) {
     display: grid;
     gap: 6px;
-    color: var(--text-muted);
-    font-size: 12px;
+    color: var(--text-2);
+    font-size: 13px;
+    font-weight: 700;
   }
 
   input:not([type="checkbox"]),
@@ -247,6 +243,10 @@
     color: var(--text);
     font: inherit;
     font-size: 14px;
+  }
+
+  input::placeholder {
+    color: var(--text-muted);
   }
 
   .placeholder {
@@ -266,6 +266,7 @@
   }
 
   fieldset {
+    min-width: 0;
     margin: 0;
     padding: 0;
     border: none;
@@ -274,18 +275,24 @@
   legend {
     margin-bottom: 6px;
     padding: 0;
-    color: var(--text-muted);
-    font-size: 12px;
+    color: var(--text-2);
+    font-size: 13px;
+    font-weight: 700;
   }
 
   .segmented label {
     display: grid;
     place-items: center;
-    height: 30px;
-    border-radius: 6px;
+    min-height: 34px;
+    border-radius: 8px;
+    cursor: pointer;
     color: var(--text);
     font-size: 13px;
     transition: background 150ms var(--ease);
+  }
+
+  .segmented label:hover {
+    background: var(--field);
   }
 
   .segmented input {
@@ -297,7 +304,7 @@
   .segmented label:has(input:checked) {
     background: var(--segment);
     box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
-    font-weight: 600;
+    font-weight: 750;
   }
 
   .segmented label:has(input:focus-visible) {
@@ -324,17 +331,23 @@
 
   .actions {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: 8px;
     margin-top: 6px;
   }
 
+  .actions :global(button:hover:enabled) {
+    filter: brightness(1.1);
+    box-shadow: inset 0 0 0 1px var(--border);
+  }
+
   .actions button {
-    height: 34px;
-    padding: 0 16px;
+    min-height: 36px;
+    padding: 5px 18px;
     border: none;
     border-radius: var(--radius-sm);
-    font-weight: 600;
+    font-weight: 750;
   }
 
   .primary {

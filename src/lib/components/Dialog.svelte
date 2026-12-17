@@ -62,11 +62,6 @@
     box-shadow: 0 24px 64px rgb(0 0 0 / 0.24);
   }
 
-  dialog::backdrop {
-    background: rgb(0 0 0 / 0.25);
-    backdrop-filter: blur(6px);
-  }
-
   form {
     display: grid;
     gap: 14px;
@@ -82,14 +77,20 @@
 
   .actions {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: 8px;
     margin-top: 6px;
   }
 
+  .actions :global(button:hover:enabled) {
+    filter: brightness(1.1);
+    box-shadow: inset 0 0 0 1px var(--border);
+  }
+
   .actions :global(button) {
-    height: 34px;
-    padding: 0 16px;
+    min-height: 36px;
+    padding: 5px 18px;
     border: none;
     border-radius: var(--radius-sm);
     background: var(--field);

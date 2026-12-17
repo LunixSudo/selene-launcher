@@ -457,14 +457,14 @@ mod tests {
     use super::*;
 
     /// Serves `response` to every connection, as a host that is blocked or broken would.
-    async fn serve(response: &'static str) -> String {
+    async fn serve(response: &'static [u8]) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 let mut request = [0; 1024];
                 let _ = stream.read(&mut request).await;
-                let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.write_all(response).await;
             }
         });
         format!("http://{address}/file.jar")
@@ -484,9 +484,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn validates_downloads_after_http_decompression() {
+        // Both HTTP bodies decode to "abc". Only the decoded size belongs to the file.
+        let brotli = b"HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: 7\r\n\r\n\
+                       \x0b\x01\x80abc\x03";
+        let gzip = b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 23\r\n\r\n\
+                     \x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x0a\x4b\x4c\x4a\x06\x00\
+                     \xc2\x41\x24\x35\x03\x00\x00\x00";
+        for response in [gzip.as_slice(), brotli.as_slice()] {
+            let url = serve(response).await;
+            let (result, path, _dir) = fetch_unchecked(url, 3).await;
+            result.unwrap();
+            assert!(is_valid(&path, ABC_SHA1).await);
+        }
+    }
+
+    #[tokio::test]
     async fn refuses_a_web_page_without_a_checksum() {
         let url = serve(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 13\r\n\r\n<html></html>",
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 13\r\n\r\n<html></html>",
         )
         .await;
         let (result, path, _dir) = fetch_unchecked(url, 0).await;
@@ -496,12 +512,12 @@ mod tests {
 
     #[tokio::test]
     async fn refuses_an_empty_or_short_file_without_a_checksum() {
-        let empty = serve("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").await;
+        let empty = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").await;
         let (result, path, _dir) = fetch_unchecked(empty, 0).await;
         assert!(matches!(result, Err(Error::NotTheFile { .. })));
         assert!(!path.exists());
 
-        let short = serve("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc").await;
+        let short = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc").await;
         let (result, _, _dir) = fetch_unchecked(short.clone(), 10).await;
         assert!(matches!(result, Err(Error::NotTheFile { .. })));
         let (result, path, _dir) = fetch_unchecked(short, 3).await;

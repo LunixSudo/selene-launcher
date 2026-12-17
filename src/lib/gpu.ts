@@ -1,6 +1,7 @@
-/** Graphics that struggle with live backgrounds and blur: old or built-in chips, or software. */
+const SOFTWARE = /swiftshader|basic render|llvmpipe|software/i;
+
+/** Graphics that struggle with live backgrounds and blur. */
 const WEAK = [
-  /swiftshader|basic render|llvmpipe|software/i,
   /\bGMA\b|Mobile Intel/i,
   /(?:^|[^U])HD Graphics\b/i,
   /GeForce (?:[2-9]\d{3}|[1-5]\d{2})M?\b/i,
@@ -11,6 +12,7 @@ const WEAK = [
 export interface Gpu {
   name: string;
   weak: boolean;
+  software: boolean;
 }
 
 let cached: Gpu | null | undefined;
@@ -32,9 +34,11 @@ function readGpu(): Gpu | null {
     if (typeof renderer !== "string" || !renderer) {
       return null;
     }
+    const software = SOFTWARE.test(renderer);
     return {
       name: tidy(renderer) || renderer,
-      weak: WEAK.some((pattern) => pattern.test(renderer)),
+      weak: software || WEAK.some((pattern) => pattern.test(renderer)),
+      software,
     };
   } catch {
     return null;

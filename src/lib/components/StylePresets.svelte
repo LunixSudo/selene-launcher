@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t } from "#lib/i18n/index.svelte.ts";
   import {
+    ACCENTS,
     BEAUTIFUL,
     currentLook,
     FAST,
@@ -52,20 +53,34 @@
 </script>
 
 <div class="presets">
-  <button type="button" class="preset" class:active={matchesLook(FAST)} onclick={() => apply(FAST)}>
+  <button type="button" class="preset" aria-pressed={matchesLook(FAST)} onclick={() => apply(FAST)}>
+    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11 2L3.5 11H9l-1 7 8.5-10H11z" /></svg>
     {t("welcome.fast")}
   </button>
   <button
     type="button"
-    class="preset beautiful"
-    class:active={matchesLook(BEAUTIFUL)}
+    class="preset"
+    aria-pressed={matchesLook(BEAUTIFUL)}
     onclick={() => apply(BEAUTIFUL)}
   >
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <path
+        d="M8 5c.8 4 2 5.2 6 6-4 .8-5.2 2-6 6-.8-4-2-5.2-6-6 4-.8 5.2-2 6-6ZM15 2v5m-2.5-2.5h5"
+      />
+    </svg>
     {t("welcome.beautiful")}
   </button>
   {#each settings.presets as preset, index (preset.name)}
-    <span class="preset own" class:active={matchesLook(preset.look)}>
-      <button type="button" class="apply" onclick={() => apply(preset.look)}>{preset.name}</button>
+    <span class="preset own">
+      <button
+        type="button"
+        class="apply"
+        aria-pressed={matchesLook(preset.look)}
+        onclick={() => apply(preset.look)}
+      >
+        <span class="color" style:background={ACCENTS[preset.look.accent]}></span>
+        <span class="name">{preset.name}</span>
+      </button>
       <button
         type="button"
         class="remove"
@@ -94,7 +109,8 @@
     </form>
   {:else}
     <button type="button" class="preset add" onclick={() => (naming = true)}>
-      + {t("settings.savePreset")}
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M10 4v12" /></svg>
+      {t("settings.savePreset")}
     </button>
   {/if}
 </div>
@@ -103,19 +119,28 @@
   .presets {
     display: flex;
     flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 8px;
+  }
+
+  @container (max-width: 825px) {
+    .presets {
+      justify-content: flex-start;
+    }
   }
 
   .preset {
     display: inline-flex;
     align-items: center;
-    height: 32px;
-    padding: 0 14px;
+    gap: 6px;
+    min-height: 34px;
+    max-width: 100%;
+    padding: 0 12px;
     border: 1px solid var(--border);
     border-radius: 999px;
     background: var(--field);
     font-size: 13px;
-    font-weight: 600;
+    font-weight: 750;
     transition:
       background 150ms var(--ease),
       border-color 150ms var(--ease);
@@ -131,23 +156,39 @@
     border-color: var(--accent);
   }
 
-  .preset.active {
+  .preset.active,
+  .preset[aria-pressed="true"],
+  .own:has([aria-pressed="true"]) {
     border-color: transparent;
     background: var(--accent);
     color: var(--accent-text);
   }
 
-  .beautiful:not(.active) {
-    background:
-      linear-gradient(var(--surface-solid), var(--surface-solid)) padding-box,
-      linear-gradient(120deg, #34e0d2, var(--accent), #ff4fd8) border-box;
-    border-color: transparent;
-  }
-
   .add {
     border-style: dashed;
     background: transparent;
-    color: var(--text-muted);
+    color: var(--text-2);
+  }
+
+  .apply {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+
+  .color {
+    width: 12px;
+    height: 12px;
+    flex: none;
+    border: 1px solid var(--edge-top);
+    border-radius: 50%;
+  }
+
+  .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .own button {
@@ -160,6 +201,7 @@
 
   .remove {
     display: grid;
+    flex: none;
     place-items: center;
     width: 22px;
     height: 22px;
@@ -172,13 +214,20 @@
     opacity: 1;
   }
 
-  .remove svg {
-    width: 12px;
-    height: 12px;
+  svg {
+    width: 16px;
+    height: 16px;
+    flex: none;
     fill: none;
     stroke: currentColor;
     stroke-width: 1.8;
     stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .remove svg {
+    width: 13px;
+    height: 13px;
   }
 
   .naming {
@@ -188,7 +237,7 @@
 
   .naming input {
     width: 170px;
-    height: 32px;
+    height: 34px;
     padding: 0 12px;
     border: 1px solid var(--border);
     border-radius: 999px;

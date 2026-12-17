@@ -7,6 +7,7 @@
   import { CatalogActions, IRIS } from "#lib/state/catalog-actions.svelte.ts";
   import { CatalogSearch, projectKey } from "#lib/state/catalog-search.svelte.ts";
   import type { DataPackWorlds } from "#lib/state/data-pack-worlds.svelte.ts";
+  import CatalogResult from "./CatalogResult.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import InstallPreviewDialog from "./InstallPreviewDialog.svelte";
   import ProjectDialog from "./ProjectDialog.svelte";
@@ -91,6 +92,7 @@
     type="search"
     data-search
     bind:value={search.query}
+    aria-label={t("catalog.search")}
     placeholder={t("catalog.search")}
   >
   <Segmented
@@ -134,7 +136,7 @@
     <p>{t("content.needIris")}</p>
     <button
       type="button"
-      class="add"
+      class="pill-button primary"
       disabled={!actions.canChange}
       onclick={() => actions.requestInstall(IRIS, "mod")}
     >
@@ -159,34 +161,17 @@
 {/if}
 
 {#if !search.loading && search.hits.length === 0 && !error}
-  <p class="muted center">{t("instance.nothingFound")}</p>
+  <p class="center">{t("instance.nothingFound")}</p>
 {/if}
 
-<ul>
+<ul class="catalog-results">
   {#each search.hits as hit (projectKey(hit))}
     {@const status = actions.status(hit)}
-    <li>
-      {#if hit.iconUrl}
-        <img src={hit.iconUrl} alt="" loading="lazy">
-      {:else}
-        <span class="icon-placeholder" aria-hidden="true"></span>
-      {/if}
-      <div class="info">
-        <span class="title">
-          <button type="button" class="link name" onclick={() => showProject(hit)}>
-            {hit.title}
-          </button>
-          <span class="muted">· {hit.author}</span>
-        </span>
-        <span class="description">{hit.description}</span>
-        <span class="muted">
-          {t("instance.downloads", { count: numberFormat.format(hit.downloads) })}
-          ·
-          <button type="button" class="link source" onclick={() => openUrl(hit.pageUrl)}>
-            {t("instance.openPage")}
-          </button>
-        </span>
-      </div>
+    <CatalogResult
+      {hit}
+      downloads={numberFormat.format(hit.downloads)}
+      onshow={() => showProject(hit)}
+    >
       <button
         type="button"
         class={["add", { done: status === "done" }]}
@@ -207,7 +192,7 @@
           {t("instance.add")}
         {/if}
       </button>
-    </li>
+    </CatalogResult>
   {/each}
 </ul>
 
@@ -271,7 +256,7 @@
   }
 
   .filter {
-    width: 220px;
+    width: min(220px, calc(50% - 4px));
   }
 
   .iris {
@@ -285,100 +270,26 @@
     margin: 0;
   }
 
-  .link.name {
-    color: var(--text);
-    font-weight: 600;
-  }
-
-  .link.name:hover {
-    color: var(--accent);
-    text-decoration: none;
-  }
-
   .search {
     flex: 1;
     min-width: 0;
-    height: 38px;
+    height: 40px;
     padding: 0 14px;
     border: 1px solid var(--border);
-    border-radius: 999px;
-    background: var(--surface);
+    border-radius: var(--radius-md);
+    background: var(--panel-bg);
     color: var(--text);
     font: inherit;
   }
 
-  ul {
-    display: grid;
-    gap: 6px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  li {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 10px 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--surface);
-  }
-
-  img,
-  .icon-placeholder {
-    flex: none;
-    width: 48px;
-    height: 48px;
-    border-radius: 12px;
-    background: var(--field);
-  }
-
-  .info {
-    display: grid;
-    flex: 1;
-    gap: 2px;
-    min-width: 0;
-  }
-
-  .title {
-    font-weight: 600;
-  }
-
-  .description {
-    display: -webkit-box;
-    overflow: hidden;
-    font-size: 13px;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-  }
-
-  .muted {
+  .search::placeholder {
     color: var(--text-muted);
-    font-size: 12px;
-    font-weight: 400;
   }
 
   .center {
+    color: var(--text-muted);
     padding: 32px 0;
     text-align: center;
-  }
-
-  .add {
-    flex: none;
-    min-width: 96px;
-    height: 32px;
-    padding: 0 14px;
-    border: none;
-    border-radius: 999px;
-    background: var(--accent);
-    color: var(--accent-text);
-    font-weight: 600;
-  }
-
-  .add:disabled {
-    opacity: 0.7;
   }
 
   .add.done {
@@ -390,17 +301,17 @@
       color 150ms var(--ease);
   }
 
-  .add.done:hover {
+  .add.done:hover:enabled {
     background: color-mix(in srgb, var(--danger) 16%, transparent);
-    color: var(--danger);
+    color: var(--danger-text);
   }
 
   .remove-label,
-  .add.done:hover .installed-label {
+  .add.done:hover:enabled .installed-label {
     display: none;
   }
 
-  .add.done:hover .remove-label {
+  .add.done:hover:enabled .remove-label {
     display: inline;
   }
 
@@ -413,7 +324,7 @@
   }
 
   .error {
-    color: var(--danger);
+    color: var(--danger-text);
   }
 
   .manual {
@@ -432,16 +343,12 @@
     padding: 0;
     border: none;
     background: none;
-    color: var(--accent);
+    color: var(--accent-fg);
     font: inherit;
     cursor: pointer;
   }
 
   .link:hover {
     text-decoration: underline;
-  }
-
-  .source {
-    font-size: 12px;
   }
 </style>

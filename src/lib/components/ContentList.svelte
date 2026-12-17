@@ -4,7 +4,6 @@
   import { t } from "#lib/i18n/index.svelte.ts";
   import { UI_ICONS } from "#lib/icons.ts";
   import { notify } from "#lib/notify.ts";
-  import { settle } from "#lib/settle.ts";
   import { InstalledContent } from "#lib/state/installed-content.svelte.ts";
   import { library } from "#lib/state/instances.svelte.ts";
   import { Optifine } from "#lib/state/optifine.svelte.ts";
@@ -210,7 +209,7 @@
     <p>{t("content.emptyHint")}</p>
   </div>
 {:else if files}
-  <ul class="rows" {@attach settle}>
+  <ul class="rows">
     {#each files as file (file.fileName)}
       {@const update = updates?.find((entry) => entry.fileName === file.fileName)}
       <li class={["row-item", { disabled: !file.enabled }]}>

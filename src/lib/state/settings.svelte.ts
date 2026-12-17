@@ -1,4 +1,5 @@
 import { Effect, getCurrentWindow } from "@tauri-apps/api/window";
+import { prefersReducedMotion } from "svelte/motion";
 import { SHADER_BACKDROPS, type ShaderBackdrop } from "#lib/backdrops.ts";
 
 export type Theme = "system" | "light" | "dark";
@@ -8,7 +9,7 @@ export type Font = "rounded" | "pixel" | "system";
 export type AfterLaunch = "keep" | "minimize" | "close";
 export type SortOrder = "lastPlayed" | "name" | "playTime" | "created";
 export type InstanceView = "grid" | "list";
-export type Backdrop = "none" | "stars" | ShaderBackdrop;
+export type Backdrop = "none" | ShaderBackdrop;
 /** An instance's own background: the launcher's, its cover, or any of the animated ones. */
 export type InstanceBackdrop = "app" | "cover" | Exclude<Backdrop, "none">;
 export type SkinAnimation = "idle" | "walk" | "run" | "fly" | "wave";
@@ -19,13 +20,8 @@ export const FONTS: Font[] = ["rounded", "pixel", "system"];
 export const AFTER_LAUNCH: AfterLaunch[] = ["keep", "minimize", "close"];
 export const SORT_ORDERS: SortOrder[] = ["lastPlayed", "name", "playTime", "created"];
 export const INSTANCE_VIEWS: InstanceView[] = ["grid", "list"];
-export const BACKDROPS: Backdrop[] = ["none", "stars", ...SHADER_BACKDROPS];
-export const INSTANCE_BACKDROPS: InstanceBackdrop[] = [
-  "app",
-  "cover",
-  "stars",
-  ...SHADER_BACKDROPS,
-];
+export const BACKDROPS: Backdrop[] = ["none", ...SHADER_BACKDROPS];
+export const INSTANCE_BACKDROPS: InstanceBackdrop[] = ["app", "cover", ...SHADER_BACKDROPS];
 export const SKIN_ANIMATIONS: SkinAnimation[] = ["idle", "walk", "run", "fly", "wave"];
 export const ACCENTS: Record<Accent, string> = {
   violet: "#6b5bff",
@@ -212,13 +208,22 @@ export async function listenToWindowTheme() {
   return unlisten;
 }
 
+export function motionEnabled(): boolean {
+  return settings.motion && !prefersReducedMotion.current;
+}
+
+export function currentTheme(): Theme {
+  return settings.theme === "system" ? (windowTheme ?? "system") : settings.theme;
+}
+
 // Call from an effect so it reruns whenever a setting changes.
 export function applySettings(appearanceOnly = false) {
   const root = document.documentElement;
-  root.dataset.theme = settings.theme === "system" ? (windowTheme ?? "system") : settings.theme;
-  root.dataset.style = settings.style;
+  const theme = currentTheme();
+  if (root.dataset.theme !== theme) root.dataset.theme = theme;
+  if (root.dataset.style !== settings.style) root.dataset.style = settings.style;
   root.dataset.font = settings.font;
-  root.dataset.motion = settings.motion ? "on" : "off";
+  root.dataset.motion = motionEnabled() ? "on" : "off";
   root.dataset.scrollFade = settings.scrollFade ? "on" : "off";
   root.style.setProperty("--accent", ACCENTS[settings.accent]);
 

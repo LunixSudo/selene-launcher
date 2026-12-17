@@ -242,6 +242,19 @@
   }
 </script>
 
+{#snippet libraryPreview(pretty: boolean)}
+  <span class="preview" class:pretty aria-hidden="true">
+    <span class="preview-title">{t("instances.title")}</span>
+    <span class="last-game">
+      <span class="launch">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 2v8l7-4z" /></svg>
+        {t("instances.play")}
+      </span>
+    </span>
+    <span class="next-game"></span>
+  </span>
+{/snippet}
+
 {#snippet arrow()}
   <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
 {/snippet}
@@ -277,12 +290,7 @@
     <p class="lead">{t("welcome.lead")}</p>
     <div class="looks">
       <button type="button" class="look" aria-pressed={beautiful} onclick={() => chooseLook(true)}>
-        <span class="preview pretty" aria-hidden="true">
-          <span class="bar"></span>
-          {#each { length: 6 } as _, index (index)}
-            <span class="tile"></span>
-          {/each}
-        </span>
+        {@render libraryPreview(true)}
         <span class="tick">{@render check()}</span>
         <strong>{t("welcome.beautiful")}</strong>
         <span class="hint">{t("welcome.beautifulHint")}</span>
@@ -296,12 +304,7 @@
         aria-pressed={!beautiful}
         onclick={() => chooseLook(false)}
       >
-        <span class="preview plain" aria-hidden="true">
-          <span class="bar"></span>
-          {#each { length: 6 } as _, index (index)}
-            <span class="tile"></span>
-          {/each}
-        </span>
+        {@render libraryPreview(false)}
         <span class="tick">{@render check()}</span>
         <strong>{t("welcome.fast")}</strong>
         <span class="hint">{t("welcome.fastHint")}</span>
@@ -542,7 +545,7 @@
     max-height: calc(100vh - var(--titlebar-height) - 32px);
     margin: auto;
     padding-bottom: 28px;
-    border-radius: 32px;
+    border-radius: 24px;
   }
 
   :global(:root[data-style="solid"]) dialog {
@@ -551,7 +554,7 @@
 
   dialog::backdrop {
     background: color-mix(in srgb, var(--background) 45%, transparent);
-    backdrop-filter: blur(18px);
+    backdrop-filter: blur(8px);
   }
 
   svg {
@@ -697,7 +700,7 @@
   .look {
     gap: 12px;
     padding: 12px 12px 18px;
-    border-radius: 26px;
+    border-radius: var(--radius-lg);
   }
 
   .look:hover,
@@ -709,7 +712,7 @@
   .pick[aria-pressed="true"] {
     box-shadow:
       inset 0 0 0 2px var(--accent),
-      0 14px 34px -14px color-mix(in srgb, var(--accent) 70%, transparent);
+      0 6px 16px -10px color-mix(in srgb, var(--accent) 42%, transparent);
   }
 
   .look strong,
@@ -792,60 +795,66 @@
   }
 
   .preview {
-    position: relative;
     display: grid;
     flex: none;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-template-rows: 12px;
-    grid-auto-rows: 58px;
-    align-content: start;
+    grid-template-columns: 2fr 1fr;
+    grid-template-rows: 20px 1fr;
     gap: 8px;
     width: 100%;
-    height: 150px;
-    padding: 26px 26px 0;
-    overflow: hidden;
-    border-radius: 18px;
+    height: 146px;
+    padding: 14px 16px;
+    border-radius: var(--radius-md);
+    background: var(--background);
   }
 
   .pretty {
     background:
-      radial-gradient(
-        circle at 30% 0%,
-        color-mix(in srgb, var(--accent) 70%, transparent),
-        transparent 55%
-      ),
-      radial-gradient(circle at 80% 40%, rgb(52 200 190 / 0.45), transparent 50%),
-      radial-gradient(1px 1px at 20% 60%, #ffffff, transparent),
-      radial-gradient(1px 1px at 70% 20%, #ffffff, transparent),
-      radial-gradient(1.5px 1.5px at 85% 75%, #ffffff, transparent),
-      radial-gradient(1px 1px at 45% 85%, #ffffff, transparent), #15122c;
+      radial-gradient(ellipse at 28% 0%, #534891, transparent 62%),
+      radial-gradient(ellipse at 88% 55%, #215161, transparent 53%), #17142e;
+    color: #ffffff;
   }
 
-  .plain {
-    background: var(--surface-solid);
-  }
-
-  .bar {
+  .preview-title {
     grid-column: 1 / -1;
-    width: 40%;
-    border-radius: 999px;
-    background: rgb(255 255 255 / 0.8);
+    font-family: var(--font-display);
+    font-size: 15px;
+    font-weight: var(--display-weight);
   }
 
-  .plain .bar {
-    background: var(--text-muted);
-    opacity: 0.6;
+  .last-game,
+  .next-game {
+    display: flex;
+    align-items: flex-end;
+    padding: 8px;
+    border-radius: 9px;
+    background:
+      linear-gradient(transparent 30%, rgb(10 8 26 / 0.72)),
+      url("/covers/moonlit.png") center / cover;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.15);
+    image-rendering: pixelated;
   }
 
-  .preview .tile {
-    border-radius: 12px;
-    background: rgb(255 255 255 / 0.06);
-    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+  .next-game {
+    background: url("/covers/plains.png") center / cover;
   }
 
-  .plain .tile {
-    background: var(--field);
-    box-shadow: inset 0 0 0 1px var(--border);
+  .launch {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 10px;
+    border-radius: 7px;
+    background: var(--accent);
+    color: var(--accent-text);
+    font-size: 10px;
+    font-weight: 800;
+  }
+
+  .launch svg {
+    width: 10px;
+    height: 10px;
+    fill: currentColor;
+    stroke: none;
   }
 
   .cover {
@@ -1185,8 +1194,8 @@
     }
 
     .preview {
-      height: 105px;
-      padding-top: 18px;
+      height: 108px;
+      padding: 10px 12px;
     }
   }
 </style>

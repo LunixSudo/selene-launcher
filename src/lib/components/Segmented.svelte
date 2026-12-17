@@ -1,4 +1,8 @@
 <script lang="ts" generics="T extends string">
+  import { selectionMotion } from "#lib/selection-motion.ts";
+
+  const slide = selectionMotion();
+
   let {
     value = $bindable(),
     options,
@@ -11,6 +15,11 @@
   {#each options as option (option.value)}
     <label>
       <input type="radio" {name} value={option.value} bind:group={value}>
+      <span
+        class="selection-mark"
+        aria-hidden="true"
+        {@attach slide(value === option.value)}
+      ></span>
       <span>{option.label}</span>
     </label>
   {/each}
@@ -19,11 +28,12 @@
 <style>
   .segmented {
     display: flex;
+    isolation: isolate;
     flex: none;
     gap: 2px;
     padding: 4px;
-    border-radius: 999px;
-    background: var(--surface);
+    border-radius: var(--radius-md);
+    background: var(--panel-bg);
     box-shadow:
       inset 0 1px 0 var(--edge-top),
       inset 0 0 0 1px var(--border);
@@ -31,18 +41,17 @@
   }
 
   label {
+    position: relative;
     display: grid;
     place-items: center;
     min-height: 32px;
     padding: 0 14px;
-    border-radius: 999px;
+    border-radius: var(--radius-sm);
     color: var(--text-2);
     font-size: 13.5px;
     font-weight: 700;
     cursor: pointer;
-    transition:
-      background 150ms var(--ease),
-      color 150ms var(--ease);
+    transition: color 150ms var(--ease);
   }
 
   label:hover {
@@ -51,14 +60,20 @@
 
   input {
     position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
     opacity: 0;
     pointer-events: none;
   }
 
   label:has(input:checked) {
-    background: var(--accent);
-    box-shadow: 0 6px 14px -8px color-mix(in srgb, var(--accent) 80%, transparent);
-    color: var(--accent-text);
+    color: var(--accent-fg);
+  }
+
+  label:has(input:checked) .selection-mark {
+    visibility: visible;
   }
 
   label:has(input:focus-visible) {

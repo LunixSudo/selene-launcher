@@ -318,7 +318,12 @@ export const tr: Messages = {
     backdropHint:
       "Pencerenin arkasında hareketli bir arka plan. Güzel ama ekran kartını biraz yorar.",
     motion: "Akıcı animasyonlar",
-    motionHint: "Sayfa geçişleri, yumuşak pencereler ve Oyna düğmesinde bir parıltı.",
+    previewBackdrop: "Önizle",
+    previousBackdrop: "Önceki arka plan",
+    nextBackdrop: "Sonraki arka plan",
+    useBackdrop: "Seç",
+    motionHint:
+      "Düğme, sekme ve pencere geçişlerini canlandırır. Kapatıldığında canlı arka plan da durur.",
     clickSound: "Tıklama sesi",
     clickSoundHint: "Bir düğmeye bastığında hafif bir tık sesi.",
     uninstall: "Selene Launcher'ı kaldır",
@@ -669,6 +674,10 @@ export const tr: Messages = {
     aurora: "Kutup ışıkları",
     liquid: "Sıvı cam",
     bokeh: "Işıklar",
+    eclipse: "Tutulma",
+    peaks: "Dağ geçidi",
+    tide: "Gelgit",
+    dunes: "Kumullar",
     waves: "Dalgalar",
   },
   welcome: {
