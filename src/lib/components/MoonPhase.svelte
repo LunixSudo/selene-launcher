@@ -12,7 +12,7 @@
 
 <svg class="moon" viewBox="0 0 24 24" aria-hidden="true">
   <circle cx="12" cy="12" r="8" />
-  <path d={path} />
+  <rect width="24" height="24" style:clip-path={`path('${path}')`} />
 </svg>
 
 <style>
@@ -27,8 +27,8 @@
     opacity: 0.28;
   }
 
-  path {
+  rect {
     fill: currentColor;
-    transition: d 300ms var(--ease);
+    transition: clip-path 200ms var(--ease);
   }
 </style>

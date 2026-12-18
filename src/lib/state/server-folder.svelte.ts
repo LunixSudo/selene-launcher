@@ -13,19 +13,18 @@ function withDrafts(entries: Entry[], folder: string, drafts: Iterable<string>) 
     if (parentFolder(draft) !== folder) continue;
     const name = draft.slice(draft.lastIndexOf("/") + 1);
     names ??= new Set(entries.map((entry) => entry.name));
-    if (!names.has(name)) added.push({ name, directory: false });
+    if (!names.has(name)) added.push({ name, directory: false, editable: true });
   }
   return added.length ? [...entries, ...added].sort(byName) : entries;
 }
 
-export function serverFolder(getWorkspace: () => ServerWorkspace, getPath: () => string | null) {
+export function serverFolder(getWorkspace: () => ServerWorkspace, getPath: () => string) {
   let loaded = $state.raw<{ path: string; entries: Entry[] }>();
   let loading = $state(false);
   let error = $state("");
   let retry = $state(0);
   const items = $derived.by(() => {
     const path = getPath();
-    if (path === null) return [];
     // Повторное чтение той же папки сохраняет раскрытые ветки до ответа.
     const entries = loaded?.path === path ? loaded.entries : [];
     return withDrafts(entries, path, getWorkspace().session.drafts.keys());
@@ -33,7 +32,6 @@ export function serverFolder(getWorkspace: () => ServerWorkspace, getPath: () =>
 
   $effect(() => {
     const path = getPath();
-    if (path === null) return;
     const workspace = getWorkspace();
     void workspace.revision;
     void retry;

@@ -5,19 +5,26 @@
 ```sh
 pnpm lint
 pnpm check
+pnpm audit --audit-level low
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-CI runs the same commands on Windows and Linux, and three more checks:
+CI tests Rust on Windows and Linux. It also runs the frontend tests and build, audits the
+entire npm lockfile, and checks the following before packaging the launcher.
 
 - `cargo deny check` (rules in `deny.toml`): known vulnerabilities, licenses that cannot be
   combined with the GPL, and crates from anywhere but crates.io. Run it after touching
   `Cargo.toml`; `cargo install cargo-deny --locked` installs it.
 - [zizmor](https://docs.zizmor.sh/) on the workflows in `.github`.
-- A dependency review on pull requests, which fails when a change brings in a library with
-  a known vulnerability.
+- Dependency review compares the base and head of a pull request or the full range of a
+  push. Manual runs and new refs compare against the first parent when one exists. The
+  full npm and Cargo checks also run on an initial commit. Vulnerabilities at low severity
+  or higher block the build, including those in development tools.
+
+The required `ok` check passes only when every CI job succeeds. A manual Build runs CI
+on the selected revision before creating the Windows and Linux packages.
 
 The Rust version is pinned in `rust-toolchain.toml` and the Node.js version in
 `.node-version`, so CI and your machine use the same ones; rustup installs the pinned

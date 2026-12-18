@@ -1,5 +1,3 @@
-import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   api,
   type CommandError,
@@ -7,8 +5,6 @@ import {
   type ContentStage,
   type CrashReport,
   type DiscordPresence,
-  type GameExited,
-  type GameLog,
   type ImportResult,
   type Instance,
   isCommandError,
@@ -62,7 +58,7 @@ export function loadInstances(): Promise<void> {
   return listing;
 }
 
-function refreshInstances() {
+export function refreshInstances() {
   listChanged = true;
   return loadInstances();
 }
@@ -215,6 +211,26 @@ export function isPreparing(id: string): boolean {
   return preparing.has(id);
 }
 
+const pendingUpdate: ContentTask = { stage: "updating", filesDone: 0, filesTotal: 0, percent: 0 };
+
+function downloadFor(id: string) {
+  const task = library.tasks[id];
+  if (task) return task;
+  if (library.updatingPacks[id]) return pendingUpdate;
+  const launch = library.launches[id];
+  return launch?.status === "preparing" ? launch : null;
+}
+
+// Keep the membership of the queue independent of its changing file counts and percentages.
+const downloading = $derived(library.instances.filter(({ id }) => downloadFor(id)));
+
+export function downloadItems() {
+  return downloading.flatMap((instance) => {
+    const busy = activity(instance.id);
+    return busy ? [{ instance, busy }] : [];
+  });
+}
+
 /**
  * What the instance's Play button says while something downloads, and how far it got. A
  * download of its own leaves Play pressable, since a start takes it over at full speed.
@@ -222,37 +238,26 @@ export function isPreparing(id: string): boolean {
 export function activity(
   id: string,
 ): { label: string; percent: number; background: boolean } | null {
-  const task = library.tasks[id];
-  if (task) {
+  const task = downloadFor(id);
+  if (!task) return null;
+  if ("filesTotal" in task) {
     const label =
       task.filesTotal > 0
         ? t(`launch.${task.stage}Count`, { done: task.filesDone, total: task.filesTotal })
         : t(`launch.${task.stage}`);
     return { label, percent: task.percent, background: false };
   }
-  if (library.updatingPacks[id]) {
-    return { label: t("launch.updating"), percent: 0, background: false };
+  const { stage, percent } = task;
+  if (preparing.has(id) && !starting.has(id)) {
+    const label = percent > 0 ? `${t("instances.play")} · ${percent}%` : t("instances.play");
+    return { label, percent, background: true };
   }
-  const launch = library.launches[id];
-  if (launch?.status === "preparing") {
-    if (preparing.has(id) && !starting.has(id)) {
-      const label =
-        launch.percent > 0 ? `${t("instances.play")} · ${launch.percent}%` : t("instances.play");
-      return { label, percent: launch.percent, background: true };
-    }
-    // A stage that has not moved yet is usually checking files already in place, so a bare
-    // 0% would look stuck. The background download before any start is not a start either.
-    let label: string;
-    if (launch.stage === "mods") {
-      label = t("launch.mods");
-    } else if (launch.stage && launch.percent > 0) {
-      label = t(`launch.${launch.stage}`, { percent: launch.percent });
-    } else {
-      label = t(starting.has(id) ? "launch.starting" : "launch.preparing");
-    }
-    return { label, percent: launch.percent, background: false };
-  }
-  return null;
+  // Checking files already on disk can take a while without moving the progress bar.
+  let label: string;
+  if (stage === "mods") label = t("launch.mods");
+  else if (stage && percent > 0) label = t(`launch.${stage}`, { percent });
+  else label = t(starting.has(id) ? "launch.starting" : "launch.preparing");
+  return { label, percent, background: false };
 }
 
 export function importPack(path: string): Promise<Instance | null> {
@@ -298,6 +303,14 @@ async function runImport(task: () => Promise<ImportResult>): Promise<Instance | 
     // Reread from disk: the list on screen may have been loaded while the import was running.
     await refreshInstances();
   }
+}
+
+export function patchInstance(
+  id: string,
+  changes: Partial<Pick<Instance, "autoJavaArgs" | "javaArgs" | "javaPath" | "maxMemoryMb">>,
+) {
+  const instance = library.instances.find((item) => item.id === id);
+  if (instance) replaceInstance({ ...instance, ...changes });
 }
 
 export function replaceInstance(updated: Instance) {
@@ -373,7 +386,7 @@ export async function cancelStart(id: string) {
   await api.cancelLaunch(id);
 }
 
-function instanceName(id: string) {
+export function instanceName(id: string) {
   return library.instances.find((instance) => instance.id === id)?.name ?? id;
 }
 
@@ -399,8 +412,9 @@ export async function stop(id: string) {
 /** What Discord shows under the launcher's name: the running instance, or nothing much. */
 export function discordPresence(): DiscordPresence {
   for (const [id, launch] of Object.entries(library.launches)) {
+    if (launch.status !== "running") continue;
     const instance = library.instances.find((instance) => instance.id === id);
-    if (launch.status === "running" && instance) {
+    if (instance) {
       const loader = instance.loader ? ` · ${LOADER_NAMES[instance.loader.loader]}` : "";
       return {
         details: instance.name,
@@ -412,101 +426,46 @@ export function discordPresence(): DiscordPresence {
   return { details: t("discord.idle"), state: null, startedAt: null };
 }
 
-const logListeners = new Set<(log: GameLog) => void>();
-
-/** Calls `listener` with each batch of lines a running game prints. Returns a function that unsubscribes. */
-export function onGameLog(listener: (log: GameLog) => void): () => void {
-  logListeners.add(listener);
-  return () => logListeners.delete(listener);
+export function registerImport(instance: Instance) {
+  const { id } = instance;
+  if (!library.instances.some((entry) => entry.id === id)) {
+    listChanged = true;
+    library.instances = [instance, ...library.instances];
+  }
+  library.tasks[id] ??= { stage: "importing", filesDone: 0, filesTotal: 0, percent: 0 };
 }
 
-/** Opens the instance page, where the crash notice says what went wrong. */
-function showCrash(id: string, crash: CrashReport) {
-  library.crashes[id] = crash;
-  void goto(`/instance/${id}`);
+function percent({ bytesDone, bytesTotal }: LaunchProgress | ContentProgress) {
+  if (bytesTotal <= 0) return 0;
+  return Math.min(100, Math.floor((bytesDone * 100) / bytesTotal));
 }
 
-/** Subscribes to game events from the backend. Returns a function that unsubscribes. */
-export async function listenToGames(): Promise<() => void> {
-  const unlisteners = await Promise.all([
-    listen<LaunchProgress>("launch-progress", ({ payload }) => {
-      if (!starting.has(payload.instanceId) && !preparing.has(payload.instanceId)) return;
-      if (library.launches[payload.instanceId]?.status === "running") return;
-      library.launches[payload.instanceId] = {
-        status: "preparing",
-        stage: payload.stage,
-        percent: Math.floor((payload.bytesDone / Math.max(payload.bytesTotal, 1)) * 100),
-      };
-    }),
-    listen<Instance>("instance-importing", ({ payload }) => {
-      if (!library.instances.some((instance) => instance.id === payload.id)) {
-        listChanged = true;
-        library.instances = [payload, ...library.instances];
-      }
-      library.tasks[payload.id] ??= { stage: "importing", filesDone: 0, filesTotal: 0, percent: 0 };
-    }),
-    listen<ContentProgress>("content-progress", ({ payload }) => {
-      if (payload.stage === null) {
-        delete library.tasks[payload.instanceId];
-        return;
-      }
-      library.tasks[payload.instanceId] = {
-        stage: payload.stage,
-        filesDone: payload.filesDone,
-        filesTotal: payload.filesTotal,
-        percent: Math.floor((payload.bytesDone / Math.max(payload.bytesTotal, 1)) * 100),
-      };
-    }),
-    listen<string>("game-started", ({ payload }) => {
-      library.launches[payload] = { status: "running", since: Date.now() };
-      const name = instanceName(payload);
-      void notify(t("notify.gameReady", { name }), t("notify.gameReadyBody"));
-      void refreshInstances();
-      const appWindow = getCurrentWindow();
-      if (settings.afterLaunch === "minimize") {
-        void appWindow.minimize();
-      } else if (settings.afterLaunch === "close") {
-        void appWindow.close();
-      }
-    }),
-    listen<string>("launch-request", ({ payload }) => {
-      void play(payload);
-    }),
-    listen<GameLog>("game-log", ({ payload }) => {
-      for (const listener of logListeners) {
-        listener(payload);
-      }
-    }),
-    listen<GameExited>("game-exited", ({ payload }) => {
-      delete library.launches[payload.instanceId];
-      if (payload.crash) {
-        showCrash(payload.instanceId, payload.crash);
-      }
-      void refreshInstances();
-      if (settings.afterLaunch === "minimize" && settings.restoreAfterGame) {
-        const appWindow = getCurrentWindow();
-        void appWindow.unminimize().then(() => appWindow.setFocus());
-      }
-    }),
-  ]);
-  // The launcher opens again after a crash it closed for; it goes straight to the instance.
-  for (const [id, crash] of Object.entries(await api.takeMissedCrashes())) {
-    showCrash(id, crash);
+export function reportLaunch(progress: LaunchProgress) {
+  const { instanceId: id, stage } = progress;
+  if (!starting.has(id) && !preparing.has(id)) return;
+  const launch = library.launches[id];
+  if (launch?.status === "running") return;
+  if (launch?.status === "preparing") {
+    launch.stage = stage;
+    launch.percent = percent(progress);
+  } else {
+    library.launches[id] = { status: "preparing", stage, percent: percent(progress) };
   }
-  for (const { id, stopping } of await api.runningGames()) {
-    library.launches[id] ??= { status: "running", since: Date.now(), stopping };
+}
+
+export function reportContent(progress: ContentProgress) {
+  const { instanceId: id, stage, filesDone, filesTotal } = progress;
+  if (stage === null) {
+    delete library.tasks[id];
+    return;
   }
-  const requested = await api.takeStartupLaunch();
-  if (requested) {
-    void play(requested);
+  const task = library.tasks[id];
+  if (task) {
+    task.stage = stage;
+    task.filesDone = filesDone;
+    task.filesTotal = filesTotal;
+    task.percent = percent(progress);
+  } else {
+    library.tasks[id] = { stage, filesDone, filesTotal, percent: percent(progress) };
   }
-  // Offline there simply is nothing to fetch yet.
-  void api.prefetchJava().catch(() => {});
-  // Downloads cut short last time go on quietly; complete instances only get their sizes checked.
-  void prepareAll();
-  return () => {
-    for (const unlisten of unlisteners) {
-      unlisten();
-    }
-  };
 }

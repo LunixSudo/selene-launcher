@@ -33,7 +33,6 @@
   import { tooltip } from "#lib/tooltip.ts";
 
   const REPOSITORY_URL = "https://github.com/LunixSudo/selene-launcher/blob/main";
-  const PARALLEL = ["auto", "2", "4", "8", "16"];
   const SPEEDS_MB = ["unlimited", "1", "2", "5", "10", "25"];
 
   let language = $state(locale());
@@ -53,12 +52,6 @@
 
   const DEFAULT_SIZE = { width: 1280, height: 720 };
 
-  const parallelOptions = $derived(
-    PARALLEL.map((value) => ({
-      value,
-      label: value === "auto" ? t("settings.auto") : value,
-    })),
-  );
   /** Languages the game ships, by its own codes. */
   const GAME_LANGUAGES = [
     "en_us",
@@ -153,501 +146,502 @@
     <p role="status">{t("instance.loadingMore")}</p>
   {/if}
 
-  <div class="content" inert={launcher.transferring} {@attach scrollFade}>
-    {#if section === "appearance"}
-      <section class="panel">
-        <h2 class="sr-only">{t("settings.appearance")}</h2>
+  {#key section}
+    <div class="content" inert={launcher.transferring} {@attach scrollFade}>
+      {#if section === "appearance"}
+        <section class="panel">
+          <h2 class="sr-only">{t("settings.appearance")}</h2>
 
-        <div class="row presets">
-          <div>
-            <h3>{t("settings.presets")}</h3>
-            <p>{t("settings.presetsHint")}</p>
+          <div class="row presets">
+            <div>
+              <h3>{t("settings.presets")}</h3>
+              <p>{t("settings.presetsHint")}</p>
+            </div>
+            <StylePresets />
           </div>
-          <StylePresets />
-        </div>
 
-        <div class="row colors">
-          <div class="choice">
-            <h3>{t("settings.theme")}</h3>
-            <Segmented
-              bind:value={settings.theme}
-              options={themes}
-              name="theme"
-              label={t("settings.theme")}
-            />
+          <div class="row colors">
+            <div class="choice">
+              <h3>{t("settings.theme")}</h3>
+              <Segmented
+                bind:value={settings.theme}
+                options={themes}
+                name="theme"
+                label={t("settings.theme")}
+              />
+            </div>
+            <div class="choice">
+              <h3>{t("settings.accent")}</h3>
+              <div class="accents" role="radiogroup" aria-label={t("settings.accent")}>
+                {#each Object.entries(ACCENTS) as [name, color] (name)}
+                  <label class="accent" style:--swatch={color}>
+                    <input
+                      type="radio"
+                      name="accent"
+                      value={name}
+                      bind:group={settings.accent}
+                      aria-label={t(`settings.accents.${name as Accent}`)}
+                      {@attach tooltip(t(`settings.accents.${name as Accent}`))}
+                    >
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8l3.5 3.5L13 5" /></svg>
+                  </label>
+                {/each}
+              </div>
+            </div>
           </div>
-          <div class="choice">
-            <h3>{t("settings.accent")}</h3>
-            <div class="accents" role="radiogroup" aria-label={t("settings.accent")}>
-              {#each Object.entries(ACCENTS) as [name, color] (name)}
-                <label class="accent" style:--swatch={color}>
-                  <input
-                    type="radio"
-                    name="accent"
-                    value={name}
-                    bind:group={settings.accent}
-                    aria-label={t(`settings.accents.${name as Accent}`)}
-                    {@attach tooltip(t(`settings.accents.${name as Accent}`))}
-                  >
-                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8l3.5 3.5L13 5" /></svg>
+
+          <div class="row column">
+            <div>
+              <h3>{t("settings.style")}</h3>
+              <p>{t("settings.styleHint")}</p>
+            </div>
+            <div class="styles" role="radiogroup" aria-label={t("settings.style")}>
+              {#each STYLES as style (style)}
+                <label class="style radio-card {style}">
+                  <input type="radio" name="style" value={style} bind:group={settings.style}>
+                  <span class="preview" aria-hidden="true">
+                    <span class="window">
+                      <span class="brand"><img src="/favicon.png" alt="">Selene</span>
+                      <span class="mini-instance">
+                        <img src="/covers/plains.png" alt="">
+                        <span class="lines"></span>
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10l8-5z" /></svg>
+                      </span>
+                    </span>
+                  </span>
+                  <span class="name">
+                    {t(`settings.styles.${style}`)}
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8l3.5 3.5L13 5" /></svg>
+                  </span>
                 </label>
               {/each}
             </div>
           </div>
-        </div>
+        </section>
 
-        <div class="row column">
-          <div>
-            <h3>{t("settings.style")}</h3>
-            <p>{t("settings.styleHint")}</p>
-          </div>
-          <div class="styles" role="radiogroup" aria-label={t("settings.style")}>
-            {#each STYLES as style (style)}
-              <label class="style radio-card {style}">
-                <input type="radio" name="style" value={style} bind:group={settings.style}>
-                <span class="preview" aria-hidden="true">
-                  <span class="window">
-                    <span class="brand"><img src="/favicon.png" alt="">Selene</span>
-                    <span class="mini-instance">
-                      <img src="/covers/plains.png" alt="">
-                      <span class="lines"></span>
-                      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10l8-5z" /></svg>
-                    </span>
-                  </span>
-                </span>
-                <span class="name">
-                  {t(`settings.styles.${style}`)}
-                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8l3.5 3.5L13 5" /></svg>
-                </span>
-              </label>
-            {/each}
-          </div>
-        </div>
-      </section>
-
-      <section class="panel">
-        <h2 class="sr-only">{t("settings.effects")}</h2>
-        <div class="row column">
-          <div class="backdrop-heading">
-            <div>
-              <h3>{t("settings.backdrop")}</h3>
-              <p>{t("settings.backdropHint")}</p>
-            </div>
-            <button
-              type="button"
-              class="pill-button"
-              aria-haspopup="dialog"
-              onclick={() => backdropPreview.open()}
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                aria-hidden="true"
+        <section class="panel">
+          <h2 class="sr-only">{t("settings.effects")}</h2>
+          <div class="row column">
+            <div class="backdrop-heading">
+              <div>
+                <h3>{t("settings.backdrop")}</h3>
+                <p>{t("settings.backdropHint")}</p>
+              </div>
+              <button
+                type="button"
+                class="pill-button"
+                aria-haspopup="dialog"
+                onclick={() => backdropPreview.open()}
               >
-                <path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5" />
-              </svg>
-              {t("settings.previewBackdrop")}
-            </button>
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  aria-hidden="true"
+                >
+                  <path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5" />
+                </svg>
+                {t("settings.previewBackdrop")}
+              </button>
+            </div>
+            <BackdropPicker
+              bind:value={settings.backdrop}
+              options={BACKDROPS}
+              name="backdrop"
+              label={t("settings.backdrop")}
+            />
           </div>
-          <BackdropPicker
-            bind:value={settings.backdrop}
-            options={BACKDROPS}
-            name="backdrop"
-            label={t("settings.backdrop")}
-          />
-        </div>
-        <label class="row switch-row">
-          <div>
-            <h3>{t("settings.motion")}</h3>
-            <p id="motion-hint">{t("settings.motionHint")}</p>
-          </div>
-          <input
-            class="switch"
-            type="checkbox"
-            role="switch"
-            aria-checked={settings.motion}
-            aria-label={t("settings.motion")}
-            aria-describedby="motion-hint"
-            bind:checked={settings.motion}
-          >
-        </label>
-        <label class="row switch-row">
-          <div>
-            <h3>{t("settings.clickSound")}</h3>
-            <p>{t("settings.clickSoundHint")}</p>
-          </div>
-          <input class="switch" type="checkbox" bind:checked={settings.clickSound}>
-        </label>
-        <label class="row switch-row">
-          <div>
-            <h3>{t("settings.scrollFade")}</h3>
-            <p>{t("settings.scrollFadeHint")}</p>
-          </div>
-          <input class="switch" type="checkbox" bind:checked={settings.scrollFade}>
-        </label>
-      </section>
-
-      <section class="panel">
-        <h2 class="panel-title">{t("settings.fonts")}</h2>
-        <div class="row column">
-          <div class="fonts" role="radiogroup" aria-label={t("settings.fonts")}>
-            {#each FONTS as font (font)}
-              <label class="font radio-card" data-font={font}>
-                <input type="radio" name="font" value={font} bind:group={settings.font}>
-                <span class="sample" aria-hidden="true">Аа</span>
-                <span class="font-name">{t(`settings.fontNames.${font}`)}</span>
-              </label>
-            {/each}
-          </div>
-        </div>
-      </section>
-    {/if}
-
-    {#if section === "game"}
-      <section class="panel">
-        <h2 class="panel-title">{t("settings.game")}</h2>
-        {#if config}
-          {@const window = config.gameWindow}
           <label class="row switch-row">
             <div>
-              <h3>{t("launchOptions.fullscreen")}</h3>
-              <p>{t("launchOptions.fullscreenHint")}</p>
+              <h3>{t("settings.motion")}</h3>
+              <p id="motion-hint">{t("settings.motionHint")}</p>
             </div>
             <input
               class="switch"
               type="checkbox"
-              checked={window.mode === "fullscreen"}
-              onchange={(event) =>
-                launcher.setGameWindow(
-                  event.currentTarget.checked ? { mode: "fullscreen" } : { mode: "standard" },
-                )}
+              role="switch"
+              aria-checked={settings.motion}
+              aria-label={t("settings.motion")}
+              aria-describedby="motion-hint"
+              bind:checked={settings.motion}
             >
           </label>
           <label class="row switch-row">
             <div>
-              <h3>{t("launchOptions.customSize")}</h3>
-              <p>{t("launchOptions.customSizeHint")}</p>
+              <h3>{t("settings.clickSound")}</h3>
+              <p>{t("settings.clickSoundHint")}</p>
             </div>
-            <input
-              class="switch"
-              type="checkbox"
-              checked={window.mode === "custom"}
-              onchange={(event) =>
-                launcher.setGameWindow(
-                  event.currentTarget.checked
-                    ? { mode: "custom", ...DEFAULT_SIZE }
-                    : { mode: "standard" },
-                )}
-            >
+            <input class="switch" type="checkbox" bind:checked={settings.clickSound}>
           </label>
-          {#if window.mode === "custom"}
-            <div class="row size">
-              <label class="form-field">
-                <span>{t("launchOptions.width")}</span>
-                <input
-                  type="number"
-                  min="200"
-                  step="1"
-                  value={window.width}
-                  onchange={(event) =>
-                    launcher.resize(window, "width", event.currentTarget.valueAsNumber)}
-                >
-              </label>
-              <span class="times">×</span>
-              <label class="form-field">
-                <span>{t("launchOptions.height")}</span>
-                <input
-                  type="number"
-                  min="200"
-                  step="1"
-                  value={window.height}
-                  onchange={(event) =>
-                    launcher.resize(window, "height", event.currentTarget.valueAsNumber)}
-                >
-              </label>
+          <label class="row switch-row">
+            <div>
+              <h3>{t("settings.scrollFade")}</h3>
+              <p>{t("settings.scrollFadeHint")}</p>
+            </div>
+            <input class="switch" type="checkbox" bind:checked={settings.scrollFade}>
+          </label>
+        </section>
+
+        <section class="panel">
+          <h2 class="panel-title">{t("settings.fonts")}</h2>
+          <div class="row column">
+            <div class="fonts" role="radiogroup" aria-label={t("settings.fonts")}>
+              {#each FONTS as font (font)}
+                <label class="font radio-card" data-font={font}>
+                  <input type="radio" name="font" value={font} bind:group={settings.font}>
+                  <span class="sample" aria-hidden="true">Аа</span>
+                  <span class="font-name">{t(`settings.fontNames.${font}`)}</span>
+                </label>
+              {/each}
+            </div>
+          </div>
+        </section>
+      {/if}
+
+      {#if section === "game"}
+        <section class="panel">
+          <h2 class="panel-title">{t("settings.game")}</h2>
+          {#if config}
+            {@const window = config.gameWindow}
+            <label class="row switch-row">
+              <div>
+                <h3>{t("launchOptions.fullscreen")}</h3>
+                <p>{t("launchOptions.fullscreenHint")}</p>
+              </div>
+              <input
+                class="switch"
+                type="checkbox"
+                checked={window.mode === "fullscreen"}
+                onchange={(event) =>
+                  launcher.setGameWindow(
+                    event.currentTarget.checked ? { mode: "fullscreen" } : { mode: "standard" },
+                  )}
+              >
+            </label>
+            <label class="row switch-row">
+              <div>
+                <h3>{t("launchOptions.customSize")}</h3>
+                <p>{t("launchOptions.customSizeHint")}</p>
+              </div>
+              <input
+                class="switch"
+                type="checkbox"
+                checked={window.mode === "custom"}
+                onchange={(event) =>
+                  launcher.setGameWindow(
+                    event.currentTarget.checked
+                      ? { mode: "custom", ...DEFAULT_SIZE }
+                      : { mode: "standard" },
+                  )}
+              >
+            </label>
+            {#if window.mode === "custom"}
+              <div class="row size">
+                <label class="form-field">
+                  <span>{t("launchOptions.width")}</span>
+                  <input
+                    type="number"
+                    min="200"
+                    step="1"
+                    value={window.width}
+                    onchange={(event) =>
+                      launcher.resize(window, "width", event.currentTarget.valueAsNumber)}
+                  >
+                </label>
+                <span class="times">×</span>
+                <label class="form-field">
+                  <span>{t("launchOptions.height")}</span>
+                  <input
+                    type="number"
+                    min="200"
+                    step="1"
+                    value={window.height}
+                    onchange={(event) =>
+                      launcher.resize(window, "height", event.currentTarget.valueAsNumber)}
+                  >
+                </label>
+              </div>
+            {/if}
+          {/if}
+          <div class="row">
+            <div>
+              <h3>{t("settings.afterLaunch")}</h3>
+              <p>{t("settings.afterLaunchHint")}</p>
+            </div>
+            <Segmented
+              bind:value={settings.afterLaunch}
+              options={afterLaunch}
+              name="after-launch"
+              label={t("settings.afterLaunch")}
+            />
+          </div>
+          {#if settings.afterLaunch === "minimize"}
+            <label class="row switch-row">
+              <div>
+                <h3>{t("settings.restoreAfterGame")}</h3>
+                <p>{t("settings.restoreAfterGameHint")}</p>
+              </div>
+              <input class="switch" type="checkbox" bind:checked={settings.restoreAfterGame}>
+            </label>
+          {/if}
+          {#if config}
+            <label class="row switch-row">
+              <div>
+                <h3>{t("settings.highPerformanceGpu")}</h3>
+                <p>{t("settings.highPerformanceGpuHint")}</p>
+              </div>
+              <input
+                class="switch"
+                type="checkbox"
+                checked={config.highPerformanceGpu}
+                onchange={(event) =>
+                  launcher.save({ highPerformanceGpu: event.currentTarget.checked })}
+              >
+            </label>
+          {/if}
+          {#if config}
+            {@const current = config}
+            <div class="row">
+              <div>
+                <h3>{t("settings.gameLanguage")}</h3>
+                <p>{t("settings.gameLanguageHint")}</p>
+              </div>
+              <div class="select">
+                <Select
+                  bind:value={
+                    () => current.gameLanguage ?? "system",
+                    (value) => launcher.save({ gameLanguage: value === "system" ? null : value })
+                  }
+                  options={gameLanguageOptions}
+                />
+              </div>
             </div>
           {/if}
-        {/if}
-        <div class="row">
-          <div>
-            <h3>{t("settings.afterLaunch")}</h3>
-            <p>{t("settings.afterLaunchHint")}</p>
+          <div class="row">
+            <div>
+              <h3>{t("settings.dataFolder")}</h3>
+              <p>{t("settings.dataFolderHint")}</p>
+            </div>
+            <button type="button" class="button" onclick={() => launcher.run("openDataFolder")}>
+              {t("instances.openFolder")}
+            </button>
           </div>
-          <Segmented
-            bind:value={settings.afterLaunch}
-            options={afterLaunch}
-            name="after-launch"
-            label={t("settings.afterLaunch")}
-          />
-        </div>
-        {#if settings.afterLaunch === "minimize"}
-          <label class="row switch-row">
+          <div class="row">
             <div>
-              <h3>{t("settings.restoreAfterGame")}</h3>
-              <p>{t("settings.restoreAfterGameHint")}</p>
+              <h3>{t("settings.transfer")}</h3>
+              <p>{t("settings.transferHint")}</p>
             </div>
-            <input class="switch" type="checkbox" bind:checked={settings.restoreAfterGame}>
-          </label>
-        {/if}
-        {#if config}
-          <label class="row switch-row">
+            <div class="buttons">
+              <button
+                type="button"
+                class="button"
+                disabled={transferring || !config}
+                onclick={() => launcher.transfer("export")}
+              >
+                {t("settings.exportSettings")}
+              </button>
+              <button
+                type="button"
+                class="button"
+                disabled={transferring}
+                onclick={() => launcher.transfer("import")}
+              >
+                {t("settings.importSettings")}
+              </button>
+            </div>
+          </div>
+          <div class="row">
             <div>
-              <h3>{t("settings.autoUpdateMods")}</h3>
-              <p>{t("settings.autoUpdateModsHint")}</p>
+              <h3>{t("settings.problem")}</h3>
+              <p>{t("settings.problemHint")}</p>
             </div>
-            <input
-              class="switch"
-              type="checkbox"
-              checked={config.autoUpdateMods}
-              onchange={(event) => launcher.save({ autoUpdateMods: event.currentTarget.checked })}
-            >
-          </label>
-          <label class="row switch-row">
-            <div>
-              <h3>{t("settings.autoUpdateJava")}</h3>
-              <p>{t("settings.autoUpdateJavaHint")}</p>
+            <div class="buttons">
+              <button type="button" class="button" onclick={() => launcher.run("openLogsFolder")}>
+                {t("settings.openLogs")}
+              </button>
+              <button type="button" class="button" onclick={() => (reporting = true)}>
+                {t("settings.report")}
+              </button>
             </div>
-            <input
-              class="switch"
-              type="checkbox"
-              checked={config.autoUpdateJava}
-              onchange={(event) => launcher.save({ autoUpdateJava: event.currentTarget.checked })}
-            >
-          </label>
-          <label class="row switch-row">
-            <div>
-              <h3>{t("settings.highPerformanceGpu")}</h3>
-              <p>{t("settings.highPerformanceGpuHint")}</p>
-            </div>
-            <input
-              class="switch"
-              type="checkbox"
-              checked={config.highPerformanceGpu}
-              onchange={(event) =>
-                launcher.save({ highPerformanceGpu: event.currentTarget.checked })}
-            >
-          </label>
-        {/if}
+          </div>
+        </section>
+      {/if}
+
+      {#if section === "downloads"}
         {#if config}
           {@const current = config}
-          <div class="row">
-            <div>
-              <h3>{t("settings.gameLanguage")}</h3>
-              <p>{t("settings.gameLanguageHint")}</p>
+          <section class="panel">
+            <h2 class="panel-title">{t("settings.downloads")}</h2>
+            <label class="row switch-row">
+              <div>
+                <h3>{t("settings.autoUpdateMods")}</h3>
+                <p>{t("settings.autoUpdateModsHint")}</p>
+              </div>
+              <input
+                class="switch"
+                type="checkbox"
+                checked={config.autoUpdateMods}
+                onchange={(event) => launcher.save({ autoUpdateMods: event.currentTarget.checked })}
+              >
+            </label>
+            <label class="row switch-row">
+              <div>
+                <h3>{t("settings.autoUpdateJava")}</h3>
+                <p>{t("settings.autoUpdateJavaHint")}</p>
+              </div>
+              <input
+                class="switch"
+                type="checkbox"
+                checked={config.autoUpdateJava}
+                onchange={(event) => launcher.save({ autoUpdateJava: event.currentTarget.checked })}
+              >
+            </label>
+            <div class="row">
+              <div>
+                <h3>{t("settings.speedLimit")}</h3>
+                <p>{t("settings.speedLimitHint")}</p>
+              </div>
+              <div class="select">
+                <Select
+                  bind:value={
+                    () =>
+                      current.speedLimitKib === null
+                        ? "unlimited"
+                        : String(current.speedLimitKib / 1024),
+                    (value) => launcher.save({ speedLimitKib: value === "unlimited" ? null : Number(value) * 1024 })
+                  }
+                  options={speedOptions}
+                />
+              </div>
             </div>
-            <div class="select">
-              <Select
-                bind:value={
-                  () => current.gameLanguage ?? "system",
-                  (value) => launcher.save({ gameLanguage: value === "system" ? null : value })
-                }
-                options={gameLanguageOptions}
-              />
-            </div>
-          </div>
+            {#if current.maxDownloads !== null}
+              <div class="row">
+                <div>
+                  <h3>{t("settings.maxDownloads")} · {current.maxDownloads}</h3>
+                  <p>{t("settings.maxDownloadsHint")}</p>
+                </div>
+                <button
+                  type="button"
+                  class="button"
+                  onclick={() => launcher.save({ maxDownloads: null })}
+                >
+                  {t("settings.auto")}
+                </button>
+              </div>
+            {/if}
+          </section>
         {/if}
-        <div class="row">
-          <div>
-            <h3>{t("settings.dataFolder")}</h3>
-            <p>{t("settings.dataFolderHint")}</p>
+        <section class="panel">
+          <h2 class="panel-title">{t("update.title")}</h2>
+          <label class="row switch-row">
+            <div>
+              <h3>{t("update.checkOnStart")}</h3>
+              <p>{t("update.checkOnStartHint")}</p>
+            </div>
+            <input class="switch" type="checkbox" bind:checked={settings.checkUpdates}>
+          </label>
+          <div class="row">
+            <div>
+              <h3>Selene Launcher {launcher.version}</h3>
+              {#if launcherUpdate.error}
+                <p class="error">{launcherUpdate.error}</p>
+              {:else if launcherUpdate.checked && !launcherUpdate.available}
+                <p>{t("update.upToDate")}</p>
+              {/if}
+            </div>
+            {#if launcherUpdate.available}
+              <button
+                type="button"
+                class="button primary"
+                disabled={launcherUpdate.installing}
+                onclick={installUpdate}
+              >
+                {launcherUpdate.installing
+                  ? t("update.installing")
+                  : t("update.available", { version: launcherUpdate.available.version })}
+              </button>
+            {:else}
+              <button
+                type="button"
+                class="button"
+                disabled={launcherUpdate.checking}
+                onclick={checkForUpdate}
+              >
+                {launcherUpdate.checking ? t("update.checking") : t("update.checkNow")}
+              </button>
+            {/if}
           </div>
-          <button type="button" class="button" onclick={() => launcher.run("openDataFolder")}>
-            {t("instances.openFolder")}
+        </section>
+      {/if}
+
+      {#if section === "general"}
+        <section class="panel">
+          <h2 class="panel-title">{t("settings.general")}</h2>
+          <label class="row switch-row">
+            <div>
+              <h3>{t("settings.notifications")}</h3>
+              <p>{t("settings.notificationsHint")}</p>
+            </div>
+            <input class="switch" type="checkbox" bind:checked={settings.notifications}>
+          </label>
+          <label class="row switch-row">
+            <div>
+              <h3>{t("settings.discordStatus")}</h3>
+              <p>{t("settings.discordStatusHint")}</p>
+            </div>
+            <input class="switch" type="checkbox" bind:checked={settings.discordStatus}>
+          </label>
+          <div class="row">
+            <div>
+              <h3>{t("settings.language")}</h3>
+              {#if !CHECKED_LOCALES.includes(language)}
+                <p>{t("settings.machineTranslation")}</p>
+              {/if}
+            </div>
+            <div class="select">
+              <Select bind:value={language} options={LANGUAGES} />
+            </div>
+          </div>
+        </section>
+
+        {#if launcher.canUninstall}
+          <section class="panel">
+            <div class="row">
+              <div>
+                <h3>{t("settings.uninstall")}</h3>
+                <p>{t("settings.uninstallHint")}</p>
+              </div>
+              <button
+                type="button"
+                class="button danger"
+                onclick={() => (confirmingUninstall = true)}
+              >
+                {t("settings.uninstallButton")}
+              </button>
+            </div>
+          </section>
+        {/if}
+
+        <p class="legal">
+          {t("settings.legal")}
+          <button
+            type="button"
+            class="link"
+            onclick={() =>
+              openUrl(`${REPOSITORY_URL}/${locale() === "ru" ? "PRIVACY.ru.md" : "PRIVACY.md"}`)}
+          >
+            {t("settings.privacy")}
           </button>
-        </div>
-        <div class="row">
-          <div>
-            <h3>{t("settings.transfer")}</h3>
-            <p>{t("settings.transferHint")}</p>
-          </div>
-          <div class="buttons">
-            <button
-              type="button"
-              class="button"
-              disabled={transferring || !config}
-              onclick={() => launcher.transfer("export")}
-            >
-              {t("settings.exportSettings")}
-            </button>
-            <button
-              type="button"
-              class="button"
-              disabled={transferring}
-              onclick={() => launcher.transfer("import")}
-            >
-              {t("settings.importSettings")}
-            </button>
-          </div>
-        </div>
-        <div class="row">
-          <div>
-            <h3>{t("settings.problem")}</h3>
-            <p>{t("settings.problemHint")}</p>
-          </div>
-          <div class="buttons">
-            <button type="button" class="button" onclick={() => launcher.run("openLogsFolder")}>
-              {t("settings.openLogs")}
-            </button>
-            <button type="button" class="button" onclick={() => (reporting = true)}>
-              {t("settings.report")}
-            </button>
-          </div>
-        </div>
-      </section>
-    {/if}
-
-    {#if section === "downloads"}
-      {#if config}
-        {@const current = config}
-        <section class="panel">
-          <h2 class="panel-title">{t("settings.downloads")}</h2>
-          <div class="row">
-            <div>
-              <h3>{t("settings.maxDownloads")}</h3>
-              <p>{t("settings.maxDownloadsHint")}</p>
-            </div>
-            <div class="select">
-              <Select
-                bind:value={
-                  () => String(current.maxDownloads ?? "auto"),
-                  (value) => launcher.save({ maxDownloads: value === "auto" ? null : Number(value) })
-                }
-                options={parallelOptions}
-              />
-            </div>
-          </div>
-          <div class="row">
-            <div>
-              <h3>{t("settings.speedLimit")}</h3>
-              <p>{t("settings.speedLimitHint")}</p>
-            </div>
-            <div class="select">
-              <Select
-                bind:value={
-                  () =>
-                    current.speedLimitKib === null
-                      ? "unlimited"
-                      : String(current.speedLimitKib / 1024),
-                  (value) => launcher.save({ speedLimitKib: value === "unlimited" ? null : Number(value) * 1024 })
-                }
-                options={speedOptions}
-              />
-            </div>
-          </div>
-        </section>
+          ·
+          <a class="link" href="/licenses">{t("licenses.title")}</a>
+        </p>
       {/if}
-    {/if}
-
-    {#if section === "general"}
-      <section class="panel">
-        <h2 class="panel-title">{t("settings.general")}</h2>
-        <label class="row switch-row">
-          <div>
-            <h3>{t("settings.notifications")}</h3>
-            <p>{t("settings.notificationsHint")}</p>
-          </div>
-          <input class="switch" type="checkbox" bind:checked={settings.notifications}>
-        </label>
-        <label class="row switch-row">
-          <div>
-            <h3>{t("settings.discordStatus")}</h3>
-            <p>{t("settings.discordStatusHint")}</p>
-          </div>
-          <input class="switch" type="checkbox" bind:checked={settings.discordStatus}>
-        </label>
-        <div class="row">
-          <div>
-            <h3>{t("settings.language")}</h3>
-            {#if !CHECKED_LOCALES.includes(language)}
-              <p>{t("settings.machineTranslation")}</p>
-            {/if}
-          </div>
-          <div class="select">
-            <Select bind:value={language} options={LANGUAGES} />
-          </div>
-        </div>
-      </section>
-
-      <section class="panel">
-        <h2 class="panel-title">{t("update.title")}</h2>
-        <label class="row switch-row">
-          <div>
-            <h3>{t("update.checkOnStart")}</h3>
-            <p>{t("update.checkOnStartHint")}</p>
-          </div>
-          <input class="switch" type="checkbox" bind:checked={settings.checkUpdates}>
-        </label>
-        <div class="row">
-          <div>
-            <h3>Selene Launcher {launcher.version}</h3>
-            {#if launcherUpdate.error}
-              <p class="error">{launcherUpdate.error}</p>
-            {:else if launcherUpdate.checked && !launcherUpdate.available}
-              <p>{t("update.upToDate")}</p>
-            {/if}
-          </div>
-          {#if launcherUpdate.available}
-            <button
-              type="button"
-              class="button primary"
-              disabled={launcherUpdate.installing}
-              onclick={installUpdate}
-            >
-              {launcherUpdate.installing
-                ? t("update.installing")
-                : t("update.available", { version: launcherUpdate.available.version })}
-            </button>
-          {:else}
-            <button
-              type="button"
-              class="button"
-              disabled={launcherUpdate.checking}
-              onclick={checkForUpdate}
-            >
-              {launcherUpdate.checking ? t("update.checking") : t("update.checkNow")}
-            </button>
-          {/if}
-        </div>
-      </section>
-
-      {#if launcher.canUninstall}
-        <section class="panel">
-          <div class="row">
-            <div>
-              <h3>{t("settings.uninstall")}</h3>
-              <p>{t("settings.uninstallHint")}</p>
-            </div>
-            <button
-              type="button"
-              class="button danger"
-              onclick={() => (confirmingUninstall = true)}
-            >
-              {t("settings.uninstallButton")}
-            </button>
-          </div>
-        </section>
-      {/if}
-
-      <p class="legal">
-        {t("settings.legal")}
-        <button
-          type="button"
-          class="link"
-          onclick={() =>
-            openUrl(`${REPOSITORY_URL}/${locale() === "ru" ? "PRIVACY.ru.md" : "PRIVACY.md"}`)}
-        >
-          {t("settings.privacy")}
-        </button>
-        ·
-        <a class="link" href="/licenses">{t("licenses.title")}</a>
-      </p>
-    {/if}
-  </div>
+    </div>
+  {/key}
 </section>
 
 <ReportDialog bind:open={reporting} />

@@ -9,6 +9,7 @@ uniform float u_time;
 uniform vec3 u_accent;
 uniform float u_light;
 uniform vec4 u_background;
+uniform mat3 u_hue;
 uniform sampler2D u_noise;
 
 float hash(vec2 p) {
@@ -53,5 +54,5 @@ void finish(vec3 color) {
   alpha = mix(alpha, 1.0, u_background.a);
   // A touch of noise hides the steps an 8-bit screen makes of soft gradients.
   float dither = (hash(gl_FragCoord.xy) - 0.5) / 255.0;
-  gl_FragColor = clamp(vec4(color + dither, alpha + dither), 0.0, 1.0);
+  gl_FragColor = clamp(vec4(min(u_hue * color, vec3(alpha)) + dither, alpha + dither), 0.0, 1.0);
 }

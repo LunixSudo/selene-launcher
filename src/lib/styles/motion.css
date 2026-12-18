@@ -12,21 +12,11 @@
 }
 
 main > .page {
-  animation: page-in 270ms var(--ease);
+  animation: page-in 220ms var(--ease);
 }
 
 [role="tabpanel"] {
-  animation: page-in 210ms var(--ease);
-}
-
-:root[data-motion="on"] .play.loading::before {
-  background-image: repeating-linear-gradient(
-    -45deg,
-    rgb(255 255 255 / 0.18) 0 10px,
-    rgb(255 255 255 / 0.3) 10px 20px
-  );
-  background-size: 28px 28px;
-  animation: stripes 900ms linear infinite;
+  animation: page-in 180ms var(--ease);
 }
 
 :root[data-motion="on"] :is(.pill-button, .icon-button, .share) {
@@ -55,13 +45,55 @@ main > .page {
 
 @keyframes page-in {
   from {
-    opacity: 0;
-    translate: 0 6px;
+    opacity: 0.8;
+    translate: 0 4px;
   }
 }
 
-@keyframes stripes {
-  to {
-    background-position: 28px 0;
+/* Keep the last frame in the top layer without postponing native focus restoration. */
+@supports (overlay: auto) {
+  :root[data-motion="on"] dialog,
+  :root[data-motion="on"] dialog::backdrop {
+    transition:
+      opacity 155ms var(--ease),
+      translate 155ms var(--ease),
+      scale 155ms var(--ease),
+      display 155ms allow-discrete,
+      overlay 155ms allow-discrete;
   }
+
+  :root[data-motion="on"] dialog[open],
+  :root[data-motion="on"] dialog[open]::backdrop {
+    transition-duration: 215ms;
+  }
+
+  :root[data-motion="on"] dialog:not([open]),
+  :root[data-motion="on"] dialog:not([open])::backdrop {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  :root[data-motion="on"] dialog:not([open]) {
+    translate: 0 8px;
+    scale: 0.965;
+  }
+
+  @starting-style {
+    :root[data-motion="on"] dialog[open],
+    :root[data-motion="on"] dialog[open]::backdrop {
+      opacity: 0;
+    }
+
+    :root[data-motion="on"] dialog[open] {
+      translate: 0 9px;
+      scale: 0.98;
+    }
+  }
+}
+
+:where(dialog, [role="menu"], .titlebar) :where(button, a) {
+  transition:
+    background-color 145ms var(--ease),
+    color 145ms var(--ease),
+    box-shadow 165ms var(--ease);
 }

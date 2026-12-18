@@ -1,25 +1,36 @@
 <script lang="ts">
-  import type { ContentKind, InstalledFile, ProjectRef } from "#lib/api.ts";
+  import { addonIcon } from "#lib/addon-icon.ts";
+  import type { InstalledFile, ProjectRef } from "#lib/api.ts";
   import { describeError } from "#lib/errors.ts";
-  import { t } from "#lib/i18n/index.svelte.ts";
+  import { locale, t } from "#lib/i18n/index.svelte.ts";
   import { UI_ICONS } from "#lib/icons.ts";
   import { notify } from "#lib/notify.ts";
-  import { InstalledContent } from "#lib/state/installed-content.svelte.ts";
+  import {
+    ContentRows,
+    contentGroups,
+    groupNames,
+    hasWarning,
+  } from "#lib/state/content-row.svelte.ts";
+  import type { InstalledContent } from "#lib/state/installed-content.svelte.ts";
   import { library } from "#lib/state/instances.svelte.ts";
   import { Optifine } from "#lib/state/optifine.svelte.ts";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import ContextMenu, { closedJustNowBy, type MenuItem } from "./ContextMenu.svelte";
   import ProjectDialog from "./ProjectDialog.svelte";
 
-  let {
-    instanceId,
-    kind,
-    world = null,
-    refresh,
-  }: { instanceId: string; kind: ContentKind; world?: string | null; refresh: number } = $props();
+  let { list, refresh }: { list: InstalledContent; refresh: number } = $props();
 
-  const list = $derived(new InstalledContent(instanceId, kind, world));
-  const files = $derived(list.files);
+  const { instanceId, kind, world } = $derived(list);
+  const rows = new ContentRows();
+  const files = $derived(list.visibleFiles);
+  const checkingFiles = $derived(!list.canEdit && !list.readFailed);
+  const sizes = $derived(
+    new Intl.NumberFormat(locale(), {
+      style: "unit",
+      unit: "kilobyte",
+      maximumFractionDigits: 0,
+    }),
+  );
   const updates = $derived(list.updates);
   const details = $derived(list.details);
 
@@ -31,7 +42,7 @@
   const optifine = $derived(forgeVersion ? new Optifine(list) : null);
 
   $effect(() => optifine?.connect());
-  $effect(() => optifine?.filesChanged(files));
+  $effect(() => optifine?.filesChanged(list.files));
 
   let watchAttempt = $state(0);
   $effect(() => {
@@ -145,7 +156,7 @@
     <button
       type="button"
       class="pill-button"
-      disabled={optifine.opening}
+      disabled={optifine.opening || !list.canEdit}
       onclick={() => optifine?.requestOpen()}
     >
       {optifine.downloadFailed ? t("content.optifineFailed") : t("content.optifine")}
@@ -155,7 +166,7 @@
     <button
       type="button"
       class="pill-button"
-      disabled={list.installingMissing}
+      disabled={list.installingMissing || !list.canEdit}
       onclick={() => list.installMissing(missing)}
     >
       {list.installingMissing
@@ -172,11 +183,12 @@
   {:else}
     <button
       type="button"
-      class="pill-button"
+      class="pill-button check"
       disabled={!list.canCheckUpdates}
       onclick={() => list.checkUpdates()}
     >
-      {list.checking ? t("instance.checking") : t("instance.checkUpdates")}
+      <span class:hidden={list.checking || checkingFiles}>{t("instance.checkUpdates")}</span>
+      <span class:hidden={!list.checking && !checkingFiles}>{t("instance.checking")}</span>
     </button>
   {/if}
 </div>
@@ -200,83 +212,143 @@
 {/if}
 
 {#if list.error}
-  <p class="error" role="alert">{list.error}</p>
+  <div class="toolbar" role="alert">
+    <span class="error">{list.error}</span>
+    {#if list.readFailed}
+      <button type="button" class="pill-button" onclick={() => list.load()}>
+        {t("account.retry")}
+      </button>
+    {/if}
+  </div>
 {/if}
 
-{#if files && files.length === 0}
+{#if !files && checkingFiles}
+  <div class="rows pending" aria-hidden="true">
+    {#each [8, 12, 10] as width (width)}
+      <div class="row-item">
+        <span class="row-icon"></span>
+        <div class="row-info">
+          <span class="placeholder" style:width={`${width}em`}></span>
+          <span class="placeholder"></span>
+        </div>
+      </div>
+    {/each}
+  </div>
+{:else if files && files.length === 0}
   <div class="empty-state">
     <h3>{t(`content.empty.${kind}`)}</h3>
     <p>{t("content.emptyHint")}</p>
   </div>
 {:else if files}
-  <ul class="rows">
-    {#each files as file (file.fileName)}
-      {@const update = updates?.find((entry) => entry.fileName === file.fileName)}
-      <li class={["row-item", { disabled: !file.enabled }]}>
-        {#if file.iconUrl}
-          <img class="row-icon" src={file.iconUrl} alt="" loading="lazy">
-        {:else}
-          {@const name = (file.title ?? file.fileName).trim()}
-          <span class="row-icon letter" style:background={letterColor(name)} aria-hidden="true">
-            {name.charAt(0).toUpperCase()}
-          </span>
-        {/if}
-        <div class="row-info">
-          {#if file.project}
-            <button type="button" class="row-title title" onclick={() => list.show(file, "about")}>
-              {file.title ?? file.fileName}
-            </button>
-          {:else}
-            <span class="row-title">{file.title ?? file.fileName}</span>
-          {/if}
-          <span class="row-meta">
-            {file.versionNumber ?? file.fileName}
-            {#if update}
-              → <span class="update">{update.to}</span>
-            {/if}
-          </span>
-          {#if file.issues.length > 0 || (!file.enabled && file.fitsVersion === false)}
-            <span class="issues">
-              {#if !file.enabled && file.fitsVersion === false}
-                <span class="issue requires">
-                  {t("content.notForVersion", { version: gameVersion })}
+  <ul class="rows" aria-busy={checkingFiles} onfocusin={rows.prepareNeighbours}>
+    {#each contentGroups(files) as group, groupIndex (groupIndex)}
+      {@const deferred = rows.defer(groupIndex)}
+      {#if deferred && !deferred.ready && !group.some(hasWarning)}
+        <li class="deferred" style:--count={group.length} {@attach deferred.observe}>
+          {groupNames(group, checkingFiles)}
+        </li>
+      {:else}
+        {#each group as file (file.sha1 + file.fileName)}
+          {@const name = file.title?.trim() || (checkingFiles ? "" : file.fileName)}
+          {@const hasIssues = hasWarning(file)}
+          {@const unfit = !file.enabled && file.fitsVersion === false}
+          {@const update = list.updateVersion(file.fileName)}
+          {@const iconUrl = file.iconUrl}
+          <li class={["row-item", { disabled: !file.enabled, compact: !hasIssues }]}>
+            <span
+              class={[
+                "row-icon letter",
+                {
+                  waiting: !iconUrl && (checkingFiles || (file.project && !list.allowIconRequests)),
+                },
+              ]}
+              style:--tint={name ? letterColor(name) : "var(--field)"}
+              aria-hidden="true"
+            >
+              {name.charAt(0).toUpperCase()}
+              {#if iconUrl}
+                <img
+                  alt=""
+                  referrerpolicy="no-referrer"
+                  onerror={(event) => event.currentTarget.setAttribute("hidden", "")}
+                  {@attach addonIcon(iconUrl, list.allowIconRequests)}
+                >
+              {/if}
+            </span>
+            <div class="row-info">
+              {#if !name}
+                <span class="row-title" aria-hidden="true"
+                  ><span class="placeholder name"></span></span
+                >
+              {:else if file.project && list.canEdit}
+                <button
+                  type="button"
+                  class="row-title title"
+                  onclick={() => list.show(file, "about")}
+                >
+                  {name}
+                </button>
+              {:else}
+                <span class="row-title">{name}</span>
+              {/if}
+              <span class="row-meta">
+                {#if file.versionNumber}
+                  {file.versionNumber}
+                {:else if checkingFiles}
+                  <span class="placeholder" aria-hidden="true"></span>
+                {:else}
+                  {file.title ? file.fileName : sizes.format(file.size / 1000)}
+                {/if}
+                {#if update}
+                  → <span class="update">{update}</span>
+                {/if}
+              </span>
+              {#if hasIssues}
+                <span class="issues">
+                  {#if unfit}
+                    <span class="issue requires">
+                      {t("content.notForVersion", { version: gameVersion })}
+                    </span>
+                  {/if}
+                  {#each file.issues as issue, index (index)}
+                    {#if issue.kind === "requires"}
+                      <button
+                        type="button"
+                        class="issue requires"
+                        disabled={list.installingMissing || !list.canEdit}
+                        onclick={() => list.installMissing([issue.project])}
+                      >
+                        {t("content.requiresInstall", { title: issue.title })}
+                      </button>
+                    {:else}
+                      <span class="issue {issue.kind}"
+                        >{t(`content.${issue.kind}`, { title: issue.title })}</span
+                      >
+                    {/if}
+                  {/each}
                 </span>
               {/if}
-              {#each file.issues as issue, index (index)}
-                {#if issue.kind === "requires"}
-                  <button
-                    type="button"
-                    class="issue requires"
-                    disabled={list.installingMissing}
-                    onclick={() => list.installMissing([issue.project])}
-                  >
-                    {t("content.requiresInstall", { title: issue.title })}
-                  </button>
-                {:else}
-                  <span class="issue {issue.kind}"
-                    >{t(`content.${issue.kind}`, { title: issue.title })}</span
-                  >
-                {/if}
-              {/each}
-            </span>
-          {/if}
-        </div>
-        <input
-          class="switch"
-          type="checkbox"
-          checked={file.enabled}
-          aria-label={t("instance.enabled")}
-          onchange={(event) => toggle(file, event.currentTarget)}
-        >
-        <button
-          type="button"
-          class="icon-button"
-          aria-label={t("instances.actions")}
-          onclick={(event) => openMenu(file, event)}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.more} /></svg>
-        </button>
-      </li>
+            </div>
+            <input
+              class="switch"
+              type="checkbox"
+              disabled={!list.canEdit}
+              checked={file.enabled}
+              aria-label={t("instance.enabled")}
+              onchange={(event) => toggle(file, event.currentTarget)}
+            >
+            <button
+              type="button"
+              class="icon-button"
+              disabled={!list.canEdit}
+              aria-label={t("instances.actions")}
+              onclick={(event) => openMenu(file, event)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.more} /></svg>
+            </button>
+          </li>
+        {/each}
+      {/if}
     {/each}
   </ul>
 {/if}
@@ -321,22 +393,128 @@
 {/if}
 
 <style>
+  .check {
+    display: grid;
+    place-items: center;
+  }
+
+  .check span {
+    grid-area: 1 / 1;
+  }
+
+  .check .hidden {
+    visibility: hidden;
+  }
+
+  .deferred {
+    /* Each pending line takes the same space as a 56px row and its 2px gap. */
+    height: calc(var(--count) * 58px - 2px);
+    padding-inline-start: 66px;
+    overflow: hidden;
+    font-weight: 650;
+    white-space: pre;
+    line-height: 58px;
+  }
+
   .row-item {
     transition:
       opacity 150ms var(--ease),
       background 150ms var(--ease);
   }
 
+  /* The row minimum already includes padding. Only warnings need measuring offscreen. */
+  .compact {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 0px;
+  }
+
+  :global(:root[data-motion="on"]) :is(ul.rows, .empty-state) {
+    animation: folder-in 210ms var(--ease);
+  }
+
+  @keyframes folder-in {
+    from {
+      opacity: 0.16;
+      transform: translateY(4px);
+    }
+  }
+
+  .pending {
+    animation: reveal 150ms 120ms var(--ease) backwards;
+  }
+
+  .placeholder {
+    display: inline-block;
+    width: 5em;
+    max-width: 90%;
+    height: 0.62em;
+    margin-block: 0.23em;
+    border-radius: 1em;
+    background: color-mix(in srgb, var(--text-muted) 20%, transparent);
+    vertical-align: middle;
+  }
+
+  .placeholder.name {
+    width: 10em;
+  }
+
   .letter {
+    position: relative;
     display: grid;
     place-items: center;
-    color: #ffffff;
+    background: var(--tint);
+    color: white;
     font-size: 16px;
     font-weight: 800;
+    transition:
+      background-color 160ms var(--ease),
+      color 160ms var(--ease);
+  }
+
+  .letter.waiting,
+  .letter:has(> img:not([hidden])) {
+    background: var(--field);
+    color: transparent;
+  }
+
+  .letter:has(> :global(img[src]:not([hidden]))) {
+    background: transparent;
+  }
+
+  .letter img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    object-fit: cover;
+    opacity: 0;
+    transition: opacity 180ms var(--ease);
+  }
+
+  .letter > :global(img[src]) {
+    opacity: 1;
+  }
+
+  @keyframes reveal {
+    from {
+      opacity: 0;
+    }
   }
 
   .row-item.disabled {
     opacity: 0.55;
+  }
+
+  .row-item :is(.switch, .icon-button) {
+    transition:
+      opacity 160ms var(--ease),
+      background-color 160ms var(--ease);
+  }
+
+  .row-item :is(.switch, .icon-button):disabled {
+    opacity: 0.5;
+    cursor: default;
   }
 
   .title {
@@ -347,14 +525,15 @@
     background: none;
     text-align: left;
     cursor: pointer;
+    transition: color 140ms var(--ease);
   }
 
-  .title:hover {
-    color: var(--accent);
+  .title:is(:hover, :focus-visible) {
+    color: var(--accent-fg);
   }
 
   .update {
-    color: var(--accent);
+    color: var(--accent-fg);
     font-weight: 600;
   }
 

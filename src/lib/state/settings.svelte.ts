@@ -1,6 +1,7 @@
 import { Effect, getCurrentWindow } from "@tauri-apps/api/window";
 import { prefersReducedMotion } from "svelte/motion";
-import { SHADER_BACKDROPS, type ShaderBackdrop } from "#lib/backdrops.ts";
+import { type BackdropDesign, type LiveBackdrop, readDesigns } from "#lib/backdrops/designs.ts";
+import { SHADER_BACKDROPS } from "#lib/backdrops.ts";
 
 export type Theme = "system" | "light" | "dark";
 export type Style = "glass" | "mica" | "solid";
@@ -9,7 +10,7 @@ export type Font = "rounded" | "pixel" | "system";
 export type AfterLaunch = "keep" | "minimize" | "close";
 export type SortOrder = "lastPlayed" | "name" | "playTime" | "created";
 export type InstanceView = "grid" | "list";
-export type Backdrop = "none" | ShaderBackdrop;
+export type Backdrop = "none" | LiveBackdrop;
 /** An instance's own background: the launcher's, its cover, or any of the animated ones. */
 export type InstanceBackdrop = "app" | "cover" | Exclude<Backdrop, "none">;
 export type SkinAnimation = "idle" | "walk" | "run" | "fly" | "wave";
@@ -49,6 +50,7 @@ interface Settings {
   discordStatus: boolean;
   /** An animated background behind the whole window. */
   backdrop: Backdrop;
+  customBackdrops: BackdropDesign[];
   /** Page transitions, hover lifts and the glowing play button. */
   motion: boolean;
   instanceBackdrops: Record<string, InstanceBackdrop>;
@@ -92,6 +94,7 @@ const DEFAULTS: Settings = {
   checkUpdates: true,
   discordStatus: true,
   backdrop: "none",
+  customBackdrops: [],
   motion: false,
   instanceBackdrops: {},
   clickSound: false,
@@ -139,17 +142,22 @@ function checked(value: unknown): Settings {
     typeof value === "object" && value !== null ? (value as Partial<Settings>) : {};
   const oneOf = <T>(value: unknown, allowed: readonly T[], fallback: T): T =>
     allowed.includes(value as T) ? (value as T) : fallback;
+  const customBackdrops = readDesigns(saved.customBackdrops);
+  const ids = customBackdrops.map((design) => design.id);
+  const backdrops = [...BACKDROPS, ...ids];
+  const instanceBackdrops = new Set([...INSTANCE_BACKDROPS, ...ids]);
   const checkLook = (look: Partial<Look>): Look => ({
     theme: oneOf(look.theme, THEMES, DEFAULTS.theme),
     style: oneOf(look.style, STYLES, DEFAULTS.style),
     accent: oneOf(look.accent, Object.keys(ACCENTS) as Accent[], DEFAULTS.accent),
     font: oneOf(look.font, FONTS, DEFAULTS.font),
-    backdrop: oneOf(look.backdrop, BACKDROPS, DEFAULTS.backdrop),
+    backdrop: oneOf(look.backdrop, backdrops, DEFAULTS.backdrop),
     motion: oneOf(look.motion, [true, false], DEFAULTS.motion),
     clickSound: oneOf(look.clickSound, [true, false], DEFAULTS.clickSound),
   });
   return {
     ...checkLook(saved),
+    customBackdrops,
     afterLaunch: oneOf(saved.afterLaunch, AFTER_LAUNCH, DEFAULTS.afterLaunch),
     restoreAfterGame: oneOf(saved.restoreAfterGame, [true, false], DEFAULTS.restoreAfterGame),
     sort: oneOf(saved.sort, SORT_ORDERS, DEFAULTS.sort),
@@ -162,7 +170,7 @@ function checked(value: unknown): Settings {
     discordStatus: oneOf(saved.discordStatus, [true, false], DEFAULTS.discordStatus),
     instanceBackdrops: Object.fromEntries(
       Object.entries(saved.instanceBackdrops ?? {}).filter(([, backdrop]) =>
-        INSTANCE_BACKDROPS.includes(backdrop),
+        instanceBackdrops.has(backdrop),
       ),
     ),
     skinAnimation: oneOf(saved.skinAnimation, SKIN_ANIMATIONS, DEFAULTS.skinAnimation),
@@ -224,7 +232,6 @@ export function applySettings(appearanceOnly = false) {
   if (root.dataset.style !== settings.style) root.dataset.style = settings.style;
   root.dataset.font = settings.font;
   root.dataset.motion = motionEnabled() ? "on" : "off";
-  root.dataset.scrollFade = settings.scrollFade ? "on" : "off";
   root.style.setProperty("--accent", ACCENTS[settings.accent]);
 
   if (appearanceOnly) return;

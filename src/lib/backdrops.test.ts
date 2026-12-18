@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { drawShader, watchBackdrop } from "./backdrops.ts";
+import { drawShader, hueRotation, watchBackdrop } from "./backdrops.ts";
 
 vi.mock("./gpu", () => ({ detectGpu: () => null }));
 
@@ -13,8 +13,10 @@ function display() {
   const frames = new Map<number, FrameRequestCallback>();
   let paused = false;
   const canvas = {
+    parentElement: new EventTarget(),
     hasAttribute: (name: string) => name === "data-still" && paused,
-  } as HTMLCanvasElement;
+    dataset: {},
+  } as unknown as HTMLCanvasElement;
   const window = new EventTarget();
   const document = Object.assign(new EventTarget(), {
     hasFocus: () => true,
@@ -35,10 +37,23 @@ function display() {
   }
 
   const size = new EventTarget();
+  let visible: ((entries: { isIntersecting: boolean }[]) => void) | undefined;
   vi.stubGlobal("document", document);
   vi.stubGlobal("addEventListener", window.addEventListener.bind(window));
   vi.stubGlobal("removeEventListener", window.removeEventListener.bind(window));
   vi.stubGlobal("ResizeObserver", observer(size));
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(callback: typeof visible) {
+        visible = callback;
+      }
+      observe() {}
+      disconnect() {
+        visible = undefined;
+      }
+    },
+  );
   vi.stubGlobal("MutationObserver", observer(document.documentElement));
   vi.stubGlobal("requestAnimationFrame", (paint: FrameRequestCallback) => {
     frames.set(++index, paint);
@@ -49,6 +64,8 @@ function display() {
   return {
     frames,
     canvas,
+    intersect: (...states: boolean[]) =>
+      visible?.(states.map((isIntersecting) => ({ isIntersecting }))),
     visibility(hidden: boolean) {
       document.hidden = hidden;
       document.dispatchEvent(new Event("visibilitychange"));
@@ -68,6 +85,91 @@ function display() {
     },
   };
 }
+
+test("the shader's colour rotation keeps neutral tones and matches the preview at 90°", () => {
+  expect(hueRotation(0)).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+  const matrix = hueRotation(90);
+  expect(matrix[0]).toBeCloseTo(0);
+  expect(matrix[1]).toBeCloseTo(0.356);
+  expect(matrix[2]).toBeCloseTo(-0.574);
+  for (let i = 0; i < 3; i++) {
+    expect(matrix[i] + matrix[i + 3] + matrix[i + 6]).toBeCloseTo(1);
+  }
+});
+
+test("changing speed never jumps the playhead or restarts a paused scene", () => {
+  const view = display();
+  const draw = vi.fn();
+  view.canvas.dataset.speed = "200";
+  const close = watchBackdrop(view.canvas, vi.fn(), draw);
+  view.resize();
+  view.tick();
+  view.tick();
+  expect(draw).toHaveBeenLastCalledWith(100, false);
+  view.canvas.dataset.speed = "25";
+  view.restyle();
+  view.tick();
+  expect(draw).toHaveBeenLastCalledWith(112.5, true);
+  view.pause(true);
+  view.canvas.dataset.speed = "150";
+  view.restyle();
+  view.tick();
+  expect(draw).toHaveBeenLastCalledWith(112.5, true);
+  expect(view.frames.size).toBe(0);
+  close();
+});
+
+test("offscreen scenes sleep and resume on their last frame", () => {
+  const view = display();
+  const draw = vi.fn();
+  const close = watchBackdrop(view.canvas, vi.fn(), draw);
+  view.resize();
+  view.tick();
+  view.tick();
+  view.intersect(false);
+  view.resize();
+  view.tick(30000);
+  expect(draw).toHaveBeenCalledTimes(2);
+  expect(view.frames.size).toBe(0);
+  view.intersect(true, false);
+  expect(view.frames.size).toBe(0);
+  view.intersect(false, true);
+  view.tick();
+  expect(draw).toHaveBeenLastCalledWith(50, false);
+  close();
+  view.intersect(true);
+  expect(view.frames.size).toBe(0);
+});
+
+test.each([60, 75, 120, 144, 165])("a %i Hz screen keeps the requested backdrop cadence", (hz) => {
+  const view = display();
+  const draw = vi.fn();
+  const close = watchBackdrop(view.canvas, vi.fn(), draw);
+  view.resize();
+  for (let frame = 0; frame < hz * 2; frame++) view.tick(1000 / hz);
+  expect(draw).toHaveBeenCalledTimes(60);
+  close();
+});
+
+test("the fading scene freezes on its last frame and resumes if the fade reverses", () => {
+  const view = display();
+  const draw = vi.fn();
+  const close = watchBackdrop(view.canvas, vi.fn(), draw);
+  view.resize();
+  view.tick();
+  view.canvas.parentElement?.dispatchEvent(new Event("outrostart"));
+  view.tick();
+  view.resize();
+  view.tick();
+  expect(draw).toHaveBeenCalledOnce();
+  view.canvas.parentElement?.dispatchEvent(new Event("introstart"));
+  view.tick();
+  expect(draw).toHaveBeenCalledTimes(2);
+  expect(draw).toHaveBeenLastCalledWith(0, false);
+  close();
+  view.canvas.parentElement?.dispatchEvent(new Event("introstart"));
+  expect(view.frames.size).toBe(0);
+});
 
 test("finishing a fade cancels only the outgoing canvas", () => {
   const view = display();
@@ -119,6 +221,8 @@ test("a stressed webview restores full detail on pause and recovers after resumi
   view.resize();
   for (let i = 0; i < 49; i++) view.tick();
   expect(draws[0]).toBe(1);
+  expect(draws.at(-1)).toBe(1);
+  for (let i = 0; i < 48; i++) view.tick();
   expect(draws.at(-1)).toBe(0.8);
   view.pause(true);
   view.tick();

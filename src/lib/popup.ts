@@ -1,0 +1,14 @@
+import { cubicOut } from "svelte/easing";
+import type { TransitionConfig } from "svelte/transition";
+import { motionEnabled } from "#lib/state/settings.svelte.ts";
+
+// A single reversible transition keeps focus and click handling on the active panel.
+// Independent translate preserves the alignment of centred and upward-opening menus.
+export function popup(_node: Element, offset = -5): TransitionConfig {
+  if (!motionEnabled()) return { duration: 0 };
+  return {
+    duration: 180,
+    easing: cubicOut,
+    css: (t, u) => `opacity: ${t}; translate: 0 ${u * offset}px`,
+  };
+}

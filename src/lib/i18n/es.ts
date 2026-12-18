@@ -2,6 +2,7 @@ import type { Messages } from "./index.svelte";
 
 export const es: Messages = {
   workbench: {
+    readOnly: "Este archivo es de solo lectura.",
     openEditor: "Abrir en el editor",
     openWindow: "Abrir en otra ventana",
     openFiles: "Archivos abiertos",
@@ -49,6 +50,9 @@ export const es: Messages = {
     back: "Atrás",
   },
   account: {
+    loadFailed: "No se pudieron cargar las cuentas.",
+    switchFailed: "No se pudo cambiar de cuenta.",
+    signOutFailed: "No se pudo cerrar la sesión.",
     signIn: "Iniciar sesión",
     add: "Añadir cuenta",
     waiting: "Termina de iniciar sesión en el navegador",
@@ -221,6 +225,7 @@ export const es: Messages = {
     loadingMore: "Cargando…",
   },
   launch: {
+    eventsFailed: "No se pudieron recibir los eventos del juego.",
     importing: "Importando…",
     importingCount: "Importando {done}/{total}",
     installing: "Instalando complementos…",
@@ -259,6 +264,10 @@ export const es: Messages = {
     missing: "La lista de licencias se genera al compilar el instalador.",
   },
   privacy: {
+    readFailed:
+      "No se pudo comprobar si aceptaste esta versión de la política. Inténtalo de nuevo.",
+    saveFailed:
+      "No se pudo guardar tu elección. Comprueba el espacio libre y los permisos de escritura antes de volver a intentarlo.",
     title: "Política de privacidad",
     lead: "Léela y acéptala para usar el launcher.",
     updated:
@@ -470,6 +479,7 @@ export const es: Messages = {
       confirm: "Activar igualmente",
     },
     allCategories: "Todas las categorías",
+    reloadCategories: "Recargar categorías",
     sorts: {
       relevance: "Más relevantes",
       downloads: "Más descargados",
@@ -521,6 +531,7 @@ export const es: Messages = {
     },
   },
   servers: {
+    reload: "Volver a leer del disco",
     empty: "Aún no hay servidores",
     emptyHint: "Añade un servidor y aparecerá en la lista de Multijugador del juego.",
     add: "Añadir servidor",
@@ -541,6 +552,9 @@ export const es: Messages = {
     delete: "Eliminar",
   },
   logs: {
+    readFailed: "No se pudo leer el registro del juego.",
+    copyFailed: "No se pudo copiar el texto. Selecciona las líneas manualmente.",
+    noMatch: "No hay coincidencias",
     filter: "Filtrar",
     copy: "Copiar",
     copied: "Copiado",
@@ -646,7 +660,6 @@ export const es: Messages = {
       codeCache: "Más caché de código",
       numa: "Tener en cuenta NUMA",
       ipv4: "Preferir IPv4",
-      oldForge: "Compatibilidad con Forge antiguo",
     },
     flagHints: {
       g1: "G1 con pausas cortas, menos tirones",
@@ -661,7 +674,6 @@ export const es: Messages = {
       codeCache: "Menos tirones en modpacks grandes",
       numa: "Para CPU de servidor y varios sockets",
       ipv4: "Ayuda si no conecta a servidores",
-      oldForge: "Omite comprobaciones que rompen Forge 1.7–1.12",
     },
   },
   update: {
@@ -787,7 +799,10 @@ export const es: Messages = {
     resetHint: "Vuelve a la skin que Minecraft dio a la cuenta.",
     resetButton: "Restablecer",
     textureError: "No se pudo cargar la textura de la skin.",
-    noPreview: "La vista 3D necesita una tarjeta gráfica con WebGL, y este PC no lo ofrece.",
+    loadingPreview: "Cargando modelo…",
+    previewError: "No se pudo cargar la vista previa 3D.",
+    capeError: "No se pudo cargar la capa.",
+    noPreview: "WebGL no está disponible. Comprueba el controlador de tu tarjeta gráfica.",
   },
   discord: {
     idle: "En el launcher",
@@ -821,6 +836,7 @@ export const es: Messages = {
     },
   },
   errors: {
+    invalidJavaArgs: "Comprueba que las comillas dobles de los argumentos de Java estén cerradas.",
     invalidArchive:
       "No se pudo leer la copia. Revisa el ZIP y el archivo level.dat o elige otra copia.",
     packIncomplete: "La instalación del modpack está incompleta.",
@@ -853,6 +869,10 @@ export const es: Messages = {
       "Esta instancia aún no tiene mundos. Crea uno en el juego y luego añádele el paquete de datos.",
     noCompatibleVersion: "Este mod no tiene versión para esta instancia.",
     alreadyRunning: "Esta instancia ya está en ejecución.",
+    invalidServerList:
+      "No se pudo leer servers.dat. Revisa el archivo en la carpeta de la instancia y vuelve a intentarlo.",
+    serverListChanged:
+      "La lista de servidores ha cambiado. Vuelve a cargarla e inténtalo de nuevo.",
     cancelled: "Se canceló la descarga.",
     gameRunning: "Primero cierra el juego y espera a que terminen las descargas.",
     javaNotFound: "No se encontró el Java elegido. Revisa la ruta en los ajustes de la instancia.",

@@ -13,6 +13,7 @@ import sky from "./backdrops/sky.glsl?raw";
 import stars from "./backdrops/stars.glsl?raw";
 import tide from "./backdrops/tide.glsl?raw";
 import waves from "./backdrops/waves.glsl?raw";
+import { nextFrameTime } from "./frame-timing.ts";
 import { detectGpu } from "./gpu";
 
 const landscapes = { aurora, stars, eclipse, peaks, tide, dunes };
@@ -33,13 +34,17 @@ export function watchBackdrop(
   resize: (detail: number | "still") => void,
   draw: (elapsed: number, restyle: boolean) => void,
 ): () => void {
-  const pacing = new BackdropPacing(detectGpu()?.weak ?? false);
+  const pacing = new BackdropPacing(detectGpu());
+  const layer = canvas.parentElement;
+  let outgoing = false;
   let frame = 0;
-  let lastDraw = 0;
+  let nextDraw = 0;
   let previousTick = 0;
   let resized = true;
   let still = canvas.hasAttribute("data-still");
   let playing = !still && !document.hidden && document.hasFocus();
+  let visible = true;
+  let speed = Number(canvas.dataset?.speed ?? 100) / 100;
   let elapsed = 0;
   let restyle = true;
 
@@ -48,34 +53,48 @@ export function watchBackdrop(
     const interval = previousTick ? now - previousTick : 0;
     previousTick = now;
     if (playing) {
-      elapsed += Math.min(interval, 160);
+      elapsed += Math.min(interval, 1.5 * pacing.interval) * speed;
       const detail = pacing.detail;
       pacing.sample(interval);
       if (detail !== pacing.detail) resized = true;
     }
-    if (resized || !lastDraw || now - lastDraw >= pacing.interval - 1) {
-      if (resized) {
-        resize(still ? "still" : pacing.detail);
-        resized = false;
-      }
-      lastDraw = now;
-      draw(elapsed, restyle);
-      restyle = false;
+    const next = nextFrameTime(now, resized ? 0 : nextDraw, pacing.interval);
+    if (next === null) return;
+    if (resized) {
+      resize(still ? "still" : pacing.detail);
+      resized = false;
     }
+    nextDraw = next;
+    draw(elapsed, restyle);
+    restyle = false;
   };
 
   const redraw = () => {
-    lastDraw = 0;
-    if (!frame && !document.hidden) frame = requestAnimationFrame(tick);
+    nextDraw = 0;
+    if (!frame && visible && !outgoing && !document.hidden) frame = requestAnimationFrame(tick);
   };
   const sync = () => {
-    playing = !still && !document.hidden && document.hasFocus();
+    playing = !still && visible && !document.hidden && document.hasFocus();
     previousTick = 0;
     pacing.resetSample();
     cancelAnimationFrame(frame);
     frame = 0;
-    if (playing || !lastDraw) redraw();
+    if (playing || !nextDraw) redraw();
   };
+
+  // Fade the last frame instead of running two scenes. A quick reversal reuses this canvas.
+  const freeze = () => {
+    outgoing = true;
+    cancelAnimationFrame(frame);
+    frame = 0;
+  };
+  const resume = () => {
+    if (!outgoing) return;
+    outgoing = false;
+    sync();
+  };
+  layer?.addEventListener("outrostart", freeze);
+  layer?.addEventListener("introstart", resume);
 
   // Resize and paint together: changing the drawing buffer clears the previous frame.
   const queueResize = () => {
@@ -84,8 +103,16 @@ export function watchBackdrop(
   };
   const size = new ResizeObserver(queueResize);
   size.observe(canvas);
+  const visibility = new IntersectionObserver((entries) => {
+    const entry = entries.at(-1);
+    if (!entry || visible === entry.isIntersecting) return;
+    visible = entry.isIntersecting;
+    sync();
+  });
+  visibility.observe(canvas);
   addEventListener("resize", queueResize);
   const appearance = new MutationObserver(() => {
+    speed = Number(canvas.dataset?.speed ?? 100) / 100;
     const paused = canvas.hasAttribute("data-still");
     if (paused !== still) {
       still = paused;
@@ -95,7 +122,7 @@ export function watchBackdrop(
     restyle = true;
     redraw();
   });
-  appearance.observe(canvas, { attributeFilter: ["data-still"] });
+  appearance.observe(canvas, { attributeFilter: ["data-still", "data-speed", "data-hue"] });
   appearance.observe(document.documentElement, {
     attributeFilter: ["data-theme", "data-style", "style"],
   });
@@ -104,8 +131,11 @@ export function watchBackdrop(
   document.addEventListener("visibilitychange", sync);
 
   return () => {
-    cancelAnimationFrame(frame);
+    freeze();
+    layer?.removeEventListener("outrostart", freeze);
+    layer?.removeEventListener("introstart", resume);
     size.disconnect();
+    visibility.disconnect();
     removeEventListener("resize", queueResize);
     appearance.disconnect();
     removeEventListener("focus", sync);
@@ -134,6 +164,26 @@ function compile(gl: WebGLRenderingContext, type: number, source: string): WebGL
 interface Palette {
   accent: string;
   light: boolean;
+  hue: number;
+}
+
+// Match the gallery's CSS hue-rotate() in one shader pass, even at full resolution.
+export function hueRotation(degrees: number) {
+  const radians = (degrees * Math.PI) / 180;
+  const c = Math.cos(radians);
+  const s = Math.sin(radians);
+  const d = 1 - c;
+  return [
+    0.213 * (d - s) + c,
+    0.213 * d + 0.143 * s,
+    0.213 * d - 0.787 * s,
+    0.715 * (d - s),
+    0.715 * d + c + 0.14 * s,
+    0.715 * (d + s),
+    0.072 * d + 0.928 * s,
+    0.072 * d - 0.283 * s,
+    0.072 * (d + s) + c,
+  ];
 }
 
 function accentColor(value: string): [number, number, number] {
@@ -202,12 +252,14 @@ function createRenderer(gl: WebGLRenderingContext, kind: ShaderBackdrop) {
   const accent = gl.getUniformLocation(program, "u_accent");
   const light = gl.getUniformLocation(program, "u_light");
   const background = gl.getUniformLocation(program, "u_background");
+  const hue = gl.getUniformLocation(program, "u_hue");
 
   return (seconds: number, palette?: Palette) => {
     if (palette) {
       gl.uniform3fv(accent, accentColor(palette.accent));
       gl.uniform1f(light, palette.light ? 1 : 0);
       gl.uniform4fv(background, pageColor(canvas));
+      gl.uniformMatrix3fv(hue, false, hueRotation(palette.hue));
     }
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.uniform2f(resolution, canvas.width, canvas.height);
@@ -267,6 +319,7 @@ function startShader(canvas: HTMLCanvasElement, kind: ShaderBackdrop): (() => vo
       ? {
           accent: getComputedStyle(root).getPropertyValue("--accent").trim(),
           light: isLight(root.dataset.theme),
+          hue: Number(canvas.dataset.hue ?? 0),
         }
       : undefined;
     draw(GALLERY_TIME + elapsed / 1000, palette);
@@ -282,36 +335,8 @@ export function stillImage(kind: ShaderBackdrop, theme: string): string {
   return `/backdrops/${kind}${suffix}.webp`;
 }
 
-const previews = new Map<string, Map<string, string>>();
-
-/** Landscapes use fixed pigments. Only the five effects pick up a custom accent. */
 export function previewImage(kind: ShaderBackdrop, accent: string, theme: string): string {
-  if (Object.hasOwn(landscapes, kind)) return stillImage(kind, theme);
-
-  const light = isLight(theme);
-  const key = `${accent} ${light}`;
-  let frames = previews.get(key);
-  if (!frames) {
-    frames = renderEffects({ accent, light });
-    if (frames.size) previews.set(key, frames);
-  }
-  return frames.get(kind) ?? stillImage(kind, theme);
-}
-
-// A single, short-lived context for the entire strip, separate from the live wallpaper.
-function renderEffects(palette: Palette): Map<string, string> {
-  const frames = new Map<string, string>();
-  const canvas = document.createElement("canvas");
-  canvas.width = 224;
-  canvas.height = 138;
-  const gl = contextFor(canvas);
-  if (!gl) return frames;
-  for (const kind of Object.keys(effects) as (keyof typeof effects)[]) {
-    const draw = createRenderer(gl, kind);
-    if (!draw || gl.isContextLost()) break;
-    draw(GALLERY_TIME, palette);
-    frames.set(kind, canvas.toDataURL());
-  }
-  gl.getExtension("WEBGL_lose_context")?.loseContext();
-  return frames;
+  const folder = Object.hasOwn(effects, kind) ? `${accent}/` : "";
+  const suffix = isLight(theme) ? "-light" : "";
+  return `/backdrops/previews/${folder}${kind}${suffix}.webp`;
 }

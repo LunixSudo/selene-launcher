@@ -2,6 +2,7 @@ import type { Messages } from "./index.svelte";
 
 export const en: Messages = {
   workbench: {
+    readOnly: "This file is read-only.",
     openEditor: "Open in editor",
     openWindow: "Open in new window",
     openFiles: "Open files",
@@ -48,6 +49,9 @@ export const en: Messages = {
     back: "Back",
   },
   account: {
+    loadFailed: "Couldn’t load your accounts.",
+    switchFailed: "Couldn’t switch accounts.",
+    signOutFailed: "Couldn’t sign out.",
     signIn: "Sign in",
     add: "Add account",
     waiting: "Finish signing in in your browser",
@@ -218,6 +222,7 @@ export const en: Messages = {
     loadingMore: "Loading…",
   },
   launch: {
+    eventsFailed: "Couldn’t connect to game events.",
     importing: "Importing…",
     importingCount: "Importing {done}/{total}",
     installing: "Installing add-ons…",
@@ -256,6 +261,9 @@ export const en: Messages = {
     missing: "The license list is generated when the installer is built.",
   },
   privacy: {
+    readFailed: "Couldn’t check whether you accepted this version of the policy. Try again.",
+    saveFailed:
+      "Couldn’t save your choice. Check free disk space and write permissions, then try again.",
     title: "Privacy policy",
     lead: "Read it and accept it to use the launcher.",
     updated: "We updated the privacy policy. Read it and accept it to keep using the launcher.",
@@ -458,6 +466,7 @@ export const en: Messages = {
       confirm: "Turn on anyway",
     },
     allCategories: "All categories",
+    reloadCategories: "Reload categories",
     sorts: {
       relevance: "Best match",
       downloads: "Most downloaded",
@@ -509,6 +518,7 @@ export const en: Messages = {
     },
   },
   servers: {
+    reload: "Reload from disk",
     empty: "No servers yet",
     emptyHint: "Add a server and it shows up in the game's Multiplayer list.",
     add: "Add server",
@@ -529,6 +539,9 @@ export const en: Messages = {
     delete: "Delete",
   },
   logs: {
+    readFailed: "Couldn’t load the game log.",
+    copyFailed: "Couldn’t copy the text. Select the lines manually.",
+    noMatch: "No matching lines",
     filter: "Filter",
     copy: "Copy",
     copied: "Copied",
@@ -630,7 +643,6 @@ export const en: Messages = {
       codeCache: "Bigger code cache",
       numa: "NUMA aware",
       ipv4: "Prefer IPv4",
-      oldForge: "Old Forge compatibility",
     },
     flagHints: {
       g1: "G1 with short pauses, fewer freezes",
@@ -645,7 +657,6 @@ export const en: Messages = {
       codeCache: "Fewer hitches in large modpacks",
       numa: "For server CPUs and multi-socket machines",
       ipv4: "Helps when servers won't connect",
-      oldForge: "Skips checks that break Forge 1.7–1.12",
     },
   },
   update: {
@@ -768,7 +779,10 @@ export const en: Messages = {
     resetHint: "Go back to the skin Minecraft gave the account.",
     resetButton: "Reset",
     textureError: "Couldn’t load the skin texture.",
-    noPreview: "The 3D preview needs a graphics card with WebGL, which this PC does not offer.",
+    loadingPreview: "Loading model…",
+    previewError: "Couldn’t load the 3D preview.",
+    capeError: "Couldn’t load the cape.",
+    noPreview: "WebGL is unavailable. Check your graphics driver.",
   },
   discord: {
     idle: "In the launcher",
@@ -803,6 +817,7 @@ export const en: Messages = {
     },
   },
   errors: {
+    invalidJavaArgs: "Check for unmatched double quotes in the Java arguments.",
     invalidArchive:
       "Could not read the backup. Check the ZIP and its level.dat file or choose another backup.",
     packIncomplete: "Modpack installation is incomplete.",
@@ -833,6 +848,9 @@ export const en: Messages = {
       "This instance has no worlds yet. Create one in the game, then add the data pack to it.",
     noCompatibleVersion: "This mod has no version for this instance.",
     alreadyRunning: "This instance is already running.",
+    invalidServerList:
+      "Couldn’t read servers.dat. Check the file in the instance folder and try again.",
+    serverListChanged: "The server list changed on disk. Reload it and try again.",
     cancelled: "The download was cancelled.",
     gameRunning: "Close the game and wait for downloads to finish first.",
     javaNotFound: "The chosen Java was not found. Check the path in the instance settings.",

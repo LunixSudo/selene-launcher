@@ -16,10 +16,6 @@ export const JAVA_FLAGS = {
   numa: ["-XX:+UseNUMA"],
   ipv4: ["-Djava.net.preferIPv4Stack=true"],
   utf8: ["-Dfile.encoding=UTF-8"],
-  oldForge: [
-    "-Dfml.ignoreInvalidMinecraftCertificates=true",
-    "-Dfml.ignorePatchDiscrepancies=true",
-  ],
 } as const;
 
 export type JavaFlag = keyof typeof JAVA_FLAGS;
@@ -28,7 +24,7 @@ export type JavaFlag = keyof typeof JAVA_FLAGS;
 export const COLLECTORS: JavaFlag[] = ["g1", "zgc"];
 
 function tokens(args: string): string[] {
-  return args.split(/\s+/).filter(Boolean);
+  return args.match(/(?:[^\s"]|"[^"]*"?)+/g) ?? [];
 }
 
 export function hasFlag(args: string, flag: JavaFlag): boolean {

@@ -1,7 +1,7 @@
 //! Portable server data and the text files shown in the launcher.
 
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -9,16 +9,191 @@ use zip::{ZipWriter, write::SimpleFileOptions};
 
 use super::{Engine, Server, invalid};
 use crate::archive::{self, ARCHIVE_LIMIT, ENTRY_LIMIT};
+use crate::editor::{self, EditError};
 use crate::fs::portable_name;
 use crate::{Error, Result};
 
-const TEXT_LIMIT: u64 = 1024 * 1024;
+const TEXT_EXTENSIONS: &[&str] = &[
+    "astro",
+    "atom",
+    "bash",
+    "bash_profile",
+    "bashrc",
+    "bat",
+    "bbmodel",
+    "c",
+    "cc",
+    "cfg",
+    "cjs",
+    "clj",
+    "cljc",
+    "cljs",
+    "cls",
+    "cmake",
+    "cmd",
+    "coffee",
+    "comp",
+    "conf",
+    "containerfile",
+    "cpp",
+    "cs",
+    "csproj",
+    "css",
+    "csx",
+    "cts",
+    "cxx",
+    "dart",
+    "ddl",
+    "diff",
+    "dml",
+    "dockerfile",
+    "dpr",
+    "editorconfig",
+    "edn",
+    "env",
+    "erl",
+    "es6",
+    "feature",
+    "frag",
+    "fs",
+    "fsh",
+    "fsi",
+    "fsproj",
+    "fsx",
+    "gemspec",
+    "geojson",
+    "geom",
+    "gitconfig",
+    "glsl",
+    "go",
+    "gradle",
+    "groovy",
+    "gvy",
+    "h",
+    "har",
+    "hh",
+    "hpp",
+    "hrl",
+    "hs",
+    "htm",
+    "html",
+    "http",
+    "hxx",
+    "ini",
+    "inl",
+    "ino",
+    "ipynb",
+    "j2",
+    "jade",
+    "java",
+    "jinja",
+    "jinja2",
+    "jl",
+    "js",
+    "json",
+    "json5",
+    "jsonc",
+    "jsx",
+    "ksh",
+    "kt",
+    "kts",
+    "lang",
+    "less",
+    "lhs",
+    "log",
+    "lua",
+    "m",
+    "markdown",
+    "mcfunction",
+    "mcmeta",
+    "md",
+    "mdown",
+    "mdx",
+    "mjs",
+    "ml",
+    "mli",
+    "mm",
+    "mts",
+    "mysql",
+    "nginx",
+    "pas",
+    "patch",
+    "pgsql",
+    "php",
+    "phpt",
+    "phtml",
+    "pl",
+    "plist",
+    "pm",
+    "pom",
+    "pp",
+    "profile",
+    "properties",
+    "proto",
+    "ps1",
+    "psd1",
+    "psm1",
+    "pug",
+    "pxd",
+    "pxi",
+    "py",
+    "py3",
+    "pyi",
+    "pyw",
+    "pyx",
+    "r",
+    "rake",
+    "rb",
+    "rest",
+    "rs",
+    "rscript",
+    "rss",
+    "ru",
+    "sass",
+    "sbt",
+    "sc",
+    "scala",
+    "scss",
+    "sh",
+    "sk",
+    "skript",
+    "sql",
+    "sty",
+    "svelte",
+    "svg",
+    "swift",
+    "tesc",
+    "tese",
+    "tex",
+    "text",
+    "toml",
+    "ts",
+    "tsx",
+    "txt",
+    "vb",
+    "vba",
+    "vbproj",
+    "vbs",
+    "vert",
+    "vsh",
+    "vue",
+    "xhtml",
+    "xml",
+    "xsd",
+    "xsl",
+    "xslt",
+    "yaml",
+    "yml",
+    "zsh",
+    "zshrc",
+];
 const MANIFEST: &str = "selene-project.json";
 
 #[derive(Serialize)]
 pub struct Entry {
     name: String,
     directory: bool,
+    editable: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -57,43 +232,25 @@ fn project_path(name: &str) -> Result<&Path> {
     Ok(path)
 }
 
+fn supported_text(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|v| v.to_str()) else {
+        return false;
+    };
+    let name = name.to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "dockerfile" | "containerfile" | "rakefile" | "gemfile" | "jenkinsfile" | "makefile"
+    ) || name
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| TEXT_EXTENSIONS.contains(&ext))
+}
+
 pub fn text_path(name: &str) -> Result<&Path> {
     let path = project_path(name)?;
-    let ext = path
-        .extension()
-        .and_then(|v| v.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if matches!(
-        ext.as_str(),
-        "txt"
-            | "md"
-            | "json"
-            | "yml"
-            | "yaml"
-            | "toml"
-            | "properties"
-            | "conf"
-            | "cfg"
-            | "java"
-            | "kt"
-            | "kts"
-            | "gradle"
-            | "xml"
-            | "mcfunction"
-            | "mcmeta"
-            | "lang"
-            | "js"
-            | "ts"
-            | "css"
-            | "html"
-            | "skript"
-            | "sk"
-    ) {
-        Ok(path)
-    } else {
-        Err(invalid("invalidPath"))
+    if !supported_text(path) {
+        return Err(invalid("invalidPath"));
     }
+    Ok(path)
 }
 
 pub fn files(dir: &Path, name: &str) -> Result<Vec<Entry>> {
@@ -117,6 +274,7 @@ pub fn files(dir: &Path, name: &str) -> Result<Vec<Entry>> {
         let meta = path.symlink_metadata().map_err(|e| Error::io(&path, e))?;
         if !crate::fs::is_link(&meta) && (meta.is_dir() || meta.is_file()) {
             entries.push(Entry {
+                editable: meta.is_file() && supported_text(&path),
                 name: child,
                 directory: meta.is_dir(),
             });
@@ -130,50 +288,41 @@ pub fn files(dir: &Path, name: &str) -> Result<Vec<Entry>> {
     Ok(entries)
 }
 
-pub fn read_text(dir: &Path, name: &str) -> Result<String> {
+fn checked_text_path(dir: &Path, name: &str) -> Result<PathBuf> {
     let rel = text_path(name)?;
     crate::fs::check_unlinked(dir, rel)?;
-    let path = dir.join(rel);
-    let file = File::open(&path).map_err(|e| Error::io(&path, e))?;
-    let meta = file.metadata().map_err(|e| Error::io(&path, e))?;
-    if !meta.is_file() || meta.len() > TEXT_LIMIT {
-        return Err(invalid("fileTooLarge"));
+    Ok(dir.join(rel))
+}
+
+pub fn validate_new_file(dir: &Path, name: &str) -> Result<()> {
+    let path = checked_text_path(dir, name)?;
+    if path.try_exists().map_err(|e| Error::io(&path, e))? {
+        return Err(invalid("editConflict"));
     }
-    let bytes = crate::fs::read_limited(file, TEXT_LIMIT).map_err(|e| Error::io(&path, e))?;
-    String::from_utf8(bytes).map_err(|_| invalid("invalidPath"))
+    Ok(())
+}
+
+fn edit_error(error: EditError) -> Error {
+    invalid(match error {
+        EditError::InvalidPath => "invalidPath",
+        EditError::FileTooLarge => "fileTooLarge",
+        EditError::EditConflict => "editConflict",
+        EditError::ReadOnly => "readOnly",
+        EditError::Io => "io",
+    })
+}
+
+pub fn read_text(dir: &Path, name: &str) -> Result<String> {
+    editor::read(&checked_text_path(dir, name)?).map_err(edit_error)
 }
 
 pub fn write_text(dir: &Path, name: &str, text: &str, original: Option<&str>) -> Result<()> {
-    if text.len() as u64 > TEXT_LIMIT {
-        return Err(invalid("fileTooLarge"));
-    }
-    let rel = text_path(name)?;
-    crate::fs::check_unlinked(dir, rel)?;
-    let path = dir.join(rel);
-    if let Some(previous) = original
-        && (!path.try_exists().map_err(|e| Error::io(&path, e))?
-            || read_text(dir, name)? != previous)
-    {
-        return Err(invalid("editConflict"));
-    }
-    let parent = path.parent().ok_or_else(|| invalid("invalidPath"))?;
-    fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
-    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| Error::io(parent, e))?;
-    temp.write_all(text.as_bytes())
-        .and_then(|()| temp.as_file().sync_all())
-        .map_err(|e| Error::io(&path, e))?;
+    let path = checked_text_path(dir, name)?;
     if original.is_none() {
-        temp.persist_noclobber(&path).map_err(|e| {
-            if e.error.kind() == io::ErrorKind::AlreadyExists {
-                invalid("editConflict")
-            } else {
-                Error::io(&path, e.error)
-            }
-        })?;
-    } else {
-        temp.persist(&path).map_err(|e| Error::io(&path, e.error))?;
+        let parent = path.parent().ok_or_else(|| invalid("invalidPath"))?;
+        fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
     }
-    Ok(())
+    editor::write(&path, text, original).map_err(edit_error)
 }
 
 fn walk(
@@ -484,7 +633,18 @@ mod tests {
         let base = tempfile::tempdir().unwrap();
         let (_, dir) = fixture(base.path());
         let path = "src/main/Main.java";
+        validate_new_file(&dir, path).unwrap();
         write_text(&dir, path, "first", None).unwrap();
+        assert!(validate_new_file(&dir, path).is_err());
+        assert!(files(&dir, "src/main").unwrap()[0].editable);
+        for name in [
+            "src/Main.rs",
+            "web/view.svelte",
+            "config/server.yml",
+            "Makefile",
+        ] {
+            validate_new_file(&dir, name).unwrap();
+        }
         assert!(write_text(&dir, path, "duplicate", None).is_err());
         write_text(&dir, path, "second", Some("first")).unwrap();
         assert!(write_text(&dir, path, "third", Some("first")).is_err());
@@ -497,6 +657,7 @@ mod tests {
             "aux.txt",
             "notes:extra.txt",
         ] {
+            assert!(validate_new_file(&dir, name).is_err());
             assert!(write_text(&dir, name, "content", None).is_err());
         }
         assert!(

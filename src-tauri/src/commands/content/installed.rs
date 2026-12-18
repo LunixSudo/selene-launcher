@@ -2,7 +2,7 @@ use super::{ContentTask, Stage};
 use crate::error::CommandResult;
 use crate::state::Launcher;
 use crate::watch::FolderWatch;
-use selene_core::content::{ContentUpdate, InstalledFile, Source};
+use selene_core::content::{ContentLabel, ContentUpdate, InstalledFile, Source};
 use selene_core::mods::ContentKind;
 use std::collections::HashMap;
 use tauri::{AppHandle, State};
@@ -24,14 +24,33 @@ pub async fn installed_projects(
 #[tauri::command]
 pub async fn installed_content(
     launcher: State<'_, Launcher>,
+    webview: tauri::Webview,
     instance_id: String,
     kind: ContentKind,
     world: Option<String>,
+    preview: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> CommandResult<Vec<InstalledFile>> {
-    Ok(launcher
-        .content()
+    let content = launcher.content();
+    if let Some(preview) = preview {
+        let channel = preview.channel_on(webview);
+        return Ok(content
+            .preview_installed_content(&instance_id, kind, world.as_deref(), |files| {
+                // Closing the tab may detach the preview before the final response.
+                let _ = channel.send(files);
+            })
+            .await?);
+    }
+    Ok(content
         .installed_content(&instance_id, kind, world.as_deref())
         .await?)
+}
+
+#[tauri::command]
+pub async fn refresh_installed_labels(
+    launcher: State<'_, Launcher>,
+    hashes: Vec<String>,
+) -> CommandResult<HashMap<String, ContentLabel>> {
+    Ok(launcher.content().refresh_installed_labels(&hashes).await)
 }
 
 #[tauri::command]
@@ -84,6 +103,27 @@ pub async fn remove_content(
     Ok(launcher
         .content()
         .remove_content(&instance_id, kind, world.as_deref(), &file_name)
+        .await?)
+}
+
+#[tauri::command]
+pub async fn count_content_updates(
+    launcher: State<'_, Launcher>,
+    webview: tauri::Webview,
+    instance_id: String,
+    kind: ContentKind,
+    hashes: Option<Vec<String>>,
+    preview: Option<tauri::ipc::JavaScriptChannelId>,
+) -> CommandResult<Option<usize>> {
+    let send = preview.map(|id| {
+        let channel = id.channel_on(webview);
+        move |rows: Vec<InstalledFile>| {
+            let _ = channel.send(rows);
+        }
+    });
+    Ok(launcher
+        .content()
+        .count_content_updates(&instance_id, kind, hashes.as_deref(), send)
         .await?)
 }
 

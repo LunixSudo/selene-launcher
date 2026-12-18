@@ -2,6 +2,7 @@
   import { coverOf, iconOf } from "#lib/appearance.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { sections } from "#lib/navigation.ts";
+  import { popup } from "#lib/popup.ts";
   import { library } from "#lib/state/instances.svelte.ts";
   import { ui } from "#lib/state/ui.svelte.ts";
   import { goto } from "$app/navigation";
@@ -87,8 +88,19 @@
 </script>
 
 {#if ui.paletteOpen}
-  <div class="scrim" aria-hidden="true" onclick={() => (ui.paletteOpen = false)}></div>
-  <div class="palette" role="dialog" aria-modal="true" aria-label={t("palette.title")}>
+  <div
+    class="scrim"
+    transition:popup={0}
+    aria-hidden="true"
+    onclick={() => (ui.paletteOpen = false)}
+  ></div>
+  <div
+    class="palette"
+    transition:popup={-8}
+    role="dialog"
+    aria-modal="true"
+    aria-label={t("palette.title")}
+  >
     <label class="field">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5 20 20" />
@@ -150,14 +162,6 @@
       0 30px 60px -20px rgb(0 0 0 / 0.6);
     backdrop-filter: var(--glass);
     transform: translateX(-50%);
-    animation: drop 320ms var(--spring);
-  }
-
-  @keyframes drop {
-    from {
-      opacity: 0;
-      transform: translate(-50%, -8px) scale(0.98);
-    }
   }
 
   .field {

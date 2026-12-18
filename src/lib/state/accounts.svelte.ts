@@ -1,10 +1,15 @@
 import { type Account, api, type CommandError, isCommandError } from "#lib/api.ts";
+import { t } from "#lib/i18n/index.svelte.ts";
 import { prepareAll } from "./instances.svelte";
 import { clearSkinProfile } from "./skin-profile.svelte.ts";
+import { toast } from "./toasts.svelte.ts";
 
 export const session = $state({
   accounts: [] as Account[],
   active: null as string | null,
+  loading: true,
+  loadFailed: false,
+  changing: false,
   signingIn: false,
   error: null as CommandError | null,
   /** Asks for a player name: for a new account that has none, or to change the active one. */
@@ -20,26 +25,41 @@ export function activeAccount(): Account | undefined {
   return session.accounts.find((account) => account.id === session.active);
 }
 
-export async function loadAccounts() {
-  const list = await api.accounts();
-  session.accounts = list.accounts;
-  session.active = list.active;
+// A skin refresh may have started before the player changed accounts.
+let revision = 0;
+
+export async function loadAccounts(): Promise<boolean> {
+  const read = ++revision;
+  session.loading = true;
+  try {
+    const list = await api.accounts();
+    if (read !== revision) return false;
+    session.accounts = list.accounts;
+    session.active = list.active;
+    session.loadFailed = false;
+    return true;
+  } catch {
+    if (read === revision) session.loadFailed = true;
+    return false;
+  } finally {
+    if (read === revision) session.loading = false;
+  }
 }
 
 /** Resolves to whether an account is ready to play. */
 export async function signIn(): Promise<boolean> {
-  if (session.signingIn) return false;
+  if (session.signingIn || session.changing) return false;
   session.signingIn = true;
   session.error = null;
   cancelling = false;
   try {
-    await api.signIn();
+    const account = await api.signIn();
     clearSkinProfile();
-    await loadAccounts();
-    session.expired = session.expired.filter((id) => id !== session.active);
+    session.expired = session.expired.filter((id) => id !== account.id);
+    const loaded = await loadAccounts();
     // Instances added before signing in could not download their game yet.
     void prepareAll();
-    return true;
+    return loaded && session.active === account.id;
   } catch (error) {
     if (isCommandError(error) && error.kind === "needsPlayerName") {
       session.naming = "create";
@@ -70,16 +90,39 @@ export async function cancelSignIn() {
 }
 
 export async function signOut(id: string) {
-  await api.signOut(id);
-  if (session.active === id) clearSkinProfile();
-  session.expired = session.expired.filter((entry) => entry !== id);
-  await loadAccounts();
+  if (session.changing || session.signingIn) return;
+  session.changing = true;
+  try {
+    await api.signOut(id);
+    if (session.active === id) {
+      clearSkinProfile();
+      session.active = null;
+    }
+    session.accounts = session.accounts.filter((account) => account.id !== id);
+    session.expired = session.expired.filter((entry) => entry !== id);
+    await loadAccounts();
+  } catch {
+    toast({ title: t("account.menu"), body: t("account.signOutFailed") });
+  } finally {
+    session.changing = false;
+  }
 }
 
 export async function switchAccount(id: string) {
-  await api.setActiveAccount(id);
-  if (session.active !== id) clearSkinProfile();
-  session.active = id;
+  if (session.changing || session.signingIn || id === session.active) return;
+  session.changing = true;
+  try {
+    await api.setActiveAccount(id);
+    revision++;
+    session.loading = false;
+    session.loadFailed = false;
+    clearSkinProfile();
+    session.active = id;
+  } catch {
+    toast({ title: t("account.menu"), body: t("account.switchFailed") });
+  } finally {
+    session.changing = false;
+  }
 }
 
 /** Gives the player its name: finishes a sign-in that needed one, or renames the player. */

@@ -2,6 +2,7 @@ import type { Messages } from "./index.svelte";
 
 export const pl: Messages = {
   workbench: {
+    readOnly: "Plik jest tylko do odczytu.",
     openEditor: "Otwórz w edytorze",
     openWindow: "Otwórz w osobnym oknie",
     openFiles: "Otwarte pliki",
@@ -48,6 +49,9 @@ export const pl: Messages = {
     back: "Wstecz",
   },
   account: {
+    loadFailed: "Nie udało się wczytać kont.",
+    switchFailed: "Nie udało się zmienić konta.",
+    signOutFailed: "Nie udało się wylogować.",
     signIn: "Zaloguj się",
     add: "Dodaj konto",
     waiting: "Dokończ logowanie w przeglądarce",
@@ -219,6 +223,7 @@ export const pl: Messages = {
     loadingMore: "Wczytywanie…",
   },
   launch: {
+    eventsFailed: "Nie udało się połączyć ze źródłem zdarzeń gry.",
     importing: "Importowanie…",
     importingCount: "Importowanie {done}/{total}",
     installing: "Instalowanie dodatków…",
@@ -257,6 +262,10 @@ export const pl: Messages = {
     missing: "Lista licencji powstaje podczas budowania instalatora.",
   },
   privacy: {
+    readFailed:
+      "Nie udało się sprawdzić, czy ta wersja polityki została zaakceptowana. Spróbuj ponownie.",
+    saveFailed:
+      "Nie udało się zapisać wyboru. Sprawdź wolne miejsce i uprawnienia do zapisu, a następnie spróbuj ponownie.",
     title: "Polityka prywatności",
     lead: "Przeczytaj ją i zaakceptuj, aby korzystać z launchera.",
     updated:
@@ -462,6 +471,7 @@ export const pl: Messages = {
       confirm: "Włącz mimo to",
     },
     allCategories: "Wszystkie kategorie",
+    reloadCategories: "Wczytaj kategorie",
     sorts: {
       relevance: "Najtrafniejsze",
       downloads: "Najczęściej pobierane",
@@ -513,6 +523,7 @@ export const pl: Messages = {
     },
   },
   servers: {
+    reload: "Wczytaj ponownie z dysku",
     empty: "Brak serwerów",
     emptyHint: "Dodaj serwer, a pojawi się na liście Gry wieloosobowej.",
     add: "Dodaj serwer",
@@ -533,6 +544,9 @@ export const pl: Messages = {
     delete: "Usuń",
   },
   logs: {
+    readFailed: "Nie udało się odczytać dziennika gry.",
+    copyFailed: "Nie udało się skopiować tekstu. Zaznacz wiersze ręcznie.",
+    noMatch: "Brak pasujących wierszy",
     filter: "Filtr",
     copy: "Kopiuj",
     copied: "Skopiowano",
@@ -635,7 +649,6 @@ export const pl: Messages = {
       codeCache: "Większa pamięć kodu",
       numa: "Uwzględniaj NUMA",
       ipv4: "Preferuj IPv4",
-      oldForge: "Zgodność ze starym Forge",
     },
     flagHints: {
       g1: "G1 z krótkimi przerwami, mniej przycięć",
@@ -650,7 +663,6 @@ export const pl: Messages = {
       codeCache: "Mniej przycięć w dużych paczkach",
       numa: "Dla procesorów serwerowych i wielu gniazd",
       ipv4: "Pomaga, gdy serwery się nie łączą",
-      oldForge: "Pomija testy, które psują Forge 1.7–1.12",
     },
   },
   update: {
@@ -772,7 +784,10 @@ export const pl: Messages = {
     resetHint: "Wróć do skina, który Minecraft nadał kontu.",
     resetButton: "Przywróć",
     textureError: "Nie udało się wczytać tekstury skórki.",
-    noPreview: "Podgląd 3D wymaga karty graficznej z WebGL, a ten komputer go nie obsługuje.",
+    loadingPreview: "Wczytywanie modelu…",
+    previewError: "Nie udało się wczytać podglądu 3D.",
+    capeError: "Nie udało się wczytać peleryny.",
+    noPreview: "WebGL jest niedostępny. Sprawdź sterownik karty graficznej.",
   },
   discord: {
     idle: "W launcherze",
@@ -806,6 +821,7 @@ export const pl: Messages = {
     },
   },
   errors: {
+    invalidJavaArgs: "Sprawdź, czy podwójne cudzysłowy w argumentach Javy są zamknięte.",
     invalidArchive:
       "Nie można odczytać kopii. Sprawdź archiwum ZIP i plik level.dat lub wybierz inną kopię.",
     packIncomplete: "Instalacja paczki modów nie została ukończona.",
@@ -837,6 +853,9 @@ export const pl: Messages = {
       "Ta instancja nie ma jeszcze światów. Utwórz świat w grze, a potem dodaj do niego paczkę danych.",
     noCompatibleVersion: "Ten mod nie ma wersji dla tej instancji.",
     alreadyRunning: "Ta instancja już działa.",
+    invalidServerList:
+      "Nie udało się odczytać servers.dat. Sprawdź plik w folderze instancji i spróbuj ponownie.",
+    serverListChanged: "Lista serwerów uległa zmianie. Wczytaj ją ponownie i spróbuj jeszcze raz.",
     cancelled: "Pobieranie anulowano.",
     gameRunning: "Najpierw zamknij grę i poczekaj na koniec pobierania.",
     javaNotFound: "Nie znaleziono wybranej Javy. Sprawdź ścieżkę w ustawieniach instancji.",

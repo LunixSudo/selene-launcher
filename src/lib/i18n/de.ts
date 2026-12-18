@@ -2,6 +2,7 @@ import type { Messages } from "./index.svelte";
 
 export const de: Messages = {
   workbench: {
+    readOnly: "Diese Datei ist schreibgeschützt.",
     openEditor: "Im Editor öffnen",
     openWindow: "In eigenem Fenster öffnen",
     openFiles: "Offene Dateien",
@@ -49,6 +50,9 @@ export const de: Messages = {
     back: "Zurück",
   },
   account: {
+    loadFailed: "Konten konnten nicht geladen werden.",
+    switchFailed: "Kontowechsel fehlgeschlagen.",
+    signOutFailed: "Abmeldung fehlgeschlagen.",
     signIn: "Anmelden",
     add: "Konto hinzufügen",
     waiting: "Schließe die Anmeldung im Browser ab",
@@ -223,6 +227,7 @@ export const de: Messages = {
     loadingMore: "Wird geladen…",
   },
   launch: {
+    eventsFailed: "Spielereignisse können gerade nicht empfangen werden.",
     importing: "Wird importiert…",
     importingCount: "Import {done}/{total}",
     installing: "Erweiterungen werden installiert…",
@@ -261,6 +266,10 @@ export const de: Messages = {
     missing: "Die Lizenzliste wird beim Erstellen des Installers erzeugt.",
   },
   privacy: {
+    readFailed:
+      "Es konnte nicht geprüft werden, ob Sie dieser Version zugestimmt haben. Versuchen Sie es erneut.",
+    saveFailed:
+      "Ihre Auswahl konnte nicht gespeichert werden. Prüfen Sie den freien Speicherplatz und die Schreibrechte und versuchen Sie es erneut.",
     title: "Datenschutzerklärung",
     lead: "Lies und akzeptiere sie, um den Launcher zu nutzen.",
     updated:
@@ -475,6 +484,7 @@ export const de: Messages = {
       confirm: "Trotzdem aktivieren",
     },
     allCategories: "Alle Kategorien",
+    reloadCategories: "Kategorien neu laden",
     sorts: {
       relevance: "Beste Treffer",
       downloads: "Meiste Downloads",
@@ -526,6 +536,7 @@ export const de: Messages = {
     },
   },
   servers: {
+    reload: "Neu von der Festplatte laden",
     empty: "Noch keine Server",
     emptyHint: "Füge einen Server hinzu, dann erscheint er in der Mehrspieler-Liste des Spiels.",
     add: "Server hinzufügen",
@@ -546,6 +557,9 @@ export const de: Messages = {
     delete: "Löschen",
   },
   logs: {
+    readFailed: "Spielprotokoll konnte nicht geladen werden.",
+    copyFailed: "Kopieren fehlgeschlagen. Markiere die Zeilen von Hand.",
+    noMatch: "Keine passenden Zeilen",
     filter: "Filter",
     copy: "Kopieren",
     copied: "Kopiert",
@@ -649,7 +663,6 @@ export const de: Messages = {
       codeCache: "Größerer Code-Cache",
       numa: "NUMA berücksichtigen",
       ipv4: "IPv4 bevorzugen",
-      oldForge: "Kompatibilität für altes Forge",
     },
     flagHints: {
       g1: "G1 mit kurzen Pausen, weniger Ruckler",
@@ -664,7 +677,6 @@ export const de: Messages = {
       codeCache: "Weniger Ruckler in großen Modpacks",
       numa: "Für Server-CPUs und Mehrsockel-Systeme",
       ipv4: "Hilft, wenn Server nicht verbinden",
-      oldForge: "Überspringt Prüfungen, die Forge 1.7–1.12 stören",
     },
   },
   update: {
@@ -789,7 +801,10 @@ export const de: Messages = {
     resetHint: "Zurück zu dem Skin, den Minecraft dem Konto gegeben hat.",
     resetButton: "Zurücksetzen",
     textureError: "Die Skin-Textur konnte nicht geladen werden.",
-    noPreview: "Die 3D-Vorschau braucht eine Grafikkarte mit WebGL, die dieser PC nicht bietet.",
+    loadingPreview: "Modell wird geladen…",
+    previewError: "Die 3D-Vorschau konnte nicht geladen werden.",
+    capeError: "Der Umhang konnte nicht geladen werden.",
+    noPreview: "WebGL ist nicht verfügbar. Prüfe deinen Grafiktreiber.",
   },
   discord: {
     idle: "Im Launcher",
@@ -824,6 +839,8 @@ export const de: Messages = {
     },
   },
   errors: {
+    invalidJavaArgs:
+      "Prüfe, ob die doppelten Anführungszeichen in den Java-Argumenten paarweise stehen.",
     invalidArchive:
       "Sicherung nicht lesbar. Prüfe das ZIP-Archiv und die Datei level.dat oder wähle eine andere Sicherung.",
     packIncomplete: "Die Installation des Modpacks ist unvollständig.",
@@ -858,6 +875,10 @@ export const de: Messages = {
       "Diese Instanz hat noch keine Welten. Erstelle eine im Spiel und füge dann das Datenpaket hinzu.",
     noCompatibleVersion: "Dieser Mod hat keine Version für diese Instanz.",
     alreadyRunning: "Diese Instanz läuft bereits.",
+    invalidServerList:
+      "servers.dat konnte nicht gelesen werden. Prüfe die Datei im Instanzordner und versuche es erneut.",
+    serverListChanged:
+      "Die Serverliste wurde geändert. Lade sie erneut und wiederhole die Änderung.",
     cancelled: "Der Download wurde abgebrochen.",
     gameRunning: "Schließe zuerst das Spiel und warte, bis die Downloads fertig sind.",
     javaNotFound:

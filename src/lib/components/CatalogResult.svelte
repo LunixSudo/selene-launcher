@@ -26,6 +26,7 @@
           src={hit.iconUrl}
           alt=""
           loading="lazy"
+          onload={(event) => event.currentTarget.setAttribute("data-ready", "")}
           onerror={(event) => event.currentTarget.setAttribute("hidden", "")}
         >
       {/key}
@@ -88,6 +89,10 @@
     text-transform: uppercase;
   }
 
+  .icon:has(img:not([hidden])) {
+    color: transparent;
+  }
+
   img {
     position: absolute;
     inset: 0;
@@ -95,6 +100,12 @@
     height: 100%;
     background: var(--surface-solid);
     object-fit: cover;
+    opacity: 0;
+    transition: opacity 160ms var(--ease);
+  }
+
+  img:global([data-ready]) {
+    opacity: 1;
   }
 
   .info {

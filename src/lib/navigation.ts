@@ -1,3 +1,11 @@
+import { preloadSkinViewer } from "./skin-texture.ts";
+import { activeAccount } from "./state/accounts.svelte.ts";
+
+/** Without a profile skin, the first preview starts when a saved skin is picked. */
+export function preloadAccountViewer() {
+  if (activeAccount()?.skin) preloadSkinViewer();
+}
+
 export const sections = [
   {
     href: "/",

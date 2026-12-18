@@ -331,6 +331,9 @@ impl Instances {
         java_args: &str,
         java_path: Option<PathBuf>,
     ) -> Result<Instance> {
+        if !auto_java_args {
+            crate::launch::manual_args(java_args)?;
+        }
         self.edit(id, |instance| {
             instance.auto_java_args = auto_java_args;
             java_args.trim().clone_into(&mut instance.java_args);

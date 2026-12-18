@@ -23,7 +23,7 @@ function advance(pacing: BackdropPacing, frames: number, interval: number) {
 }
 
 test("a single busy transition and a stable 30 Hz display do not lower resolution", () => {
-  const pacing = new BackdropPacing(false);
+  const pacing = new BackdropPacing(desktop);
   pacing.sample(180);
   advance(pacing, 5, 65);
   advance(pacing, 240, 1000 / 30);
@@ -31,14 +31,17 @@ test("a single busy transition and a stable 30 Hz display do not lower resolutio
   expect(pacing.interval).toBeCloseTo(1000 / 30);
 });
 
-test("repeated stutters reduce resolution before frame rate and recover gradually", () => {
-  const pacing = new BackdropPacing(true);
+test("hardware playback keeps sharp frames when first backing off under load", () => {
+  const pacing = new BackdropPacing(laptop);
+  expect(pacing.interval).toBeCloseTo(1000 / 30);
   for (let i = 0; i < 24; i++) {
     advance(pacing, 3, 16);
     pacing.sample(52);
   }
-  expect(pacing.detail).toBeLessThan(1);
+  expect(pacing.detail).toBe(1);
   expect(pacing.interval).toBeCloseTo(1000 / 15);
+  advance(pacing, 49, 50);
+  expect(pacing.detail).toBe(0.8);
   advance(pacing, 120, 16);
   expect(pacing.detail).toBeLessThan(1);
   advance(pacing, 360, 16);
@@ -47,6 +50,17 @@ test("repeated stutters reduce resolution before frame rate and recover graduall
   expect(pacing.interval).toBeCloseTo(1000 / 7.5);
   expect(pacing.detail).toBeGreaterThanOrEqual(0.5);
   advance(pacing, 1900, 16);
+  expect(pacing.detail).toBe(1);
+  expect(pacing.interval).toBeCloseTo(1000 / 15);
+  advance(pacing, 100, 16);
+  expect(pacing.interval).toBeCloseTo(1000 / 30);
+});
+
+test("software renderers retain the low-power budget after recovery", () => {
+  const pacing = new BackdropPacing({ ...laptop, software: true });
+  expect(pacing.interval).toBeCloseTo(1000 / 15);
+  advance(pacing, 140, 50);
+  advance(pacing, 2000, 16);
   expect(pacing.detail).toBe(1);
   expect(pacing.interval).toBeCloseTo(1000 / 15);
 });

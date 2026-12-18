@@ -37,17 +37,55 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const target = { id: "demo", version: "1.21.4", loader: null };
+
+test("only typing delays a catalog request", async () => {
+  const fetch = vi
+    .mocked(api.searchCatalog)
+    .mockResolvedValue({ hits: [hit("one")], hasMore: false });
+  const search = new CatalogSearch();
+  const leave = search.schedule(target, "mod");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetch).toHaveBeenCalledOnce();
+  leave();
+
+  search.query = "s";
+  const cancel = search.schedule(target, "mod");
+  await vi.advanceTimersByTimeAsync(200);
+  cancel();
+  search.query = "sky";
+  const switchKind = search.schedule(target, "mod");
+  await vi.advanceTimersByTimeAsync(299);
+  expect(fetch).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  switchKind();
+
+  search.schedule(target, "resourcePack");
+  expect(search.hits).toEqual([]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetch).toHaveBeenLastCalledWith(
+    "demo",
+    "resourcePack",
+    "modrinth",
+    "sky",
+    [],
+    "relevance",
+    0,
+  );
+});
+
 test("old results cannot replace a new search during the typing delay", async () => {
   const old = Promise.withResolvers<CatalogPage>();
   vi.mocked(api.searchCatalog)
     .mockReturnValueOnce(old.promise)
     .mockResolvedValueOnce({ hits: [hit("new")], hasMore: false });
   const search = new CatalogSearch();
-  const cancel = search.schedule("a", "mod");
+  const cancel = search.schedule({ ...target, id: "a" }, "mod");
   await vi.runAllTimersAsync();
   cancel();
   search.query = "new";
-  search.schedule("b", "mod");
+  search.schedule({ ...target, id: "b" }, "mod");
   old.resolve({ hits: [hit("old")], hasMore: true });
   await old.promise;
   expect(search.hits).toEqual([]);
@@ -62,7 +100,7 @@ test("a repeated scroll event loads one page and skips overlapping entries", asy
     .mockResolvedValueOnce({ hits: [hit("one")], hasMore: true })
     .mockResolvedValueOnce({ hits: [hit("one"), hit("two")], hasMore: false });
   const search = new CatalogSearch();
-  search.schedule("demo", "mod");
+  search.schedule(target, "mod");
   await vi.runAllTimersAsync();
   await Promise.all([search.more(), search.more()]);
   expect(api.searchCatalog).toHaveBeenCalledTimes(2);

@@ -5,10 +5,8 @@ import { serverError } from "#lib/i18n/local-servers.ts";
 export interface Entry {
   name: string;
   directory: boolean;
+  editable: boolean;
 }
-
-export const textFile =
-  /\.(txt|md|json|ya?ml|toml|properties|conf|cfg|java|kts?|gradle|xml|mcfunction|mcmeta|lang|js|ts|css|html|skript|sk)$/i;
 
 export function editorUrl(id: string, file?: string) {
   const params = new URLSearchParams({ server: id });
@@ -29,6 +27,10 @@ export function readServerText(id: string, path: string) {
   return invoke<string>("server_read_text", { id, path });
 }
 
+export function validateNewServerFile(id: string, path: string) {
+  return invoke<void>("server_validate_new_file", { id, path });
+}
+
 export function writeServerText(id: string, path: string, original: string | null, text: string) {
   return invoke<void>("server_write_text", { id, path, original, text });
 }
@@ -38,6 +40,9 @@ export function serverFileError(err: unknown) {
     typeof err === "object" && err !== null && "message" in err ? String(err.message) : String(err);
   const code = message.replace(/^local server: /, "");
   switch (code) {
+    case "io":
+      return t("errors.io");
+    case "readOnly":
     case "editConflict":
     case "fileTooLarge":
     case "invalidPath":

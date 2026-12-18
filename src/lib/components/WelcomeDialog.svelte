@@ -1,6 +1,6 @@
 <script lang="ts">
   import { open as openFile } from "@tauri-apps/plugin-dialog";
-  import { tick } from "svelte";
+  import { onMount, tick } from "svelte";
   import {
     api,
     isCommandError,
@@ -35,8 +35,6 @@
   import { BEAUTIFUL, FAST, matchesLook, settings } from "#lib/state/settings.svelte.ts";
   import { toast } from "#lib/state/toasts.svelte.ts";
   import { goto } from "$app/navigation";
-
-  let { open }: { open: boolean } = $props();
 
   type Step = "look" | "account" | "pack";
   type Pick = "vanilla" | "fps" | "pack" | "file";
@@ -123,15 +121,11 @@
     !working && (!needsVersion || (Boolean(version) && (pick === "vanilla" || loader !== null))),
   );
 
-  $effect(() => {
-    if (open) {
-      openModal(dialog);
-      // Weak or unknown graphics start on the light look; it is a click away either way.
-      Object.assign(settings, gpu && !gpu.weak ? BEAUTIFUL : FAST);
-      void loadAccounts().catch(() => {});
-    } else {
-      dialog.close();
-    }
+  onMount(() => {
+    const modal = dialog;
+    openModal(modal);
+    Object.assign(settings, gpu && !gpu.weak ? BEAUTIFUL : FAST);
+    return () => modal.close();
   });
 
   // The button that moved on is gone, so keyboard focus goes to the next step's main action.
@@ -340,7 +334,25 @@
       </button>
     </div>
   {:else if step === "account"}
-    {#if account}
+    {#if session.loading || session.loadFailed}
+      <h2 id={titleId}>{t("account.menu")}</h2>
+      {#if session.loading}
+        <div class="waiting" aria-busy="true">
+          <span class="moon"><MoonPhase percent={50} /></span>
+        </div>
+      {:else}
+        <p class="lead" role="alert">{t("account.loadFailed")}</p>
+        <div class="foot">
+          <button type="button" class="link" onclick={() => (step = "pack")}>
+            {t("welcome.skip")}
+          </button>
+          <span class="grow"></span>
+          <button type="button" class="pill-button primary go" onclick={() => loadAccounts()}>
+            {t("account.retry")}
+          </button>
+        </div>
+      {/if}
+    {:else if account}
       <div class="hello">
         <PlayerHead skin={account.skin} name={account.name} size={72} />
         <div>
@@ -1116,7 +1128,7 @@
   .moon {
     display: flex;
     color: var(--gold);
-    animation: pulse 1.6s ease-in-out infinite;
+    animation: pulse 1.6s ease-in-out infinite var(--loop-state);
   }
 
   @keyframes pulse {

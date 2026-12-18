@@ -34,8 +34,7 @@ impl Content<'_> {
             if source == Some(Source::Curseforge) {
                 return Ok(HashMap::new());
             }
-            let hashes: Vec<_> = files.iter().map(|file| file.sha1.clone()).collect();
-            modrinth::versions_by_hash(self.client, &hashes).await
+            self.identify_files(&files).await
         };
         let from_curseforge = async {
             if source == Some(Source::Modrinth) || (source.is_none() && self.curseforge.is_none()) {
@@ -77,12 +76,41 @@ impl Content<'_> {
         kind: ContentKind,
         world: Option<&str>,
     ) -> Result<Inspection> {
+        self.read_installed(instance_id, kind, world, None).await
+    }
+
+    /// Show local names before looking up compatibility. The caller requests fresh labels
+    /// after displaying the checked list, so an image server cannot block the controls.
+    pub async fn preview_installed_content(
+        &self,
+        instance_id: &str,
+        kind: ContentKind,
+        world: Option<&str>,
+        preview: impl Fn(Vec<InstalledFile>) + Sync,
+    ) -> Result<Vec<InstalledFile>> {
+        Ok(self
+            .read_installed(instance_id, kind, world, Some(&preview))
+            .await?
+            .files)
+    }
+
+    async fn read_installed(
+        &self,
+        instance_id: &str,
+        kind: ContentKind,
+        world: Option<&str>,
+        preview: Option<&(dyn Fn(Vec<InstalledFile>) + Sync)>,
+    ) -> Result<Inspection> {
         let instance = self.instances.require(instance_id).await?;
         let game_dir = self.content_dir(instance_id, kind, world)?;
         let files = mods::list(&game_dir, kind).await?;
-        let hashes: Vec<String> = files.iter().map(|file| file.sha1.clone()).collect();
-        // Without a connection the list still shows, just with file names only.
-        let lookup = modrinth::versions_by_hash(self.client, &hashes).await;
+        if let Some(send) = preview
+            && !files.is_empty()
+        {
+            send(self.cache.labels.preview(&self.dirs.root, &files).await);
+        }
+        // A failed lookup must not prevent offline browsing.
+        let lookup = self.identify_files(&files).await;
         let empty = HashMap::new();
         let versions = lookup.as_ref().unwrap_or(&empty);
 
@@ -93,21 +121,28 @@ impl Content<'_> {
                     version
                         .dependencies
                         .iter()
+                        .filter(|dependency| {
+                            matches!(dependency.dependency_type, DependencyType::Required)
+                        })
                         .filter_map(|dependency| dependency.project_id.clone()),
                 )
             })
             .collect();
         project_ids.sort();
         project_ids.dedup();
+        if preview.is_some() {
+            let installed: HashSet<_> = versions.values().map(|v| &v.project_id).collect();
+            project_ids.retain(|id| !installed.contains(id));
+        }
         // Files Modrinth does not know may still be on CurseForge.
         let unknown: Vec<ModFile> = files
             .iter()
-            .filter(|file| !versions.contains_key(&file.sha1))
+            .filter(|file| self.curseforge.is_some() && !versions.contains_key(&file.sha1))
             .cloned()
             .collect();
         let (projects, curseforge_files) = tokio::join!(
             modrinth::projects(self.client, &project_ids),
-            self.curseforge_projects(&game_dir, kind, &unknown)
+            self.curseforge_projects(&game_dir, kind, &unknown, preview.is_none())
         );
         let projects: HashMap<String, Project> = projects
             .unwrap_or_default()
@@ -124,6 +159,9 @@ impl Content<'_> {
             &curseforge_files,
         );
         settle_duplicates(&game_dir, kind, &mut installed, versions).await;
+        if preview.is_some() && !installed.is_empty() {
+            self.cache.labels.apply(&mut installed).await;
+        }
         installed.sort_by_cached_key(|installed| display_name(installed).to_lowercase());
         Ok(Inspection {
             files: installed,
@@ -147,7 +185,8 @@ impl Content<'_> {
         game_dir: &Path,
         kind: ContentKind,
         files: &[ModFile],
-    ) -> HashMap<String, curseforge::Mod> {
+        load_details: bool,
+    ) -> HashMap<String, (u32, Option<curseforge::Mod>)> {
         let Some(curseforge) = self.curseforge else {
             return HashMap::new();
         };
@@ -161,6 +200,12 @@ impl Content<'_> {
         else {
             return HashMap::new();
         };
+        if !load_details {
+            return matches
+                .into_iter()
+                .map(|(hash, id)| (hash, (id, None)))
+                .collect();
+        }
         let ids: Vec<u32> = matches.values().copied().collect();
         let info: HashMap<u32, curseforge::Mod> = curseforge
             .mods(&ids)
@@ -171,7 +216,7 @@ impl Content<'_> {
             .collect();
         matches
             .into_iter()
-            .filter_map(|(sha1, id)| Some((sha1, info.get(&id)?.clone())))
+            .map(|(sha1, id)| (sha1, (id, info.get(&id).cloned())))
             .collect()
     }
 
@@ -200,6 +245,45 @@ impl Content<'_> {
         let game_dir = self.content_dir(instance_id, kind, world)?;
         mods::remove(&game_dir, kind, file_name).await
     }
+
+    /// An open list has already identified its files. Missing results mean that
+    /// recognition failed, not that every installed version is up to date.
+    pub async fn count_content_updates(
+        &self,
+        instance_id: &str,
+        kind: ContentKind,
+        hashes: Option<&[String]>,
+        preview: Option<impl FnOnce(Vec<InstalledFile>)>,
+    ) -> Result<Option<usize>> {
+        let instance = self.instances.require(instance_id).await?;
+        let game_dir = self.content_dir(instance_id, kind, None)?;
+        let current = if let Some(hashes) = hashes {
+            let Some(known) = modrinth::cached_versions(hashes) else {
+                return Ok(None);
+            };
+            known
+        } else {
+            let files = mods::list(&game_dir, kind).await?;
+            if let Some(send) = preview {
+                let mut rows = self.cache.labels.preview(&self.dirs.root, &files).await;
+                // Neighbouring tabs only need enough rows for the first screen.
+                rows.truncate(24);
+                send(rows);
+            }
+            self.identify_files(&files).await?
+        };
+        Ok(Some(
+            self.available_updates(&instance, kind, &current)
+                .await?
+                .len(),
+        ))
+    }
+
+    async fn identify_files(&self, files: &[ModFile]) -> Result<HashMap<String, Version>> {
+        let hashes: Vec<_> = files.iter().map(|file| file.sha1.clone()).collect();
+        modrinth::versions_by_hash(self.client, &hashes).await
+    }
+
     pub async fn check_updates(
         &self,
         instance_id: &str,
@@ -235,8 +319,7 @@ impl Content<'_> {
         let game_dir = self.content_dir(instance_id, kind, world)?;
         let instance = self.instances.require(instance_id).await?;
         let files = mods::list(&game_dir, kind).await?;
-        let hashes: Vec<_> = files.iter().map(|file| file.sha1.clone()).collect();
-        let current = modrinth::versions_by_hash(self.client, &hashes).await?;
+        let current = self.identify_files(&files).await?;
         let mut updates = self.available_updates(&instance, kind, &current).await?;
         let swaps: Vec<(ModFile, RemoteFile)> = files
             .into_iter()
@@ -278,7 +361,7 @@ fn describe_files(
     files: Vec<ModFile>,
     versions: &HashMap<String, Version>,
     projects: &HashMap<String, Project>,
-    curseforge_files: &HashMap<String, curseforge::Mod>,
+    curseforge_files: &HashMap<String, (u32, Option<curseforge::Mod>)>,
 ) -> Vec<InstalledFile> {
     let installed_ids: HashSet<&str> = files
         .iter()
@@ -300,10 +383,24 @@ fn describe_files(
     let fits = |version: &Version| {
         (kind != ContentKind::Mod || loader.is_some()) && target.accepts(version)
     };
+    let local_names: HashMap<_, _> = files
+        .iter()
+        .filter_map(|file| {
+            let id = &versions.get(&file.sha1)?.project_id;
+            if projects.contains_key(id) {
+                return None;
+            }
+            let name = file.local_title.as_ref().unwrap_or(&file.file_name);
+            Some((id.as_str(), name.clone()))
+        })
+        .collect();
     let title_of = |project_id: &str| {
         projects
             .get(project_id)
-            .map_or_else(|| project_id.to_owned(), |project| project.title.clone())
+            .map(|project| &project.title)
+            .or_else(|| local_names.get(project_id))
+            .cloned()
+            .unwrap_or_else(|| project_id.to_owned())
     };
 
     files
@@ -317,7 +414,9 @@ fn describe_files(
                     Vec::new()
                 };
                 return InstalledFile {
-                    title: project.map(|project| project.title.clone()),
+                    title: project
+                        .map(|project| project.title.clone())
+                        .or_else(|| file.local_title.clone()),
                     icon_url: project.and_then(|project| project.icon_url.clone()),
                     version_number: Some(version.version_number.clone()),
                     project: Some(ProjectRef {
@@ -329,15 +428,18 @@ fn describe_files(
                     file,
                 };
             }
-            let found = curseforge_files.get(&file.sha1);
+            let matched = curseforge_files.get(&file.sha1);
+            let found = matched.and_then(|(_, details)| details.as_ref());
             InstalledFile {
-                title: found.map(|found| found.name.clone()),
+                title: found
+                    .map(|found| found.name.clone())
+                    .or_else(|| file.local_title.clone()),
                 icon_url: found
                     .and_then(|found| found.logo.as_ref().map(|logo| logo.thumbnail_url.clone())),
                 version_number: None,
-                project: found.map(|found| ProjectRef {
+                project: matched.map(|(id, _)| ProjectRef {
                     source: Source::Curseforge,
-                    id: found.id.to_string(),
+                    id: id.to_string(),
                 }),
                 issues: Vec::new(),
                 fits_version: None,

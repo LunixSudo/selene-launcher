@@ -124,15 +124,7 @@ fn build_command_for(
     let variables = variables(version, options, env);
     let substitute = |arg: &str| substitute(arg, &variables);
 
-    let mut args = vec![
-        format!("-Xmx{}M", options.max_memory_mb),
-        UNLOCK_EXPERIMENTAL.to_owned(),
-    ];
-    // Java refuses to start with two collectors, so a player's own choice replaces G1.
-    if !picks_other_collector(&options.extra_jvm_args) {
-        args.extend(DEFAULT_JVM_ARGS.iter().map(ToString::to_string));
-    }
-    args.extend(options.extra_jvm_args.iter().cloned());
+    let mut args = jvm_options(options);
 
     if let Some(arguments) = &version.arguments {
         args.extend(resolve(&arguments.jvm, env).map(substitute));
@@ -440,6 +432,63 @@ fn language_for(version: &VersionInfo, language: &str) -> String {
     language.to_owned()
 }
 
+/// Accept quoted values such as -Dconfig="C:\My Game\user.json". Java is launched
+/// directly, so backslashes in Windows paths are ordinary characters.
+pub(crate) fn manual_args(text: &str) -> Result<Vec<String>> {
+    let mut args = Vec::new();
+    let mut quoted = false;
+    let mut current = String::new();
+    for ch in text.chars() {
+        if ch == '"' {
+            quoted = !quoted;
+        } else if ch.is_whitespace() && !quoted {
+            if !current.is_empty() {
+                args.push(std::mem::take(&mut current));
+            }
+        } else {
+            current.push(ch);
+        }
+    }
+    if quoted || text.contains('\0') {
+        return Err(Error::InvalidJavaArgs);
+    }
+    if !current.is_empty() {
+        args.push(current);
+    }
+    Ok(args)
+}
+
+fn option_name(option: &str) -> &str {
+    option.split_once('=').map_or(option, |(key, _)| key)
+}
+
+fn jvm_options(options: &LaunchOptions) -> Vec<String> {
+    let extra = &options.extra_jvm_args;
+    let mut args = Vec::new();
+    if !extra
+        .iter()
+        .any(|arg| arg.starts_with("-Xmx") || arg.starts_with("-XX:MaxHeapSize="))
+    {
+        args.push(format!("-Xmx{}M", options.max_memory_mb));
+    }
+    args.push(UNLOCK_EXPERIMENTAL.to_owned());
+    if !picks_other_collector(extra) {
+        for &default in DEFAULT_JVM_ARGS {
+            let name = option_name(default);
+            if !extra.iter().any(|arg| option_name(arg) == name) {
+                args.push(default.to_owned());
+            }
+        }
+    }
+    args.extend(
+        extra
+            .iter()
+            .filter(|arg| *arg != UNLOCK_EXPERIMENTAL)
+            .cloned(),
+    );
+    args
+}
+
 const OTHER_COLLECTORS: &[&str] = &[
     "-XX:+UseZGC",
     "-XX:+UseShenandoahGC",
@@ -456,8 +505,7 @@ fn picks_other_collector(args: &[String]) -> bool {
         .any(|arg| OTHER_COLLECTORS.contains(&arg.as_str()))
 }
 
-/// Added on top of the official arguments, which keep their 50 ms pause target. Every flag
-/// here is understood by Java 8 through current releases and costs nothing on a weak PC.
+/// Shared by the bundled runtimes, including legacy Java 8.
 const SAFE_JVM_ARGS: &[&str] = &[
     "-XX:+ParallelRefProcEnabled",
     "-XX:+DisableExplicitGC",
@@ -514,6 +562,33 @@ mod tests {
                 "-XX:SharedArchiveFile=classes.jsa"
             ]
         );
+    }
+
+    #[test]
+    fn preserves_quoted_paths_and_custom_options_without_duplicate_defaults() {
+        let mut settings = options();
+        settings.extra_jvm_args = manual_args(
+            r#"-Dconfig="C:\My  Game\user.json" -Xmx3G -XX:+UseG1GC -XX:MaxGCPauseMillis=90 -XX:+UnlockExperimentalVMOptions"#,
+        ).unwrap();
+        let args = jvm_options(&settings);
+        assert!(args.contains(&r"-Dconfig=C:\My  Game\user.json".to_owned()));
+        for value in [
+            "-Xmx3G",
+            "-XX:+UseG1GC",
+            "-XX:MaxGCPauseMillis=90",
+            UNLOCK_EXPERIMENTAL,
+        ] {
+            assert_eq!(args.iter().filter(|arg| *arg == value).count(), 1);
+        }
+        assert!(
+            !args
+                .iter()
+                .any(|arg| arg == "-Xmx4096M" || arg == "-XX:MaxGCPauseMillis=50")
+        );
+        assert!(matches!(
+            manual_args("-Darg=\"oops"),
+            Err(Error::InvalidJavaArgs)
+        ));
     }
 
     #[test]

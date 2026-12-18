@@ -1,233 +1,253 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { editorText } from "#lib/i18n/editor.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { serverText } from "#lib/i18n/local-servers.ts";
-  import { childPath, parentFolder, textFile } from "#lib/server-files.ts";
+  import { parentFolder } from "#lib/server-files.ts";
   import { ServerWorkspace, type WorkspaceOptions } from "#lib/state/server-workspace.svelte.ts";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Dialog from "./Dialog.svelte";
+  import EditorIcon, { fileIcon } from "./EditorIcon.svelte";
   import ServerCodeEditor from "./ServerCodeEditor.svelte";
   import ServerFileTree from "./ServerFileTree.svelte";
 
   let props: WorkspaceOptions = $props();
   const workspace = new ServerWorkspace(() => props);
-  const { session, drafts, browser } = workspace;
+  const { session, drafts } = workspace;
   const expanded = $derived(!!props.expanded);
   const file = $derived(workspace.file);
+  const path = $derived(file?.path);
+  const tab = $derived(path ? workspace.tabView(path) : undefined);
   const busy = $derived(workspace.busy);
   const readonly = $derived(workspace.readOnly);
+  const saved = $derived(workspace.status === "workbench.saved");
   onMount(() => workspace.mount());
+
+  function reveal(node: HTMLElement) {
+    node.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
 </script>
+
+<svelte:window onkeydown={workspace.shortcut} />
+
+{#snippet fileActions()}
+  <button
+    type="button"
+    class="action"
+    aria-label={editorText().refresh}
+    title={editorText().refresh}
+    disabled={busy || workspace.loadingFile}
+    onclick={() => workspace.refresh()}
+  >
+    <EditorIcon name="refresh" />
+  </button>
+  <button
+    type="button"
+    class={expanded ? "action" : "pill-button new"}
+    aria-label={t("workbench.newFile")}
+    title={t("workbench.newFile") + (expanded ? " (Ctrl+N)" : "")}
+    disabled={busy || readonly || workspace.validating}
+    onclick={() => workspace.beginCreate()}
+  >
+    <EditorIcon name="add" />
+    {#if !expanded}
+      {t("workbench.newFile")}
+    {/if}
+  </button>
+{/snippet}
 
 <section class={["workspace", { panel: !expanded, expanded }]}>
   {#if !expanded}
     <div class="heading">
       <h2>{t("workbench.title")}</h2>
-      <button
-        type="button"
-        class="pill-button"
-        disabled={busy || readonly || browser.loading || !!browser.error}
-        onclick={() => workspace.beginCreate()}
-      >
-        {t("workbench.newFile")}
-      </button>
+      {@render fileActions()}
     </div>
   {/if}
-  <div class="columns">
-    {#if expanded}
+  <div
+    class={[
+      "columns",
+      {
+        split: !expanded && (!!file || workspace.loadingFile),
+        hiddenTree: expanded && !workspace.showTree,
+      },
+    ]}
+  >
+    {#if !expanded || workspace.showTree}
       <aside class="tree">
-        <div class="tree-heading">
-          <h2>{t("workbench.title")}</h2>
-          <button
-            type="button"
-            class="pill-button"
-            disabled={readonly || busy}
-            onclick={() => workspace.beginCreate()}
-          >
-            {t("workbench.newFile")}
-          </button>
-        </div>
-        <div class="branches">
-          <ServerFileTree {workspace} folder="" />
-        </div>
-      </aside>
-    {:else}
-      <div class="browser">
-        <div class="path">
-          {#if workspace.folder}
+        {#if expanded}
+          <div class="tree-heading">
+            <h2>{t("workbench.title")}</h2>
+            {@render fileActions()}
+          </div>
+        {:else if workspace.folder}
+          <div class="path">
             <button
               type="button"
-              class="pill-button"
+              class="action"
               disabled={busy}
+              title={t("workbench.up")}
+              aria-label={t("workbench.up")}
               onclick={() => (workspace.folder = parentFolder(workspace.folder))}
             >
-              ↑ {t("workbench.up")}
+              <EditorIcon name="up" />
             </button>
-          {/if}
-          <code>/{workspace.folder}</code>
-        </div>
-        <ul aria-label={t("workbench.title")} aria-busy={browser.loading}>
-          {#each browser.items as entry (entry.name)}
-            {@const path = childPath(workspace.folder, entry.name)}
-            <li>
-              {#if entry.directory}
-                <button type="button" disabled={busy} onclick={() => (workspace.folder = path)}>
-                  {entry.name}/
-                </button>
-              {:else if textFile.test(entry.name)}
-                <button
-                  type="button"
-                  disabled={busy}
-                  aria-current={file?.path === path ? "true" : undefined}
-                  onclick={() => workspace.openFile(path)}
-                  ondblclick={() => workspace.openEditor(path, true)}
-                >
-                  {entry.name}{drafts.has(path) ? " •" : ""}
-                </button>
-              {:else}
-                <span>{entry.name}</span>
-              {/if}
-            </li>
-          {/each}
-        </ul>
-        {#if browser.error}
-          <p class="error" role="alert">{browser.error}</p>
-          <button type="button" class="pill-button" onclick={browser.reload}>
-            {t("account.retry")}
-          </button>
-        {:else if !browser.items.length}
-          <p class="hint">{browser.loading ? serverText("loading") : t("workbench.empty")}</p>
+            <code title={workspace.folder}>/{workspace.folder}</code>
+          </div>
         {/if}
-      </div>
+        <div class="branches">
+          <ServerFileTree {workspace} folder={expanded ? "" : workspace.folder} flat={!expanded} />
+        </div>
+      </aside>
     {/if}
-    <div class="editing-area">
-      {#if expanded && session.tabs.length}
-        <nav class="file-tabs" aria-label={t("workbench.openFiles")}>
-          {#each session.tabs as path (path)}
-            <div class={["file-tab", { active: session.selected === path }]}>
-              <button
-                type="button"
-                title={path}
-                aria-current={session.selected === path ? "page" : undefined}
-                disabled={busy}
-                onclick={() => workspace.openFile(path)}
-              >
-                {path.split("/").at(-1)}{drafts.has(path) ? " •" : ""}
-              </button>
-              <button
-                type="button"
-                class="close-tab"
-                aria-label={`${t("window.close")} ${path}`}
-                disabled={busy || (readonly && drafts.has(path))}
-                onclick={() => workspace.closeTab(path)}
-              >
-                ×
-              </button>
-            </div>
-          {/each}
-        </nav>
-      {/if}
-      {#if file}
-        <div class="editor">
+    {#if expanded || file || workspace.loadingFile}
+      <div class="editing-area">
+        {#if expanded}
+          <div class="tab-row">
+            <button
+              type="button"
+              class="action sidebar"
+              aria-expanded={workspace.showTree}
+              aria-label={t("workbench.title")}
+              title={`${t("workbench.title")} (Ctrl+B)`}
+              onclick={() => (workspace.showTree = !workspace.showTree)}
+            >
+              <EditorIcon name="tree" size={17} />
+            </button>
+            <nav class="file-tabs" aria-label={t("workbench.openFiles")}>
+              {#each session.tabs as item (item)}
+                {@const active = session.selected === item}
+                <div class={["file-tab", { active }]} {@attach active ? reveal : undefined}>
+                  <button
+                    type="button"
+                    class="select-tab"
+                    title={item}
+                    aria-current={active ? "page" : undefined}
+                    disabled={busy}
+                    onclick={() => workspace.openFile(item)}
+                  >
+                    <EditorIcon name={fileIcon(item)} size={15} />
+                    <span class="filename">{item.split("/").at(-1)}</span>
+                    {#if drafts.has(item)}
+                      <span class="dot"><span class="sr-only">{t("workbench.dirty")}</span></span>
+                    {/if}
+                  </button>
+                  <button
+                    type="button"
+                    class="action close-tab"
+                    aria-label={`${t("window.close")} ${item}`}
+                    title={t("window.close") + (active ? " (Ctrl+W)" : "")}
+                    disabled={busy || (readonly && drafts.has(item))}
+                    onclick={() => workspace.closeTab(item)}
+                  >
+                    <EditorIcon name="close" size={15} />
+                  </button>
+                </div>
+              {/each}
+            </nav>
+          </div>
+        {/if}
+
+        {#if file}
           <div class="file-heading">
-            <code>{file.path}</code>
+            {#if workspace.dirty}
+              <span class="dot" title={t("workbench.dirty")}
+                ><span class="sr-only">{t("workbench.dirty")}</span></span
+              >
+            {/if}
+            <code title={file.path}>{file.path}</code>
             {#if !expanded || !props.detached}
+              {@const open = t(expanded ? "workbench.openWindow" : "workbench.openEditor")}
               <button
                 type="button"
-                class="pill-button"
+                class="action open"
+                aria-label={open}
+                title={open}
                 disabled={busy}
                 onclick={() => file && workspace.openEditor(file.path, expanded)}
               >
-                {t(expanded ? "workbench.openWindow" : "workbench.openEditor")}
+                <EditorIcon name={expanded ? "detach" : "editor"} />
+                <span>{open}</span>
               </button>
             {/if}
+            {#if workspace.dirty}
+              <button
+                type="button"
+                class="action"
+                disabled={busy || readonly}
+                aria-label={t("workbench.discard")}
+                title={t("workbench.discard")}
+                onclick={() => workspace.discard()}
+              >
+                <EditorIcon name="discard" />
+              </button>
+            {/if}
+            <button
+              type="button"
+              class={["save", { saved }]}
+              aria-label={t("edit.save")}
+              title={`${t("edit.save")} (Ctrl+S)`}
+              disabled={!workspace.dirty || busy || readonly}
+              onclick={() => workspace.saveFile()}
+            >
+              <EditorIcon name={saved ? "saved" : "save"} size={15} />
+              <span>{t(saved ? "workbench.saved" : "edit.save")}</span>
+            </button>
           </div>
           {#key file.path}
             <ServerCodeEditor
               path={file.path}
               value={file.text}
               readonly={readonly || busy}
+              {tab}
+              {expanded}
+              eol={workspace.eol}
               label={`${t("workbench.content")} — ${file.path}`}
               onedit={(text) => workspace.edit(text)}
               onsave={() => workspace.saveFile()}
             />
           {/key}
-          <div class="buttons">
-            <button
-              type="button"
-              class="pill-button primary"
-              disabled={!workspace.dirty || busy || readonly}
-              onclick={() => workspace.saveFile()}
-            >
-              {t("edit.save")}
-            </button>
-            {#if workspace.dirty}
-              <span class="hint">{t("workbench.dirty")}</span>
+        {:else if workspace.loadingFile}
+          <p class="empty-editor" role="status">{serverText("loading")}</p>
+        {:else if expanded}
+          <div class="empty-editor">
+            {#if workspace.error && session.selected}
               <button
                 type="button"
                 class="pill-button"
-                disabled={busy || readonly}
-                onclick={() => workspace.discard()}
+                onclick={() => workspace.openFile(session.selected)}
               >
-                {t("workbench.discard")}
+                {t("account.retry")}
+              </button>
+            {:else}
+              <EditorIcon name="editor" size={30} />
+              {#if workspace.showTree}
+                <p>{t("workbench.pickFile")}</p>
+              {:else}
+                <button
+                  type="button"
+                  class="pill-button"
+                  onclick={() => (workspace.showTree = true)}
+                >
+                  {t("workbench.title")}
+                </button>
+              {/if}
+              <button
+                type="button"
+                class="action"
+                disabled={busy || readonly}
+                onclick={() => workspace.beginCreate()}
+              >
+                <EditorIcon name="add" />{t("workbench.newFile")}
               </button>
             {/if}
           </div>
-        </div>
-      {:else if expanded && !workspace.error}
-        <p class="empty-editor">{t("workbench.pickFile")}</p>
-      {/if}
-    </div>
+        {/if}
+      </div>
+    {/if}
   </div>
-  {#if !expanded}
-    <div class="buttons archives">
-      <button
-        type="button"
-        class="pill-button"
-        disabled={busy || props.running}
-        onclick={() => workspace.exportZip()}
-      >
-        {t("workbench.exportZip")}
-      </button>
-      <button
-        type="button"
-        class="pill-button"
-        disabled={busy || props.running}
-        onclick={() => workspace.importZip(false)}
-      >
-        {t("workbench.importZip")}
-      </button>
-      <button
-        type="button"
-        class="pill-button"
-        disabled={busy || props.running}
-        onclick={() => workspace.resetWorld()}
-      >
-        {t("workbench.reset")}
-      </button>
-      <button
-        type="button"
-        class="pill-button"
-        disabled={busy || props.running}
-        onclick={() => workspace.importZip(true)}
-      >
-        {t("workbench.restore")}
-      </button>
-      <button
-        type="button"
-        class="pill-button"
-        disabled={busy}
-        onclick={() => workspace.openBackups()}
-      >
-        {t("workbench.backups")}
-      </button>
-    </div>
-  {/if}
+
   {#if props.running}
     <p class="hint">{t("workbench.stop")}</p>
-  {/if}
-  {#if !expanded && drafts.size}
-    <p class="hint">{t("workbench.exportHint")}</p>
   {/if}
   {#if session.failed}
     <p class="error" role="alert">{t("workbench.draftError")}</p>
@@ -235,7 +255,32 @@
   {#if workspace.error}
     <p role="alert" class="error">{workspace.error}</p>
   {/if}
-  <p role="status">{busy ? serverText("busy") : workspace.status ? t(workspace.status) : ""}</p>
+  <p role="status" class={saved || (busy && !!file) ? "sr-only" : "hint"}>
+    {busy ? serverText("busy") : workspace.status ? t(workspace.status) : ""}
+  </p>
+
+  {#if !expanded}
+    <div class="archives">
+      <button type="button" disabled={busy || readonly} onclick={() => workspace.exportZip()}>
+        {t("workbench.exportZip")}
+      </button>
+      <button type="button" disabled={busy || readonly} onclick={() => workspace.importZip(false)}>
+        {t("workbench.importZip")}
+      </button>
+      <button type="button" disabled={busy || readonly} onclick={() => workspace.resetWorld()}>
+        {t("workbench.reset")}
+      </button>
+      <button type="button" disabled={busy || readonly} onclick={() => workspace.importZip(true)}>
+        {t("workbench.restore")}
+      </button>
+      <button type="button" disabled={busy} onclick={() => workspace.openBackups()}>
+        {t("workbench.backups")}
+      </button>
+    </div>
+    {#if drafts.size}
+      <p class="hint">{t("workbench.exportHint")}</p>
+    {/if}
+  {/if}
 </section>
 
 <Dialog
@@ -243,16 +288,29 @@
   title={t("workbench.newFile")}
   onsubmit={() => workspace.createFile()}
 >
-  <label class="form-field"
-    >{t("workbench.fileName")}
-    <input bind:value={workspace.name} required placeholder="settings.yml" autocomplete="off">
+  <label class="form-field">
+    {t("workbench.fileName")}
+    {#if workspace.folder}
+      <code>/{workspace.folder}/</code>
+    {/if}
+    <input
+      bind:value={workspace.name}
+      disabled={workspace.validating}
+      required
+      placeholder="settings.yml"
+      autocomplete="off"
+    >
   </label>
   {#if workspace.nameError}
     <p class="error" role="alert">{workspace.nameError}</p>
   {/if}
   {#snippet actions()}
     <button type="button" onclick={() => (workspace.creating = false)}>{t("create.cancel")}</button>
-    <button type="submit" class="primary" disabled={props.running || !workspace.name.trim()}>
+    <button
+      type="submit"
+      class="primary"
+      disabled={readonly || workspace.validating || !workspace.name.trim()}
+    >
       {t("workbench.newFile")}
     </button>
   {/snippet}
@@ -270,230 +328,299 @@
 
 <style>
   .workspace {
-    container-type: inline-size;
-    padding: 18px 20px;
+    container: workspace / inline-size;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    padding: 16px 18px;
     gap: 12px;
   }
   .heading,
-  .buttons,
-  .path {
+  .tree-heading,
+  .file-heading,
+  .path,
+  .tab-row,
+  .archives {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .heading {
-    justify-content: space-between;
+    gap: 4px;
+    min-width: 0;
   }
   h2,
   p {
     margin: 0;
   }
   h2 {
-    font-size: 18px;
+    flex: 1;
+    font: var(--display-weight) 17px / 1.2 var(--font-display);
   }
   .hint,
-  [role="status"] {
+  .error {
     font-size: 13px;
     color: var(--text-muted);
   }
-  [role="status"]:empty {
+  .hint:empty {
     display: none;
+  }
+  .error {
+    color: var(--danger-text);
+    overflow-wrap: anywhere;
   }
   .columns {
     display: grid;
-    gap: 16px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
   }
-  .columns:has(.editor) {
-    grid-template-columns: minmax(150px, 1fr) minmax(0, 2fr);
+  .columns.split {
+    grid-template-columns: clamp(155px, 30%, 260px) minmax(0, 1fr);
   }
-  .browser,
-  .editor {
-    display: grid;
-    gap: 8px;
+  .tree,
+  .editing-area {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
     min-width: 0;
-    align-content: start;
   }
   .path {
-    min-height: 30px;
+    padding-bottom: 4px;
+  }
+  code,
+  .filename {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   code {
-    font-family: ui-monospace, Consolas, monospace;
-    font-size: 13px;
-    overflow-wrap: anywhere;
+    flex: 1;
+    font:
+      12px / 1.4 "Cascadia Mono",
+      Consolas,
+      monospace;
+    color: var(--text-2);
   }
-  ul {
-    display: grid;
-    gap: 2px;
+  .branches {
+    min-height: 0;
+    overflow: auto;
     max-height: 260px;
-    overflow-y: auto;
-    list-style: none;
-    margin: 0;
     padding: 4px;
   }
-  li > * {
-    display: block;
-    width: 100%;
-    padding: 5px 8px;
-    text-align: left;
-    overflow-wrap: anywhere;
-    font-size: 13px;
+  .split .branches {
+    max-height: clamp(240px, 42vh, 420px);
   }
-  li button {
-    background: var(--field);
-    border: 1px solid transparent;
-    border-radius: var(--radius-sm);
+  .editing-area {
+    container: editing / inline-size;
   }
-  .file-tab button {
-    padding: 8px;
+  .file-heading {
+    flex: none;
+    min-height: 38px;
+    padding-bottom: 6px;
+  }
+  .action,
+  .save,
+  .new,
+  .select-tab,
+  .archives button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 28px;
+    padding: 4px 8px;
     border: 0;
+    border-radius: 7px;
+    outline-offset: -2px;
     background: transparent;
+    color: var(--text-2);
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .action {
+    flex: none;
+    padding: 4px 6px;
+  }
+  .action:hover:enabled {
     color: var(--text);
-    white-space: nowrap;
-  }
-  li button:hover,
-  li button:focus-visible {
-    background: var(--surface-hover);
-  }
-  li button[aria-current] {
-    border-color: var(--accent);
-  }
-  li span {
-    color: var(--text-muted);
+    background: var(--field);
   }
   .archives {
+    flex-wrap: wrap;
     border-top: 1px solid var(--border);
-    padding-top: 12px;
+    padding-top: 9px;
   }
-  .error {
-    color: var(--danger);
-    overflow-wrap: anywhere;
-    font-size: 13px;
+  .archives button,
+  .new {
+    padding: 5px 10px;
+    background: var(--field);
+    border-radius: var(--radius-sm);
   }
-  @container (max-width: 540px) {
-    .columns:has(.editor) {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    ul {
-      max-height: 160px;
-    }
+  button:disabled {
+    opacity: 0.55;
+  }
+  .archives button:hover:enabled {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+  .save {
+    flex: none;
+    padding-inline: 10px;
+    background: var(--accent);
+    color: var(--accent-text);
+  }
+  .save:disabled {
+    background: var(--field);
+    color: var(--text-muted);
+    opacity: 1;
+  }
+  .save.saved {
+    background: transparent;
+    color: var(--ok);
+  }
+  .save:hover:enabled {
+    filter: brightness(1.08);
   }
 
-  .editing-area {
-    min-width: 0;
-  }
-  .file-heading,
-  .tree-heading {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-    justify-content: space-between;
-  }
   .expanded {
     display: flex;
     flex: 1;
     flex-direction: column;
     min-height: 0;
-    min-width: 0;
     padding: 0;
     gap: 0;
     background: var(--surface-solid);
     border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
     overflow: hidden;
   }
-  .expanded .columns,
-  .expanded .columns:has(.editor) {
+  .expanded .columns {
     flex: 1;
     min-height: 0;
     gap: 0;
-    grid-template-columns: clamp(170px, 24%, 275px) minmax(0, 1fr);
+    grid-template-columns: clamp(178px, 24%, 290px) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
   }
-  .tree,
-  .expanded .editing-area,
-  .expanded .editor {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    min-width: 0;
+  .expanded .hiddenTree {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .workspace:not(.expanded) .editing-area:empty {
-    display: none;
-  }
-  .tree {
+  .expanded .tree {
     border-right: 1px solid var(--border);
+    background: color-mix(in srgb, var(--background) 48%, var(--surface-solid));
   }
-  .tree-heading {
-    padding: 8px 10px;
-    min-height: 42px;
+  .tree-heading,
+  .tab-row {
+    flex: none;
+    min-height: 39px;
+    padding: 0 6px 0 12px;
     border-bottom: 1px solid var(--border);
   }
   .tree-heading h2 {
     font-size: 13px;
+    font-weight: 800;
+    overflow-wrap: anywhere;
   }
-  .tree-heading .pill-button,
-  .file-heading .pill-button {
-    min-height: 24px;
-    padding: 3px 8px;
-    font-size: 12px;
-  }
-  .branches {
+  .expanded .branches {
+    max-height: none;
     padding: 6px;
-    overflow: auto;
+  }
+  .tab-row {
+    padding: 0 0 0 5px;
+  }
+  .sidebar {
+    color: var(--text-muted);
   }
   .file-tabs {
-    flex: none;
     display: flex;
+    flex: 1;
     overflow-x: auto;
+    scrollbar-width: thin;
     min-width: 0;
-    border-bottom: 1px solid var(--border);
+    border-left: 1px solid var(--border);
   }
   .file-tab {
     display: flex;
-    flex: none;
     align-items: center;
+    flex: none;
+    min-height: 38px;
+    padding-right: 5px;
     border-right: 1px solid var(--border);
-    border-top: 2px solid transparent;
   }
   .file-tab.active {
-    border-top-color: var(--accent);
+    box-shadow: inset 0 2px var(--accent);
+    background: var(--accent-soft);
+  }
+  .file-tab:not(.active):hover {
+    color: var(--text);
     background: var(--field);
   }
-  .file-tab .close-tab {
-    font-size: 18px;
-    padding: 2px 6px;
-    color: var(--text-muted);
-  }
-  .expanded .editor {
-    flex: 1;
-    gap: 0;
-  }
-  .expanded .file-heading,
-  .expanded .buttons {
-    flex: none;
-    padding: 6px 12px;
-  }
-  .expanded .editor :global(.code),
-  .expanded .editor :global(textarea:not([hidden])) {
-    flex: 1;
-    min-height: 0;
-    border: 0;
+  .select-tab {
+    max-width: 220px;
+    align-self: stretch;
+    padding-inline: 11px 6px;
     border-radius: 0;
   }
-  .expanded .editor :global(.cm-editor) {
-    height: 100%;
-    max-height: none;
+  .file-tab.active .select-tab {
+    color: var(--accent-fg);
   }
-  .expanded .editor :global(textarea) {
-    resize: none;
+  .close-tab {
+    padding: 2px;
+    min-height: 21px;
+    width: 21px;
+    color: var(--text-muted);
+  }
+  .dot {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent-fg);
+  }
+  .expanded .file-heading {
+    padding: 5px 10px 5px 14px;
+    border-bottom: 1px solid var(--border);
   }
   .empty-editor {
+    display: grid;
+    justify-items: center;
+    gap: 10px;
     margin: auto;
     padding: 16px;
     color: var(--text-muted);
     font-size: 14px;
   }
-  .expanded > p {
+  .expanded > .hint,
+  .expanded > .error {
     padding: 6px 12px;
+    border-top: 1px solid var(--border);
+  }
+
+  @container editing (max-width: 560px) {
+    .open span {
+      display: none;
+    }
+  }
+  @container editing (max-width: 340px) {
+    .save span {
+      display: none;
+    }
+    .save {
+      padding-inline: 7px;
+    }
+  }
+  @container workspace (max-width: 555px) {
+    .columns.split {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .split .branches {
+      max-height: 144px;
+    }
+  }
+  @container workspace (max-width: 460px) {
+    .expanded .columns:not(.hiddenTree) {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: minmax(0, 29%) minmax(0, 1fr);
+    }
+    .expanded .tree {
+      border-right: 0;
+      border-bottom: 1px solid var(--border);
+    }
   }
 </style>
