@@ -2,11 +2,15 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { api, type ImportResult, type Instance, type LaunchProgress } from "#lib/api.ts";
 import { notify } from "#lib/notify.ts";
 
+const subscriptions = vi.hoisted(() => new Map<string, Promise<void>>());
 const events = vi.hoisted(() => new Map<string, (event: { payload: unknown }) => void>());
 vi.mock("@tauri-apps/api/event", () => ({
   listen: async (name: string, handler: (event: { payload: unknown }) => void) => {
+    await subscriptions.get(name);
     events.set(name, handler);
-    return () => events.delete(name);
+    return () => {
+      if (events.get(name) === handler) events.delete(name);
+    };
   },
 }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({}) }));
@@ -22,9 +26,10 @@ vi.mock("#lib/api.ts", () => ({
     updateModpack: vi.fn(),
     instances: vi.fn(async () => []),
     runningGames: vi.fn(async () => []),
-    takeStartupLaunch: async () => null,
-    takeMissedCrashes: async () => ({}),
-    prefetchJava: async () => {},
+    takeStartupLaunch: vi.fn(async () => null),
+    takeMissedCrashes: vi.fn(async () => ({})),
+    prefetchJava: vi.fn(async () => {}),
+    logUiError: vi.fn(async () => {}),
     prepareInstance: vi.fn(async () => {}),
     launchInstance: vi.fn(async () => {}),
     stopInstance: vi.fn(async () => true),
@@ -41,10 +46,117 @@ beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
   events.clear();
+  subscriptions.clear();
+});
+
+async function listenToGames() {
+  const { GameEvents } = await import("./game-events.svelte.ts");
+  const games = new GameEvents();
+  await games.connect();
+  return games;
+}
+
+test("a failed subscription cleans up even late listeners and can be retried", async () => {
+  const { GameEvents } = await import("./game-events.svelte.ts");
+  const late = Promise.withResolvers<void>();
+  subscriptions.set("game-log", Promise.reject(new Error("failed")));
+  subscriptions.set("launch-progress", late.promise);
+  const games = new GameEvents();
+  await games.connect();
+  expect(games.failed).toBe(true);
+  expect(events.size).toBe(0);
+  expect(api.takeStartupLaunch).not.toHaveBeenCalled();
+  late.resolve();
+  await late.promise;
+  await Promise.resolve();
+  expect(events.size).toBe(0);
+  subscriptions.clear();
+  await games.connect();
+  expect(games.failed).toBe(false);
+  expect(events.size).toBe(7);
+  expect(api.takeStartupLaunch).toHaveBeenCalledTimes(1);
+  games.disconnect();
+  expect(events.size).toBe(0);
+});
+
+test("a missing crash report does not stop recovery, shortcuts or background downloads", async () => {
+  const { library } = await import("./instances.svelte.ts");
+  vi.mocked(api.takeMissedCrashes).mockRejectedValueOnce(new Error("unavailable"));
+  vi.mocked(api.runningGames).mockResolvedValueOnce([{ id: "running", stopping: false }]);
+  vi.mocked(api.takeStartupLaunch).mockResolvedValueOnce("demo");
+  const games = await listenToGames();
+  expect(games.failed).toBe(false);
+  expect(library.launches.running.status).toBe("running");
+  expect(api.launchInstance).toHaveBeenCalledWith("demo", null, null);
+  expect(api.logUiError).toHaveBeenCalledTimes(1);
+  expect(api.prefetchJava).toHaveBeenCalledTimes(1);
+  expect(api.instances).toHaveBeenCalledTimes(1);
+});
+
+test("reconnecting recovers a launch that finished while events were unavailable", async () => {
+  const { library, play, downloadItems } = await import("./instances.svelte.ts");
+  library.instances = [{ id: "demo" } as Instance];
+  library.loaded = true;
+  await play("demo");
+  expect(downloadItems()).toHaveLength(1);
+  vi.mocked(api.runningGames).mockResolvedValueOnce([{ id: "demo", stopping: false }]);
+  await listenToGames();
+  expect(library.launches.demo.status).toBe("running");
+  expect(downloadItems()).toHaveLength(0);
+});
+
+test("an exit during startup takes priority over a delayed running-games snapshot", async () => {
+  const { library } = await import("./instances.svelte.ts");
+  const snapshot = Promise.withResolvers<{ id: string; stopping: boolean }[]>();
+  vi.mocked(api.runningGames).mockReturnValueOnce(snapshot.promise);
+  const connecting = listenToGames();
+  await vi.waitFor(() => expect(api.runningGames).toHaveBeenCalled());
+  emit("game-exited", { instanceId: "demo" });
+  snapshot.resolve([{ id: "demo", stopping: false }]);
+  await connecting;
+  expect(library.launches.demo).toBeUndefined();
+});
+
+test("disconnecting before startup finishes ignores the late launch request", async () => {
+  const { GameEvents } = await import("./game-events.svelte.ts");
+  const games = new GameEvents();
+  const request = Promise.withResolvers<string | null>();
+  vi.mocked(api.takeStartupLaunch).mockReturnValueOnce(request.promise);
+  const connecting = games.connect();
+  await vi.waitFor(() => expect(api.takeStartupLaunch).toHaveBeenCalled());
+  games.disconnect();
+  request.resolve("demo");
+  await connecting;
+  expect(events.size).toBe(0);
+  expect(api.launchInstance).not.toHaveBeenCalled();
+  expect(api.prefetchJava).not.toHaveBeenCalled();
+});
+
+test("progress updates the same task until completion and preserves file counts", async () => {
+  const { library, activity } = await import("./instances.svelte.ts");
+  await listenToGames();
+  const progress = {
+    instanceId: "demo",
+    stage: "installing",
+    filesDone: 1,
+    filesTotal: 5,
+    bytesDone: 29,
+    bytesTotal: 100,
+  };
+  emit("content-progress", progress);
+  const task = library.tasks.demo;
+  expect(task.percent).toBe(29);
+  emit("content-progress", { ...progress, filesDone: 2 });
+  expect(library.tasks.demo).toBe(task);
+  expect(task.filesDone).toBe(2);
+  emit("content-progress", { ...progress, stage: "updating", bytesDone: 100 });
+  expect(task).toMatchObject({ stage: "updating", percent: 100 });
+  emit("content-progress", { ...progress, stage: null });
+  expect(activity("demo")).toBeNull();
 });
 
 test("startup and navigation share the same library read", async () => {
-  const { listenToGames, loadInstances, library } = await import("./instances.svelte.ts");
+  const { loadInstances, library } = await import("./instances.svelte.ts");
   const list = Promise.withResolvers<Instance[]>();
   vi.mocked(api.instances).mockReturnValueOnce(list.promise);
   const loading = loadInstances();
@@ -56,7 +168,7 @@ test("startup and navigation share the same library read", async () => {
 });
 
 test("a game event during a read refreshes the list before callers resume", async () => {
-  const { listenToGames, loadInstances, library } = await import("./instances.svelte.ts");
+  const { loadInstances, library } = await import("./instances.svelte.ts");
   const list = Promise.withResolvers<Instance[]>();
   vi.mocked(api.instances).mockReturnValueOnce(list.promise);
   const loading = loadInstances();
@@ -69,7 +181,7 @@ test("a game event during a read refreshes the list before callers resume", asyn
 });
 
 test("Play takes over a download only once, including the gap before game-started", async () => {
-  const { listenToGames, activity, prepare, play, library } = await import("./instances.svelte.ts");
+  const { activity, prepare, play, library } = await import("./instances.svelte.ts");
   await listenToGames();
   const download = Promise.withResolvers<void>();
   vi.mocked(api.prepareInstance).mockReturnValueOnce(download.promise);
@@ -82,6 +194,10 @@ test("Play takes over a download only once, including the gap before game-starte
   };
   emit("launch-progress", progress);
   expect(activity("demo")?.background).toBe(true);
+  const preparing = library.launches.demo;
+  emit("launch-progress", { ...progress, stage: "java" });
+  expect(library.launches.demo).toBe(preparing);
+  expect(preparing).toMatchObject({ stage: "java", percent: 60 });
   const first = play("demo");
   const second = play("demo");
   download.resolve();
@@ -94,7 +210,7 @@ test("Play takes over a download only once, including the gap before game-starte
 });
 
 test("a failed stop can be retried, a pending stop cannot be repeated", async () => {
-  const { listenToGames, stop, library } = await import("./instances.svelte.ts");
+  const { stop, library } = await import("./instances.svelte.ts");
   await listenToGames();
   emit("game-started", "demo");
   vi.mocked(api.stopInstance).mockRejectedValueOnce(new Error("busy"));
@@ -109,7 +225,7 @@ test("a failed stop can be retried, a pending stop cannot be repeated", async ()
 });
 
 test("a missed exit does not leave the Stop button disabled", async () => {
-  const { listenToGames, stop, library } = await import("./instances.svelte.ts");
+  const { stop, library } = await import("./instances.svelte.ts");
   await listenToGames();
   emit("game-started", "demo");
   vi.mocked(api.stopInstance).mockResolvedValueOnce(false);
@@ -118,7 +234,7 @@ test("a missed exit does not leave the Stop button disabled", async () => {
 });
 
 test("a stop already accepted by the launcher stays pending until exit", async () => {
-  const { listenToGames, stop, library } = await import("./instances.svelte.ts");
+  const { stop, library } = await import("./instances.svelte.ts");
   await listenToGames();
   emit("game-started", "demo");
   vi.mocked(api.stopInstance).mockResolvedValueOnce(false);
@@ -128,7 +244,7 @@ test("a stop already accepted by the launcher stays pending until exit", async (
 });
 
 test("a late stop response cannot clear a new game with the same id", async () => {
-  const { listenToGames, stop, library } = await import("./instances.svelte.ts");
+  const { stop, library } = await import("./instances.svelte.ts");
   await listenToGames();
   emit("game-started", "demo");
   vi.mocked(api.stopInstance).mockResolvedValueOnce(false);

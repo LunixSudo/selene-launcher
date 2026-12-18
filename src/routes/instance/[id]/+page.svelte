@@ -21,7 +21,9 @@
   import { LOADER_NAMES } from "#lib/loaders.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
   import { selectionMotion } from "#lib/selection-motion.ts";
+  import { CatalogPreviews } from "#lib/state/catalog-search.svelte.ts";
   import { DataPackWorlds } from "#lib/state/data-pack-worlds.svelte.ts";
+  import { ContentPreviews, InstalledContent } from "#lib/state/installed-content.svelte.ts";
   import { library, loadInstances } from "#lib/state/instances.svelte.ts";
   import { tooltip } from "#lib/tooltip.ts";
   import { page } from "$app/state";
@@ -55,7 +57,27 @@
   const crash = $derived(instance ? library.crashes[instance.id] : undefined);
   const slideTab = selectionMotion();
   const tab = $derived(chosenTab ?? tabs[0]);
-  const worlds = $derived(new DataPackWorlds(page.params.id ?? ""));
+  const instanceId = $derived(page.params.id ?? "");
+  const worlds = $derived(new DataPackWorlds(instanceId));
+  const previews = $derived(new ContentPreviews(instanceId));
+  const catalogPreviews = new CatalogPreviews();
+  const list = $derived.by(() => {
+    if (tab !== "content") return null;
+    const world = kind === "dataPack" ? worlds.folder : null;
+    if (kind === "dataPack" && !world) return null;
+    return new InstalledContent(instanceId, kind, world, previews);
+  });
+
+  function contentChanged() {
+    previews.clear();
+    refresh++;
+  }
+
+  function panelFade(node: HTMLElement) {
+    if (list) node.scrollTop = 0;
+    return scrollFade(node);
+  }
+
   const pickingWorld = $derived(kind === "dataPack" && (tab === "content" || tab === "catalog"));
   $effect(() => {
     if (pickingWorld) return worlds.connect();
@@ -142,33 +164,36 @@
 
     <ReportDialog bind:open={reporting} instanceId={instance.id} />
 
-    <UpdateNotice
-      {instance}
-      {recheck}
-      bind:checking
-      disabled={running || library.tasks[instance.id] !== undefined}
-      onupdated={() => refresh++}
-    />
+    <div class="navigation">
+      <UpdateNotice
+        {instance}
+        {list}
+        {recheck}
+        bind:checking
+        disabled={running || library.tasks[instance.id] !== undefined}
+        onupdated={contentChanged}
+      />
 
-    <div class="tabs" role="tablist">
-      {#each tabs as name (name)}
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === name}
-          onclick={() => (chosenTab = name)}
-        >
-          {t(`instance.${name}`)}
-          <span class="tab-mark" aria-hidden="true" {@attach slideTab(tab === name)}></span>
-        </button>
-      {/each}
+      <div class="tabs" role="tablist">
+        {#each tabs as name (name)}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === name}
+            onclick={() => (chosenTab = name)}
+          >
+            {t(`instance.${name}`)}
+            <span class="tab-mark" aria-hidden="true" {@attach slideTab(tab === name)}></span>
+          </button>
+        {/each}
+      </div>
     </div>
 
     {#key tab}
       <div
         class={["content", { files: tab === "worlds" || tab === "screenshots" }]}
         role="tabpanel"
-        {@attach scrollFade}
+        {@attach panelFade}
       >
         {#if tab === "content"}
           <div class="kit">
@@ -182,11 +207,11 @@
             </div>
             {#if kind === "dataPack"}
               <WorldPicker {worlds} />
-              {#if worlds.folder}
-                <ContentList instanceId={instance.id} {kind} world={worlds.folder} {refresh} />
-              {/if}
-            {:else}
-              <ContentList instanceId={instance.id} {kind} {refresh} />
+            {/if}
+            {#if list}
+              {#key list}
+                <ContentList {list} {refresh} />
+              {/key}
             {/if}
             <button
               type="button"
@@ -199,11 +224,12 @@
           </div>
         {:else if tab === "catalog"}
           <ContentCatalog
-            instanceId={instance.id}
+            {instance}
+            previews={catalogPreviews}
             {kinds}
             bind:kind={chosenKind}
             {worlds}
-            oninstall={() => refresh++}
+            oninstall={contentChanged}
           />
         {:else if tab === "worlds"}
           <WorldList instanceId={instance.id} />
@@ -217,7 +243,9 @@
           {#if !instance.loader}
             <p class="muted">{t("instance.noLoader")}</p>
           {/if}
-          <InstanceSettings {instance} />
+          {#key instance.id}
+            <InstanceSettings {instance} />
+          {/key}
         {/if}
       </div>
     {/key}
@@ -229,6 +257,8 @@
 <style>
   .page {
     container: instance / inline-size;
+    --instance-gap: 16px;
+    gap: var(--instance-gap);
   }
 
   /* In a narrow window the buttons move under the name instead of squeezing it. */
@@ -261,6 +291,16 @@
     flex-wrap: wrap;
     gap: 8px;
     margin-top: 9px;
+  }
+
+  @media (max-height: 660px) {
+    .page {
+      --instance-gap: 10px;
+    }
+
+    .facts {
+      margin-top: 5px;
+    }
   }
 
   .fact {
@@ -346,7 +386,7 @@
   }
 
   .round.checking svg {
-    animation: spin 0.9s linear infinite;
+    animation: spin 0.9s linear infinite var(--loop-state);
   }
 
   @keyframes spin {
@@ -355,9 +395,12 @@
     }
   }
 
+  .navigation {
+    flex: none;
+  }
+
   .tabs {
     display: flex;
-    flex: none;
     flex-wrap: wrap;
     gap: 0 clamp(12px, 2cqi, 28px);
     border-bottom: 1px solid var(--border);

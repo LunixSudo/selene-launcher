@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 
 export type VersionKind = "release" | "snapshot" | "old_beta" | "old_alpha";
 
@@ -300,6 +300,8 @@ export type ErrorKind =
   | "invalidSettingsFile"
   | "noLoader"
   | "noWorld"
+  | "invalidServerList"
+  | "serverListChanged"
   | "invalidArchive"
   | "noCompatibleVersion"
   | "alreadyRunning"
@@ -307,6 +309,7 @@ export type ErrorKind =
   | "gameRunning"
   | "cancelled"
   | "javaNotFound"
+  | "invalidJavaArgs"
   | "spawn"
   | "network"
   | "core";
@@ -473,8 +476,8 @@ export const api = {
   deleteWorld: (instanceId: string, folder: string) =>
     invoke<void>("delete_world", { instanceId, folder }),
   servers: (instanceId: string) => invoke<Server[]>("servers", { instanceId }),
-  saveServers: (instanceId: string, servers: Server[]) =>
-    invoke<void>("save_servers", { instanceId, servers }),
+  saveServers: (instanceId: string, servers: Server[], expected: Server[]) =>
+    invoke<void>("save_servers", { instanceId, servers, expected }),
   screenshots: (instanceId: string) => invoke<Screenshot[]>("screenshots", { instanceId }),
   openScreenshot: (instanceId: string, name: string) =>
     invoke<void>("open_screenshot", { instanceId, name }),
@@ -506,8 +509,22 @@ export const api = {
     world: string | null,
     source: Source,
   ) => invoke<Record<string, string>>("installed_projects", { instanceId, kind, world, source }),
-  installedContent: (instanceId: string, kind: ContentKind, world: string | null) =>
-    invoke<InstalledFile[]>("installed_content", { instanceId, kind, world }),
+  installedContent: (
+    instanceId: string,
+    kind: ContentKind,
+    world: string | null,
+    preview: (files: InstalledFile[]) => void,
+  ) =>
+    invoke<InstalledFile[]>("installed_content", {
+      instanceId,
+      kind,
+      world,
+      preview: new Channel<InstalledFile[]>(preview),
+    }),
+  refreshInstalledLabels: (hashes: string[]) =>
+    invoke<Record<string, { title: string; iconUrl: string | null }>>("refresh_installed_labels", {
+      hashes,
+    }),
   previewInstall: (
     instanceId: string,
     kind: ContentKind,
@@ -534,6 +551,18 @@ export const api = {
   openOptifine: (instanceId: string) => invoke<void>("open_optifine", { instanceId }),
   removeContent: (instanceId: string, kind: ContentKind, world: string | null, fileName: string) =>
     invoke<void>("remove_content", { instanceId, kind, world, fileName }),
+  countContentUpdates: (
+    instanceId: string,
+    kind: ContentKind,
+    hashes: string[] | null,
+    preview?: (files: InstalledFile[]) => void,
+  ) =>
+    invoke<number | null>("count_content_updates", {
+      instanceId,
+      kind,
+      hashes,
+      preview: preview ? new Channel<InstalledFile[]>(preview) : null,
+    }),
   checkUpdates: (instanceId: string, kind: ContentKind, world: string | null) =>
     invoke<ContentUpdate[]>("check_updates", { instanceId, kind, world }),
   updateContent: (instanceId: string, kind: ContentKind, world: string | null) =>

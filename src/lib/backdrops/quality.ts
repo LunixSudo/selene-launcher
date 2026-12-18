@@ -22,29 +22,38 @@ export function backdropSize(
   };
 }
 
-const DETAIL = [1, 0.8, 0.625, 0.5];
+// Lower the background cadence before giving up native pixels on a busy GPU.
+const QUALITY = [
+  { fps: 30, detail: 1 },
+  { fps: 15, detail: 1 },
+  { fps: 15, detail: 0.8 },
+  { fps: 15, detail: 0.625 },
+  { fps: 15, detail: 0.5 },
+  { fps: 7.5, detail: 0.5 },
+];
 const SAMPLE_MS = 1200;
 const LATE_MS = 36;
 
 /** Measure the webview's frames, including the ones between background draws. */
 export class BackdropPacing {
-  private readonly baseline: number;
-  private level = 0;
+  private readonly best: number;
+  private level: number;
   private duration = 0;
   private late = 0;
   private busySamples = 0;
   private smoothSamples = 0;
 
-  constructor(weak: boolean) {
-    this.baseline = 1000 / (weak ? 15 : 30);
+  constructor(gpu: Gpu | null) {
+    this.best = gpu?.software ? 1 : 0;
+    this.level = this.best;
   }
 
   get detail() {
-    return DETAIL[Math.min(this.level, DETAIL.length - 1)];
+    return QUALITY[this.level].detail;
   }
 
   get interval() {
-    return this.level === DETAIL.length ? this.baseline * 2 : this.baseline;
+    return 1000 / QUALITY[this.level].fps;
   }
 
   resetSample() {
@@ -63,10 +72,10 @@ export class BackdropPacing {
     this.busySamples = this.late >= 4 ? this.busySamples + 1 : 0;
     this.smoothSamples = this.late === 0 ? this.smoothSamples + 1 : 0;
     if (this.busySamples >= 2) {
-      this.level = Math.min(this.level + 1, DETAIL.length);
+      this.level = Math.min(this.level + 1, QUALITY.length - 1);
       this.busySamples = 0;
     } else if (this.smoothSamples >= 5) {
-      this.level = Math.max(this.level - 1, 0);
+      this.level = Math.max(this.level - 1, this.best);
       this.smoothSamples = 0;
     }
     this.duration = 0;

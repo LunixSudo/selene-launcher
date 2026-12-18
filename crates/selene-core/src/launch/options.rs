@@ -47,7 +47,8 @@ impl LaunchOptions {
             Some(amount) => amount,
             None => memory::for_game(&game_dir, request.total_memory_mb).await?,
         };
-        let extra_jvm_args = jvm_args(instances, instance, installed, max_memory_mb, request.cores);
+        let extra_jvm_args =
+            jvm_args(instances, instance, installed, max_memory_mb, request.cores)?;
 
         Ok(Self {
             java,
@@ -95,13 +96,9 @@ fn jvm_args(
     installed: &Installed,
     max_memory_mb: u32,
     cores: usize,
-) -> Vec<String> {
+) -> Result<Vec<String>> {
     if !instance.auto_java_args {
-        return instance
-            .java_args
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect();
+        return super::manual_args(&instance.java_args);
     }
     let mut args = tuned_jvm_args(max_memory_mb, cores);
     // The version manifest only tells us the major version of the bundled runtime.
@@ -113,5 +110,5 @@ fn jvm_args(
             &instances.class_archive(&instance.id),
         ));
     }
-    args
+    Ok(args)
 }

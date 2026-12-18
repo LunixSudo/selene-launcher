@@ -29,11 +29,13 @@ float starfield(vec2 p, float density, float seed) {
   return shine * flicker * smoothstep(0.45, 0.99, id);
 }
 
-float ridge(float x, float seed) {
-  float y = noise(vec2(x * 3.0, seed)) * 0.13
-    + noise(vec2(x * 12.0, seed)) * 0.058;
-  y += noise(vec2(x * 39.0, seed)) * 0.019 + noise(vec2(x * 120.0, seed)) * 0.007;
-  return y;
+float sparkle(vec2 p, float size) {
+  vec2 d = abs(p) * vec2(1.3, 1.0);
+  return edge(d.x + d.y + 4.0 * d.x * d.y / size - size);
+}
+
+float line(float d, float width) {
+  return edge(abs(d) - max(width, 0.52 / u_resolution.y));
 }
 
 void landscape(vec3 color, vec2 uv) {
@@ -44,5 +46,6 @@ void landscape(vec3 color, vec2 uv) {
   color = mix(color, shade, 0.62 * top + vignette);
   float alpha = mix(0.93, 1.0, u_background.a);
   float grain = (hash(gl_FragCoord.xy) - 0.5) / 255.0;
+  color = u_hue * clamp(color, 0.0, 1.0);
   gl_FragColor = vec4(clamp(color + grain, 0.0, 1.0) * alpha, alpha);
 }

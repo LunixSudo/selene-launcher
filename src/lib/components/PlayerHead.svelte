@@ -7,8 +7,8 @@
   const failed = $derived(failedSkin !== null && failedSkin === skin);
 </script>
 
-<span class="head" class:letter={!skin || failed} style:--size="{size}px" aria-hidden="true">
-  {#if skin && !failed}
+<span class={["head", { letter: !skin || failed }]} style:--size="{size}px" aria-hidden="true">
+  {#if skin}
     <!-- The face, with the hat layer over it. -->
     <TextureCrop
       src={skin}
@@ -17,9 +17,11 @@
       width={8}
       height={8}
       overlay={[40, 8]}
+      onload={() => (failedSkin = null)}
       onerror={() => (failedSkin = skin)}
     />
-  {:else}
+  {/if}
+  {#if !skin || failed}
     {name.slice(0, 1)}
   {/if}
 </span>
@@ -32,6 +34,10 @@
     height: var(--size);
     overflow: hidden;
     border-radius: calc(var(--size) * 0.25);
+  }
+
+  .letter :global(canvas) {
+    display: none;
   }
 
   .letter {

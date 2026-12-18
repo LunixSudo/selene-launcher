@@ -2,7 +2,7 @@
   import { coverOf, iconOf } from "#lib/appearance.ts";
   import ReportDialog from "#lib/components/ReportDialog.svelte";
   import { t } from "#lib/i18n/index.svelte.ts";
-  import { sections } from "#lib/navigation.ts";
+  import { preloadAccountViewer, sections } from "#lib/navigation.ts";
   import { library } from "#lib/state/instances.svelte.ts";
   import { settings } from "#lib/state/settings.svelte.ts";
   import { ui } from "#lib/state/ui.svelte.ts";
@@ -88,6 +88,8 @@
       class:on={isCurrent(section.href)}
       href={section.href}
       aria-current={isCurrent(section.href) ? "page" : undefined}
+      onpointerenter={section.href === "/skins" ? preloadAccountViewer : undefined}
+      onfocus={section.href === "/skins" ? preloadAccountViewer : undefined}
       onclick={leave}
     >
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d={section.icon} /></svg>
@@ -179,6 +181,7 @@
     color: var(--text-muted);
     transition:
       transform 305ms var(--ease),
+      opacity 180ms var(--ease),
       color 150ms var(--ease);
   }
 

@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "file-editor",
+  "description": "Open a single local file in a separate editor process",
+  "windows": ["file-editor"],
+  "permissions": [
+    "core:event:default",
+    "core:window:allow-theme",
+    "core:window:allow-close",
+    "core:window:allow-destroy"
+  ]
+}

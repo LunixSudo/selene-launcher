@@ -8,6 +8,7 @@
   import { fade } from "svelte/transition";
   import { api } from "#lib/api.ts";
   import { coverOf, sceneOf } from "#lib/appearance.ts";
+  import logo from "#lib/assets/logo.png";
   import Backdrop from "#lib/components/Backdrop.svelte";
   import BackdropPreview from "#lib/components/BackdropPreview.svelte";
   import CommandPalette from "#lib/components/CommandPalette.svelte";
@@ -19,10 +20,14 @@
   import WelcomeDialog from "#lib/components/WelcomeDialog.svelte";
   import { detectGpu } from "#lib/gpu.ts";
   import { trackNavigation } from "#lib/history.ts";
-  import { locale } from "#lib/i18n/index.svelte.ts";
+  import { locale, t } from "#lib/i18n/index.svelte.ts";
+  import { preloadAccountViewer } from "#lib/navigation.ts";
   import { playClick } from "#lib/sound.ts";
+  import { loadAccounts } from "#lib/state/accounts.svelte.ts";
   import { backdropPreview } from "#lib/state/backdrop-preview.svelte.ts";
-  import { discordPresence, library, listenToGames } from "#lib/state/instances.svelte.ts";
+  import { GameEvents } from "#lib/state/game-events.svelte.ts";
+  import { discordPresence, library } from "#lib/state/instances.svelte.ts";
+  import { Privacy } from "#lib/state/privacy.svelte.ts";
   import {
     applySettings,
     listenToWindowTheme,
@@ -31,15 +36,19 @@
   } from "#lib/state/settings.svelte.ts";
   import { ui } from "#lib/state/ui.svelte.ts";
   import { checkForUpdate } from "#lib/state/update.svelte.ts";
-  import { afterNavigate } from "$app/navigation";
+  import { afterNavigate, beforeNavigate } from "$app/navigation";
   import { page } from "$app/state";
 
   let { children }: { children: Snippet } = $props();
-  const editorWindow = getCurrentWindow().label.startsWith("editor-server-");
+  const windowLabel = getCurrentWindow().label;
+  const editorWindow = windowLabel.startsWith("editor-server-") || windowLabel === "file-editor";
   const serverScreen = $derived(page.route.id === "/servers" || page.route.id === "/server-editor");
   const stillBackdrop = $derived(!motionEnabled() || (serverScreen && !!detectGpu()?.weak));
 
-  let privacySettled = $state(false);
+  const privacy = new Privacy();
+  onMount(() => {
+    if (!editorWindow) void privacy.check();
+  });
 
   const instance = $derived(
     page.route.id === "/instance/[id]"
@@ -93,9 +102,8 @@
 
   let sentPresence = "";
   $effect(() => {
-    if (editorWindow) return;
+    if (!privacy.accepted) return;
     const presence = settings.discordStatus ? discordPresence() : null;
-    // Launch progress reruns this many times a second; Discord only needs real changes.
     const key = JSON.stringify(presence);
     if (key !== sentPresence) {
       sentPresence = key;
@@ -104,14 +112,14 @@
   });
 
   $effect(() => {
-    if (!editorWindow && import.meta.env.PROD && settings.checkUpdates) {
+    if (privacy.accepted && import.meta.env.PROD && settings.checkUpdates) {
       void checkForUpdate();
     }
   });
 
   // The webview's own menu (open link in new window, save link as) makes no sense here.
   function oncontextmenu(event: MouseEvent) {
-    if (!(event.target as HTMLElement).closest("input, textarea")) {
+    if (!(event.target as HTMLElement).closest("input, textarea, .cm-content")) {
       event.preventDefault();
     }
   }
@@ -138,14 +146,18 @@
   }
 
   function onkeydown(event: KeyboardEvent) {
+    const ctrl = event.ctrlKey || event.metaKey;
+    if (import.meta.env.PROD && (event.key === "F5" || (ctrl && event.code === "KeyR"))) {
+      event.preventDefault();
+      return;
+    }
     if (
-      editorWindow ||
+      !privacy.accepted ||
       backdropPreview.kind ||
       event.defaultPrevented ||
       (event.target instanceof Element && event.target.closest(".cm-editor"))
     )
       return;
-    const ctrl = event.ctrlKey || event.metaKey;
     if (ctrl && event.code === "KeyK") {
       event.preventDefault();
       ui.paletteOpen = !ui.paletteOpen;
@@ -155,23 +167,22 @@
       event.preventDefault();
       search?.focus();
       search?.select();
-    } else if (
-      import.meta.env.PROD &&
-      (event.key === "F5" || (ctrl && ["KeyR", "KeyP", "KeyU", "KeyG"].includes(event.code)))
-    ) {
-      // Reloading or printing the webview would only break the launcher.
+    } else if (import.meta.env.PROD && ctrl && ["KeyP", "KeyU", "KeyG"].includes(event.code)) {
       event.preventDefault();
     }
   }
 
+  beforeNavigate(({ to }) => {
+    if (privacy.accepted && to?.route.id === "/skins") preloadAccountViewer();
+  });
   afterNavigate(trackNavigation);
 
+  const games = new GameEvents();
   $effect(() => {
-    if (editorWindow) return;
-    const unlisten = listenToGames();
-    return () => {
-      void unlisten.then((stop) => stop());
-    };
+    if (!privacy.accepted) return;
+    void loadAccounts();
+    void games.connect();
+    return () => games.disconnect();
   });
 
   function onerror(event: Event) {
@@ -200,6 +211,14 @@
 
 {#if editorWindow}
   <main class="editor-host">{@render children()}</main>
+{:else if !privacy.accepted}
+  <main class="startup" data-tauri-drag-region>
+    {#if privacy.phase === "initial" || privacy.phase === "checking"}
+      <img src={logo} alt="Selene" width="56" height="56">
+    {:else}
+      <PrivacyDialog {privacy} />
+    {/if}
+  </main>
 {:else}
   <Backdrop
     kind={backdropPreview.kind ?? backdrop}
@@ -218,11 +237,17 @@
       ></div>
     {/key}
   {/if}
-  {#if backdropPreview.kind}
-    <BackdropPreview />
-  {/if}
-  <div class="app" class:pinned={settings.menuPinned} class:previewing={!!backdropPreview.kind}>
+  <BackdropPreview />
+  <div class="app" class:pinned={settings.menuPinned} class:previewing={backdropPreview.active}>
     <TitleBar />
+    {#if games.failed}
+      <div class="game-events-error" role="alert">
+        {t("launch.eventsFailed")}
+        <button type="button" class="pill-button" onclick={() => games.connect()}>
+          {t("account.retry")}
+        </button>
+      </div>
+    {/if}
     <main>
       {@render children()}
     </main>
@@ -231,11 +256,30 @@
   <CommandPalette />
   <Toaster />
   <DropOverlay />
-  <PrivacyDialog bind:settled={privacySettled} />
-  <WelcomeDialog open={privacySettled && !settings.setupDone} />
+  {#if !settings.setupDone}
+    <WelcomeDialog />
+  {/if}
 {/if}
 
 <style>
+  .startup {
+    display: grid;
+    height: 100dvh;
+    place-items: center;
+    background: var(--background);
+  }
+
+  .game-events-error {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 6px 16px;
+    font-size: 14px;
+    color: var(--danger-text);
+    background: var(--surface-strong);
+  }
+
   .editor-host {
     height: 100dvh;
     padding: 0;

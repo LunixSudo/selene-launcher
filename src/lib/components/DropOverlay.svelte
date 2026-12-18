@@ -1,6 +1,7 @@
 <script lang="ts">
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { t } from "#lib/i18n/index.svelte.ts";
+  import { popup } from "#lib/popup.ts";
   import { importPack } from "#lib/state/instances.svelte.ts";
 
   let dragging = $state(false);
@@ -27,7 +28,7 @@
 </script>
 
 {#if dragging}
-  <div class="overlay">
+  <div class="overlay" transition:popup={0}>
     <div class="target">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M6 10l6 6 6-6M5 20h14" /></svg>
       <p>{t("instances.dropHint")}</p>
@@ -44,8 +45,7 @@
     place-items: center;
     padding: 24px;
     background: rgb(0 0 0 / 0.18);
-    backdrop-filter: blur(8px);
-    animation: fade 150ms var(--ease);
+    backdrop-filter: var(--overlay-blur, blur(8px));
     pointer-events: none;
   }
 
@@ -75,11 +75,5 @@
 
   p {
     margin: 0;
-  }
-
-  @keyframes fade {
-    from {
-      opacity: 0;
-    }
   }
 </style>

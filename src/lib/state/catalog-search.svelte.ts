@@ -6,11 +6,41 @@ import {
   type CatalogSort,
   type CategoryTag,
   type ContentKind,
+  type Instance,
   type Source,
 } from "#lib/api.ts";
 import { describeError } from "#lib/errors.ts";
 
 const SEARCH_DELAY_MS = 300;
+const PREVIEW_AGE_MS = 30_000;
+const PREVIEW_LIMIT = 8;
+
+function recentResults<T>() {
+  const entries = new Map<string, { started: number; result: Promise<T> }>();
+  return (key: string, load: () => Promise<T>) => {
+    const now = performance.now();
+    const entry = entries.get(key);
+    if (entry && now - entry.started < PREVIEW_AGE_MS) return entry.result;
+
+    const result = load();
+    entries.delete(key);
+    entries.set(key, { started: now, result });
+    if (entries.size > PREVIEW_LIMIT) {
+      const oldest = entries.keys().next();
+      if (!oldest.done) entries.delete(oldest.value);
+    }
+    void result.catch(() => {
+      if (entries.get(key)?.result === result) entries.delete(key);
+    });
+    return result;
+  };
+}
+
+/** Navigation within one instance may reuse listings, never the state of files on disk. */
+export class CatalogPreviews {
+  readonly firstPage = recentResults<CatalogPage>();
+  readonly categories = recentResults<CategoryTag[]>();
+}
 
 export function projectKey(item: CatalogItem): string {
   return `${item.source}:${item.id}`;
@@ -36,7 +66,7 @@ export class CatalogPages {
   private request?: LoadPage;
   private next = 0;
 
-  protected start(request: LoadPage) {
+  protected start(request: LoadPage, delay = SEARCH_DELAY_MS) {
     // Drop the previous selection before the typing delay, even if the new search fails.
     this.request = request;
     this.hits = [];
@@ -44,7 +74,10 @@ export class CatalogPages {
     this.loading = true;
     this.error = "";
     this.next = 0;
-    const timer = setTimeout(() => void this.fetchPage(request, 0), SEARCH_DELAY_MS);
+    // Let an already loaded page reach the list before the browser paints the placeholder.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (delay > 0) timer = setTimeout(() => void this.fetchPage(request, 0), delay);
+    else void this.fetchPage(request, 0);
     return () => {
       clearTimeout(timer);
       if (this.request === request) this.request = undefined;
@@ -92,36 +125,55 @@ export class CatalogSearch extends CatalogPages {
   query = $state("");
   sort = $state<CatalogSort>("relevance");
   categories = $state.raw<CategoryTag[]>([]);
+  categoriesFailed = $state(false);
   selected = $state<string[]>([]);
+  private categoryRevision = 0;
+  private lastQuery = "";
+
+  constructor(private readonly previews = new CatalogPreviews()) {
+    super();
+  }
 
   loadCategories(kind: ContentKind) {
-    const source = this.source;
-    this.categories = [];
     this.selected = [];
     try {
-      localStorage.setItem("catalog-source", source);
+      localStorage.setItem("catalog-source", this.source);
     } catch {
       // Remembering the source is optional.
     }
-    let active = true;
-    void api.catalogCategories(kind, source).then(
-      (tags) => {
-        if (active) this.categories = tags;
-      },
-      () => {
-        // Category filters are optional when a source is unavailable.
-      },
-    );
+    void this.readCategories(kind);
     return () => {
-      active = false;
+      this.categoryRevision++;
     };
   }
 
-  schedule(instanceId: string, kind: ContentKind) {
+  async readCategories(kind: ContentKind) {
+    const source = this.source;
+    const revision = ++this.categoryRevision;
+    this.categories = [];
+    this.categoriesFailed = false;
+    try {
+      const tags = await this.previews.categories(`${source}:${kind}`, () =>
+        api.catalogCategories(kind, source),
+      );
+      if (revision === this.categoryRevision) this.categories = tags;
+    } catch {
+      if (revision === this.categoryRevision) this.categoriesFailed = true;
+    }
+  }
+
+  schedule(instance: Pick<Instance, "id" | "version" | "loader">, kind: ContentKind) {
+    const { id, version, loader } = instance;
     const { source, query, sort } = this;
     const categories = [...this.selected];
-    return this.start((page) =>
-      api.searchCatalog(instanceId, kind, source, query, categories, sort, page),
+    const key = JSON.stringify([id, version, loader, kind, source, query, sort, categories]);
+    const load = (page: number) =>
+      api.searchCatalog(id, kind, source, query, categories, sort, page);
+    const typing = query !== "" && query !== this.lastQuery;
+    this.lastQuery = query;
+    return this.start(
+      (page) => (page === 0 ? this.previews.firstPage(key, () => load(0)) : load(page)),
+      typing ? SEARCH_DELAY_MS : 0,
     );
   }
 }

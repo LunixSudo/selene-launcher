@@ -8,7 +8,7 @@ use crate::error::{CommandError, CommandResult};
 use crate::state::{Launcher, Operation};
 
 /// Keep launches and other writes out until the filesystem operation finishes.
-async fn change_world<T>(
+async fn change_save<T>(
     launcher: &Launcher,
     id: &str,
     work: impl Future<Output = CommandResult<T>>,
@@ -49,7 +49,7 @@ pub async fn rename_world(
         return Ok(());
     }
     let game_dir = launcher.game_dir(&instance_id)?;
-    change_world(
+    change_save(
         &launcher,
         &instance_id,
         blocking(move || saves::rename_world(&game_dir, &folder, &name)),
@@ -77,7 +77,7 @@ pub async fn back_up_world(
     folder: String,
 ) -> CommandResult<PathBuf> {
     let game_dir = launcher.game_dir(&instance_id)?;
-    let backup = change_world(
+    let backup = change_save(
         &launcher,
         &instance_id,
         blocking(move || saves::back_up_world(&game_dir, &folder)),
@@ -105,7 +105,7 @@ pub async fn restore_world(
     file: String,
 ) -> CommandResult<String> {
     let game_dir = launcher.game_dir(&instance_id)?;
-    change_world(
+    change_save(
         &launcher,
         &instance_id,
         blocking(move || saves::restore_world(&game_dir, &file)),
@@ -121,7 +121,7 @@ pub async fn delete_world(
     folder: String,
 ) -> CommandResult<()> {
     let dir = saves::world_dir(&launcher.game_dir(&instance_id)?, &folder)?;
-    change_world(&launcher, &instance_id, move_to_trash(dir)).await
+    change_save(&launcher, &instance_id, move_to_trash(dir)).await
 }
 
 #[tauri::command]
@@ -138,10 +138,15 @@ pub async fn save_servers(
     launcher: State<'_, Launcher>,
     instance_id: String,
     servers: Vec<Server>,
+    expected: Vec<Server>,
 ) -> CommandResult<()> {
     let game_dir = launcher.game_dir(&instance_id)?;
-    tokio::fs::create_dir_all(&game_dir).await?;
-    blocking(move || saves::save_servers(&game_dir, &servers)).await
+    change_save(
+        &launcher,
+        &instance_id,
+        blocking(move || saves::save_servers(&game_dir, &servers, &expected)),
+    )
+    .await
 }
 
 #[tauri::command]

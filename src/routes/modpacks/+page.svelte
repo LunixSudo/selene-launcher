@@ -196,7 +196,7 @@
 
   .filters {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto repeat(2, minmax(140px, 18%));
+    grid-template-columns: minmax(0, 1fr) auto minmax(160px, 17%) minmax(232px, 22%);
     align-items: center;
     gap: 8px;
   }
@@ -217,6 +217,7 @@
   }
 
   .select :global(.field) {
+    gap: 6px;
     height: 40px;
     border-radius: var(--radius-md);
     background: var(--panel-bg);
@@ -265,6 +266,11 @@
     display: flex;
     gap: 12px;
     align-items: center;
+    overflow-wrap: anywhere;
     color: var(--danger-text);
+  }
+
+  .error .pill-button {
+    color: var(--text);
   }
 </style>

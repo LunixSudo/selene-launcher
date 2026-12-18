@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     branches: [main, dev]
@@ -10,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -86,17 +87,43 @@ jobs:
           command: check ${{ matrix.checks }}
 
   dependency-review:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
-      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          fail-on-severity: moderate
-          license-check: false
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Choose the base for dependency review
+        id: base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # A push can span several commits. Only a manual run or a new ref lacks a previous tip.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || "$BASE_SHA" =~ ^0+$ ]]; then
+            parents=$(git log -1 --format=%P HEAD)
+            BASE_SHA=${parents%% *}
+          elif [[ -z "$BASE_SHA" ]]; then
+            echo "::error::Missing base revision for $GITHUB_EVENT_NAME"
+            exit 1
+          fi
+          echo "sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        if: steps.base.outputs.sha != ''
+        with:
+          base-ref: ${{ steps.base.outputs.sha }}
+          head-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fail-on-severity: low
+          fail-on-scopes: runtime, development, unknown
+          retry-on-snapshot-warnings: true
+      - name: Audit the full npm lockfile, including development dependencies
+        if: ${{ !cancelled() }}
+        run: pnpm audit --audit-level low
 
   workflows:
     runs-on: ubuntu-24.04
@@ -120,9 +147,10 @@ jobs:
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
+          test -n "$RESULTS"
           for result in $RESULTS; do
-            case "$result" in
-              success | skipped) ;;
-              *) echo "A job ended with: $result"; exit 1 ;;
-            esac
+            if [ "$result" != success ]; then
+              echo "::error::A required check ended with $result"
+              exit 1
+            fi
           done

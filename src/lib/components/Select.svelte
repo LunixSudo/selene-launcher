@@ -1,5 +1,6 @@
 <script lang="ts" generics="T extends string">
   import { tick } from "svelte";
+  import { popup } from "#lib/popup.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
 
   type Props = { options: { value: T; label: string }[]; id?: string; placeholder?: string } & (
@@ -155,6 +156,7 @@
   {id}
   type="button"
   class="field"
+  disabled={options.length === 0}
   class:open
   {...singleSelect}
   aria-haspopup="listbox"
@@ -171,6 +173,7 @@
   <!-- The fade masks the scrolling part only, so the list's background stays opaque. -->
   <div
     class="list"
+    transition:popup={placement.above ? 4 : -4}
     {@attach lift}
     class:above={placement.above}
     style:left="{placement.left}px"
@@ -246,7 +249,11 @@
     color: var(--text-muted);
   }
 
-  .field:hover {
+  .field:disabled {
+    cursor: default;
+  }
+
+  .field:hover:enabled {
     border-color: color-mix(in srgb, var(--text) 20%, transparent);
   }
 
@@ -272,12 +279,10 @@
     border-radius: var(--radius-md);
     background: var(--surface-solid);
     box-shadow: 0 16px 40px rgb(0 0 0 / 0.25);
-    animation: drop 140ms var(--ease);
   }
 
   .list.above {
     transform: translateY(-100%);
-    animation: none;
   }
 
   .options {
@@ -286,6 +291,9 @@
   }
 
   [role="option"] {
+    transition:
+      background-color 115ms var(--ease),
+      color 140ms var(--ease);
     display: flex;
     overflow-wrap: anywhere;
     align-items: center;
@@ -305,12 +313,5 @@
   [role="option"][aria-selected="true"] {
     color: var(--accent-fg);
     font-weight: 750;
-  }
-
-  @keyframes drop {
-    from {
-      opacity: 0;
-      transform: translateY(-4px);
-    }
   }
 </style>

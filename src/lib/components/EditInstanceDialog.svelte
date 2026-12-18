@@ -139,7 +139,7 @@
     border: 1px solid rgb(255 255 255 / 0.35);
     border-radius: 14px;
     background: rgb(255 255 255 / 0.2);
-    backdrop-filter: blur(10px);
+    backdrop-filter: var(--overlay-blur, blur(10px));
   }
 
   .tile svg {

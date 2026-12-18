@@ -4,6 +4,7 @@ mod commands;
 mod config;
 mod discord;
 mod error;
+mod file_editor;
 mod game_window;
 mod gpu;
 mod hardware;
@@ -38,9 +39,21 @@ const FORGET_ACCOUNTS_ARG: &str = "--forget-accounts";
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[expect(clippy::too_many_lines, reason = "most of it is the list of commands")]
 pub fn run() {
-    if std::env::args().nth(1).as_deref() == Some(FORGET_ACCOUNTS_ARG) {
+    let mut args = std::env::args_os().skip(1);
+    let action = args.next();
+    if action.as_deref() == Some(FORGET_ACCOUNTS_ARG.as_ref()) {
         if let Some(dir) = portable_data_dir().or_else(installed_data_dir) {
             account::forget_all(&dir.join("accounts.json"));
+        }
+        return;
+    }
+    let context = tauri::generate_context!();
+    if action.as_deref() == Some("--edit".as_ref()) {
+        if let Some(path) = args.next()
+            && args.next().is_none()
+            && let Err(err) = file_editor::run(context, PathBuf::from(path))
+        {
+            report_startup_error(&err);
         }
         return;
     }
@@ -60,6 +73,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             server_workspace::server_files,
             server_workspace::server_read_text,
+            server_workspace::server_validate_new_file,
             server_workspace::server_write_text,
             server_workspace::server_export_zip,
             server_workspace::server_import_zip,
@@ -135,12 +149,14 @@ pub fn run() {
             commands::content::catalog::catalog_categories,
             commands::content::installed::installed_projects,
             commands::content::installed::installed_content,
+            commands::content::installed::refresh_installed_labels,
             commands::content::install::preview_install,
             commands::content::install::install_content,
             commands::content::installed::set_content_enabled,
             commands::content::installed::watch_content,
             commands::content::installed::unwatch_content,
             commands::content::installed::remove_content,
+            commands::content::installed::count_content_updates,
             commands::content::installed::check_updates,
             commands::content::installed::update_content,
             commands::content::catalog::project_versions,
@@ -176,7 +192,7 @@ pub fn run() {
             commands::saves::open_screenshot,
             commands::saves::delete_screenshot,
         ])
-        .build(tauri::generate_context!());
+        .build(context);
     match app {
         Ok(app) => app.run(keep_alive_while_playing),
         Err(err) => report_startup_error(&err),

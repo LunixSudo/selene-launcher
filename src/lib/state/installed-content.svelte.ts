@@ -1,3 +1,5 @@
+import { SvelteMap } from "svelte/reactivity";
+import { restoreAddonIcon } from "#lib/addon-icon.ts";
 import {
   api,
   type ContentKind,
@@ -9,15 +11,62 @@ import { describeError } from "#lib/errors.ts";
 import { watchFolder } from "./content-watch.ts";
 import type { ProjectView } from "./project-details.svelte.ts";
 
+export const PREVIEW_ROWS = 24;
+
+/** Only labels for the first screen survive switching folders within an instance. */
+export class ContentPreviews {
+  private rows = $state.raw(new SvelteMap<ContentKind, InstalledFile[] | null>());
+
+  constructor(readonly instanceId: string) {}
+
+  get(kind: ContentKind) {
+    return this.rows.get(kind) ?? null;
+  }
+
+  remember(kind: ContentKind, files: InstalledFile[] | null) {
+    if (kind === "dataPack") return;
+    this.rows.set(
+      kind,
+      files?.slice(0, PREVIEW_ROWS).map((file) => ({
+        ...file,
+        project: null,
+        issues: [],
+        fitsVersion: null,
+      })) ?? null,
+    );
+  }
+
+  background(kind: ContentKind) {
+    const rows = this.rows;
+    return (files: InstalledFile[]) => {
+      // An active scan, even a failed one, supersedes the opening summary.
+      if (rows !== this.rows || rows.has(kind) || kind === "dataPack") return;
+      this.remember(kind, files);
+      for (const { iconUrl } of files.slice(0, 8)) {
+        if (iconUrl) void restoreAddonIcon(iconUrl);
+      }
+    };
+  }
+
+  clear() {
+    this.rows = new SvelteMap();
+  }
+}
+
 /** Each instance, folder and world has its own list and pending operations. */
 export class InstalledContent {
   files = $state.raw<InstalledFile[] | null>(null);
   updates = $state.raw<ContentUpdate[] | null>(null);
+  private readonly updatesByFile = $derived(
+    new Map(this.updates?.map((update) => [update.fileName, update.to])),
+  );
   checking = $state(false);
   updating = $state(false);
   installingMissing = $state(false);
   error = $state<string | null>(null);
   watchFailed = $state(false);
+  readFailed = $state(false);
+  allowIconRequests = $state(false);
 
   menuFile = $state.raw<InstalledFile | null>(null);
   menuAt = $state.raw<{ x: number; y: number } | null>(null);
@@ -29,16 +78,43 @@ export class InstalledContent {
   warning = $state(false);
 
   private revision = 0;
-  private loading = $state(false);
+  private frame = 0;
+  private reading = $state.raw<Promise<InstalledFile[]> | null>(null);
   private busy = false;
   private pending = false;
   private refresh: number | undefined;
+  private opening?: ReturnType<typeof Promise.withResolvers<InstalledFile[] | null>>;
+  readonly previews?: ContentPreviews;
 
   constructor(
     readonly instanceId: string,
-    private readonly kind: ContentKind,
-    private readonly world: string | null,
-  ) {}
+    readonly kind: ContentKind,
+    readonly world: string | null,
+    previews?: ContentPreviews,
+  ) {
+    if (previews?.instanceId === instanceId) this.previews = previews;
+  }
+
+  get visibleFiles() {
+    if (this.readFailed) return null;
+    return this.files ?? this.previews?.get(this.kind) ?? null;
+  }
+
+  private display(files: InstalledFile[] | null) {
+    this.files = files;
+    this.previews?.remember(this.kind, files);
+  }
+
+  // Only share an opening scan. A later check must see changes made outside the launcher.
+  async initialHashes() {
+    let scan: Promise<InstalledFile[] | null> | null = this.reading;
+    if (!scan && this.revision === 0) {
+      this.opening ??= Promise.withResolvers<InstalledFile[] | null>();
+      scan = this.opening.promise;
+    }
+    const files = await scan;
+    return files?.map((file) => file.sha1) ?? null;
+  }
 
   show(file: InstalledFile, view: ProjectView) {
     if (!file.project) return;
@@ -56,7 +132,12 @@ export class InstalledContent {
       },
     });
     return () => {
+      this.revision++;
+      this.cancelLabels();
+      this.reading = null;
       this.pending = false;
+      this.opening?.resolve(null);
+      this.opening = undefined;
       stop();
     };
   }
@@ -75,33 +156,97 @@ export class InstalledContent {
 
   // A download can change many files while the previous scan is still running.
   private flushChanges() {
-    if (this.pending && !this.busy && !this.loading) void this.load();
+    if (this.pending && !this.busy && !this.reading) void this.load();
   }
 
   async load(afterUpdate = false) {
     const revision = ++this.revision;
-    this.loading = true;
+    let finished = false;
+    this.cancelLabels();
+    this.menuAt = null;
+    this.warning = false;
+    this.readFailed = false;
     this.pending = false;
     this.error = null;
     this.updates = null;
     this.checking = false;
     try {
-      const files = await api.installedContent(this.instanceId, this.kind, this.world);
+      const preview = (local: InstalledFile[]) => {
+        if (revision === this.revision && !finished) this.display(local);
+      };
+      const request = api.installedContent(this.instanceId, this.kind, this.world, preview);
+      this.reading = request;
+      this.opening?.resolve(request);
+      this.opening = undefined;
+      const files = await request;
       if (revision !== this.revision) return;
-      this.files = files;
+      this.display(files);
       if (afterUpdate) this.updates = [];
+      if (files.some((file) => file.project || file.iconUrl)) this.scheduleLabels(revision, files);
     } catch (error) {
-      if (revision === this.revision) this.error = describeError(error);
-    } finally {
       if (revision === this.revision) {
-        this.loading = false;
+        this.opening?.reject(error);
+        this.opening = undefined;
+        this.readFailed = true;
+        this.display(null);
+        this.error = describeError(error);
+      }
+    } finally {
+      finished = true;
+      if (revision === this.revision) {
+        this.reading = null;
         this.flushChanges();
       }
     }
   }
 
+  private cancelLabels() {
+    if (this.frame) cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    this.allowIconRequests = false;
+  }
+
+  private scheduleLabels(revision: number, files: InstalledFile[]) {
+    // Let Svelte commit the checked rows and the browser paint them first.
+    this.frame = requestAnimationFrame(() => {
+      this.frame = requestAnimationFrame(() => {
+        this.frame = 0;
+        if (revision === this.revision) void this.refreshLabels(revision, files);
+      });
+    });
+  }
+
+  private async refreshLabels(revision: number, files: InstalledFile[]) {
+    try {
+      const hashes = files.filter((file) => file.project).map((file) => file.sha1);
+      if (!hashes.length) return;
+      const changes = await api.refreshInstalledLabels(hashes);
+      if (revision !== this.revision || !Object.keys(changes).length) return;
+      let changed = false;
+      const updated = files.map((file) => {
+        const label = changes[file.sha1];
+        if (!label || (label.title === file.title && label.iconUrl === file.iconUrl)) return file;
+        changed = true;
+        return { ...file, ...label };
+      });
+      if (changed) this.display(updated);
+    } catch {
+      // The file list and its last known labels remain usable offline.
+    } finally {
+      if (revision === this.revision) this.allowIconRequests = true;
+    }
+  }
+
+  get canEdit() {
+    return !this.reading && !this.readFailed && this.files !== null;
+  }
+
   get canCheckUpdates() {
-    return !this.loading && !this.checking && !this.updating && Boolean(this.files?.length);
+    return this.canEdit && !this.checking && !this.updating && Boolean(this.files?.length);
+  }
+
+  updateVersion(fileName: string) {
+    return this.updatesByFile.get(fileName);
   }
 
   async checkUpdates() {
@@ -136,7 +281,7 @@ export class InstalledContent {
   }
 
   async installMissing(projects: ProjectRef[]) {
-    if (this.installingMissing) return;
+    if (!this.canEdit || this.installingMissing) return;
     this.installingMissing = true;
     this.error = null;
     try {
@@ -150,6 +295,7 @@ export class InstalledContent {
   }
 
   async remove(file: InstalledFile) {
+    if (!this.canEdit) return;
     try {
       await api.removeContent(this.instanceId, this.kind, this.world, file.fileName);
       await this.load();
@@ -159,6 +305,7 @@ export class InstalledContent {
   }
 
   async setEnabled(file: InstalledFile, enabled: boolean) {
+    if (!this.canEdit) return;
     await api.setContentEnabled(this.instanceId, this.kind, this.world, file.fileName, enabled);
     await this.load();
   }

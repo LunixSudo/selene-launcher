@@ -1,66 +1,58 @@
 <script lang="ts">
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { api } from "#lib/api.ts";
+  import { onMount } from "svelte";
   import { openModal } from "#lib/dialog.ts";
   import { externalLinks } from "#lib/external-links.ts";
   import { locale, t } from "#lib/i18n/index.svelte.ts";
   import { renderMarkup } from "#lib/markup.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
+  import type { Privacy } from "#lib/state/privacy.svelte.ts";
   import privacyEn from "../../../PRIVACY.md?raw";
   import privacyRu from "../../../PRIVACY.ru.md?raw";
 
-  /** `settled` turns true once the policy is known to be accepted. */
-  let { settled = $bindable(false) }: { settled?: boolean } = $props();
+  let { privacy }: { privacy: Privacy } = $props();
 
   const titleId = $props.id();
-
-  let dialog: HTMLDialogElement;
-  let open = $state(false);
-  let updated = $state(false);
-  let saving = $state(false);
-
+  const readFailed = $derived(privacy.phase === "readFailed");
+  const saving = $derived(privacy.phase === "saving");
   const policy = $derived(renderMarkup(locale() === "ru" ? privacyRu : privacyEn, "markdown"));
+  let dialog: HTMLDialogElement;
+  let retry = $state<HTMLButtonElement>();
 
-  $effect(() => {
-    api
-      .privacyStatus()
-      .then((status) => {
-        updated = status.updated;
-        open = !status.accepted;
-        settled = status.accepted;
-      })
-      .catch(() => {});
+  onMount(() => {
+    const modal = dialog;
+    openModal(modal);
+    retry?.focus();
+    return () => modal.close();
   });
-
-  $effect(() => {
-    if (open) {
-      openModal(dialog);
-    } else {
-      dialog.close();
-    }
-  });
-
-  async function accept() {
-    saving = true;
-    try {
-      await api.acceptPrivacy();
-      open = false;
-      settled = true;
-    } finally {
-      saving = false;
-    }
-  }
 </script>
 
 <dialog bind:this={dialog} aria-labelledby={titleId} oncancel={(event) => event.preventDefault()}>
   <h2 id={titleId}>{t("privacy.title")}</h2>
-  <p class="lead">{updated ? t("privacy.updated") : t("privacy.lead")}</p>
-  <div class="policy" {@attach externalLinks} {@attach scrollFade}>{@html policy}</div>
+  {#if readFailed}
+    <p role="alert">{t("privacy.readFailed")}</p>
+  {:else}
+    <p class="lead">
+      {privacy.updated ? t("privacy.updated") : t("privacy.lead")}
+      {#if privacy.phase === "saveFailed"}
+        <span role="alert">{t("privacy.saveFailed")}</span>
+      {/if}
+    </p>
+    <div class="policy" {@attach externalLinks} {@attach scrollFade}>{@html policy}</div>
+  {/if}
   <div class="actions">
-    <button type="button" onclick={() => getCurrentWindow().close()}>{t("privacy.decline")}</button>
-    <button type="button" class="primary" disabled={saving} onclick={accept}>
-      {t("privacy.accept")}
+    <button type="button" disabled={saving} onclick={() => getCurrentWindow().close()}>
+      {readFailed ? t("window.close") : t("privacy.decline")}
     </button>
+    {#if readFailed}
+      <button bind:this={retry} type="button" class="primary" onclick={() => privacy.check()}>
+        {t("account.retry")}
+      </button>
+    {:else}
+      <button type="button" class="primary" disabled={saving} onclick={() => privacy.accept()}>
+        {t("privacy.accept")}
+      </button>
+    {/if}
   </div>
 </dialog>
 
@@ -94,6 +86,13 @@
     margin: 0;
     color: var(--text-muted);
     font-size: 13px;
+  }
+
+  [role="alert"] {
+    display: block;
+    margin: 4px 0 0;
+    color: var(--danger-text);
+    font-size: 14px;
   }
 
   .policy {
@@ -132,6 +131,8 @@
 
   .actions {
     display: flex;
+    grid-row: 4;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: 8px;
   }

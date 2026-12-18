@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Instance } from "#lib/api.ts";
   import { coverOf, iconOf } from "#lib/appearance.ts";
+  import { closedJustNowBy } from "#lib/components/ContextMenu.svelte";
   import LaunchButton from "#lib/components/LaunchButton.svelte";
   import LaunchTarget from "#lib/components/LaunchTarget.svelte";
   import { playTime, relativeTime } from "#lib/format.ts";
@@ -56,7 +57,9 @@
   }
 
   function openMenuFromButton(event: MouseEvent) {
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const trigger = event.currentTarget as HTMLButtonElement;
+    if (closedJustNowBy(trigger)) return;
+    const rect = trigger.getBoundingClientRect();
     onmenu(rect.left, rect.bottom + 6);
   }
 </script>
@@ -65,6 +68,7 @@
   <button
     type="button"
     class="more"
+    aria-haspopup="menu"
     aria-label={t("instances.actions")}
     onclick={openMenuFromButton}
   >
@@ -77,13 +81,17 @@
   <span class="version">{instance.version}</span>
 {/snippet}
 
+{#snippet title()}
+  <h2><a {href} title={instance.name}>{instance.name}</a></h2>
+{/snippet}
+
 <article class="card {variant}" oncontextmenu={openMenu}>
   {#if variant === "row"}
     <span class="mini" style:background={coverOf(instance.id, instance.cover)}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d={iconOf(instance.icon)} /></svg>
     </span>
     <div class="info">
-      <h2><a {href}>{instance.name}</a></h2>
+      {@render title()}
       <p class="meta">
         {@render meta()}
         {#if error}
@@ -103,7 +111,7 @@
       </span>
       <div class="titles">
         <p class="summary">{summary()}</p>
-        <h2><a {href}>{instance.name}</a></h2>
+        {@render title()}
       </div>
     </div>
     <p class="meta">
@@ -128,7 +136,7 @@
     </div>
     {@render moreButton()}
     <div class="body">
-      <h2><a {href}>{instance.name}</a></h2>
+      {@render title()}
       <p class="meta">
         {@render meta()}
         <span class="when">
@@ -294,6 +302,11 @@
     font-size: 13px;
   }
 
+  .body .meta {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
   .chip {
     flex: none;
     padding: 3px 8px;
@@ -443,7 +456,7 @@
     color: #ffffff;
     font-weight: 750;
     text-decoration: none;
-    backdrop-filter: blur(12px);
+    backdrop-filter: var(--overlay-blur, blur(12px));
     transition:
       background 150ms var(--ease),
       transform 260ms var(--spring);

@@ -2,6 +2,7 @@ import type { Messages } from "./index.svelte";
 
 export const tr: Messages = {
   workbench: {
+    readOnly: "Bu dosya salt okunur.",
     openEditor: "Düzenleyicide aç",
     openWindow: "Ayrı pencerede aç",
     openFiles: "Açık dosyalar",
@@ -48,6 +49,9 @@ export const tr: Messages = {
     back: "Geri",
   },
   account: {
+    loadFailed: "Hesaplar yüklenemedi.",
+    switchFailed: "Hesap değiştirilemedi.",
+    signOutFailed: "Oturum kapatılamadı.",
     signIn: "Giriş yap",
     add: "Hesap ekle",
     waiting: "Girişi tarayıcıda tamamla",
@@ -220,6 +224,7 @@ export const tr: Messages = {
     loadingMore: "Yükleniyor…",
   },
   launch: {
+    eventsFailed: "Oyun olaylarına bağlanılamadı.",
     importing: "İçe aktarılıyor…",
     importingCount: "İçe aktarılıyor {done}/{total}",
     installing: "Eklentiler kuruluyor…",
@@ -258,6 +263,9 @@ export const tr: Messages = {
     missing: "Lisans listesi yükleyici derlenirken oluşturulur.",
   },
   privacy: {
+    readFailed: "İlkenin bu sürümünü kabul edip etmediğiniz kontrol edilemedi. Tekrar deneyin.",
+    saveFailed:
+      "Seçiminiz kaydedilemedi. Boş disk alanını ve yazma izinlerini kontrol edip tekrar deneyin.",
     title: "Gizlilik politikası",
     lead: "Başlatıcıyı kullanmak için okuyup kabul et.",
     updated:
@@ -464,6 +472,7 @@ export const tr: Messages = {
       confirm: "Yine de aç",
     },
     allCategories: "Tüm kategoriler",
+    reloadCategories: "Kategorileri yenile",
     sorts: {
       relevance: "En uygun",
       downloads: "En çok indirilen",
@@ -515,6 +524,7 @@ export const tr: Messages = {
     },
   },
   servers: {
+    reload: "Diskten yeniden yükle",
     empty: "Henüz sunucu yok",
     emptyHint: "Bir sunucu ekle; oyundaki Çok Oyunculu listesinde görünür.",
     add: "Sunucu ekle",
@@ -535,6 +545,9 @@ export const tr: Messages = {
     delete: "Sil",
   },
   logs: {
+    readFailed: "Oyun günlüğü okunamadı.",
+    copyFailed: "Metin kopyalanamadı. Satırları elle seç.",
+    noMatch: "Eşleşen satır yok",
     filter: "Filtre",
     copy: "Kopyala",
     copied: "Kopyalandı",
@@ -636,7 +649,6 @@ export const tr: Messages = {
       codeCache: "Daha büyük kod önbelleği",
       numa: "NUMA'yı dikkate al",
       ipv4: "IPv4'ü tercih et",
-      oldForge: "Eski Forge uyumluluğu",
     },
     flagHints: {
       g1: "Kısa duraklamalı G1, daha az takılma",
@@ -651,7 +663,6 @@ export const tr: Messages = {
       codeCache: "Büyük paketlerde daha az takılma",
       numa: "Sunucu işlemcileri ve çok soketli sistemler için",
       ipv4: "Sunuculara bağlanamıyorsa yardımcı olur",
-      oldForge: "Forge 1.7–1.12'yi bozan kontrolleri atlar",
     },
   },
   update: {
@@ -781,7 +792,10 @@ export const tr: Messages = {
     resetHint: "Minecraft'ın hesaba verdiği skine dön.",
     resetButton: "Sıfırla",
     textureError: "Kostüm dokusu yüklenemedi.",
-    noPreview: "3D önizleme WebGL destekli bir ekran kartı ister, bu PC'de yok.",
+    loadingPreview: "Model yükleniyor…",
+    previewError: "3B önizleme yüklenemedi.",
+    capeError: "Pelerin yüklenemedi.",
+    noPreview: "WebGL kullanılamıyor. Ekran kartı sürücüsünü kontrol et.",
   },
   discord: {
     idle: "Başlatıcıda",
@@ -815,6 +829,8 @@ export const tr: Messages = {
     },
   },
   errors: {
+    invalidJavaArgs:
+      "Java bağımsız değişkenlerindeki çift tırnakların kapalı olduğundan emin olun.",
     invalidArchive:
       "Yedek okunamadı. ZIP arşivini ve level.dat dosyasını kontrol et veya başka bir yedek seç.",
     packIncomplete: "Mod paketi kurulumu tamamlanmadı.",
@@ -844,6 +860,9 @@ export const tr: Messages = {
     noWorld: "Bu profilde henüz dünya yok. Oyunda bir dünya oluştur, sonra veri paketini ona ekle.",
     noCompatibleVersion: "Bu modun bu profil için sürümü yok.",
     alreadyRunning: "Bu profil zaten çalışıyor.",
+    invalidServerList:
+      "servers.dat okunamadı. Kurulum klasöründeki dosyayı kontrol edip tekrar dene.",
+    serverListChanged: "Sunucu listesi değişti. Listeyi yeniden yükleyip tekrar dene.",
     cancelled: "İndirme iptal edildi.",
     gameRunning: "Önce oyunu kapat ve indirmelerin bitmesini bekle.",
     javaNotFound: "Seçilen Java bulunamadı. Profil ayarlarındaki yolu kontrol et.",

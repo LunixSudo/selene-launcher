@@ -2,6 +2,7 @@ import type { Messages } from "./index.svelte";
 
 export const uk: Messages = {
   workbench: {
+    readOnly: "Файл доступний лише для читання.",
     openEditor: "Відкрити в редакторі",
     openWindow: "В окремому вікні",
     openFiles: "Відкриті файли",
@@ -48,6 +49,9 @@ export const uk: Messages = {
     back: "Назад",
   },
   account: {
+    loadFailed: "Не вдалося завантажити облікові записи.",
+    switchFailed: "Не вдалося змінити обліковий запис.",
+    signOutFailed: "Не вдалося вийти з облікового запису.",
     signIn: "Увійти",
     add: "Додати акаунт",
     waiting: "Завершіть вхід у браузері",
@@ -218,6 +222,7 @@ export const uk: Messages = {
     loadingMore: "Завантаження…",
   },
   launch: {
+    eventsFailed: "Не вдалося підключитися до подій гри.",
     importing: "Імпорт…",
     importingCount: "Імпорт {done}/{total}",
     installing: "Встановлення доповнень…",
@@ -256,6 +261,9 @@ export const uk: Messages = {
     missing: "Список ліцензій створюється під час збирання інсталятора.",
   },
   privacy: {
+    readFailed: "Не вдалося перевірити, чи ви приймали цю версію політики. Спробуйте ще раз.",
+    saveFailed:
+      "Не вдалося зберегти вибір. Перевірте вільне місце й права на запис і спробуйте ще раз.",
     title: "Політика конфіденційності",
     lead: "Прочитайте та прийміть її, щоб користуватися лаунчером.",
     updated:
@@ -457,6 +465,7 @@ export const uk: Messages = {
       confirm: "Однаково увімкнути",
     },
     allCategories: "Усі категорії",
+    reloadCategories: "Завантажити категорії",
     sorts: {
       relevance: "За відповідністю",
       downloads: "За завантаженнями",
@@ -508,6 +517,7 @@ export const uk: Messages = {
     },
   },
   servers: {
+    reload: "Перечитати з диска",
     empty: "Серверів поки немає",
     emptyHint: "Додайте сервер, і він з’явиться у списку «Мережева гра».",
     add: "Додати сервер",
@@ -528,6 +538,9 @@ export const uk: Messages = {
     delete: "Видалити",
   },
   logs: {
+    readFailed: "Не вдалося прочитати журнал гри.",
+    copyFailed: "Не вдалося скопіювати текст. Виділи потрібні рядки вручну.",
+    noMatch: "Збігів немає",
     filter: "Фільтр",
     copy: "Копіювати",
     copied: "Скопійовано",
@@ -630,7 +643,6 @@ export const uk: Messages = {
       codeCache: "Більше кешу коду",
       numa: "Враховувати NUMA",
       ipv4: "Віддавати перевагу IPv4",
-      oldForge: "Сумісність старого Forge",
     },
     flagHints: {
       g1: "G1 з короткими паузами, менше зависань",
@@ -645,7 +657,6 @@ export const uk: Messages = {
       codeCache: "Менше підгальмовувань у великих збірках",
       numa: "Для серверних процесорів і кількох сокетів",
       ipv4: "Допомагає, якщо не під'єднується до серверів",
-      oldForge: "Пропускає перевірки, що ламають Forge 1.7–1.12",
     },
   },
   update: {
@@ -765,7 +776,10 @@ export const uk: Messages = {
     resetHint: "Повернути скін, який Minecraft видав акаунту.",
     resetButton: "Скинути",
     textureError: "Не вдалося завантажити текстуру скіна.",
-    noPreview: "Для 3D-перегляду потрібна відеокарта з WebGL, а на цьому ПК його немає.",
+    loadingPreview: "Завантажуємо модель…",
+    previewError: "Не вдалося завантажити 3D-примірочну.",
+    capeError: "Не вдалося завантажити плащ.",
+    noPreview: "WebGL недоступний. Перевірте драйвер відеокарти.",
   },
   discord: {
     idle: "У лаунчері",
@@ -799,6 +813,7 @@ export const uk: Messages = {
     },
   },
   errors: {
+    invalidJavaArgs: "Перевірте парні подвійні лапки в аргументах Java.",
     invalidArchive:
       "Не вдалося прочитати копію. Перевірте ZIP-архів і файл level.dat або виберіть іншу копію.",
     packIncomplete: "Встановлення модпака не завершено.",
@@ -829,6 +844,9 @@ export const uk: Messages = {
     noWorld: "У цій збірці ще немає світів. Створіть світ у грі, а потім додайте до нього датапак.",
     noCompatibleVersion: "У цього мода немає версії для цієї збірки.",
     alreadyRunning: "Ця збірка вже запущена.",
+    invalidServerList:
+      "Не вдалося прочитати servers.dat. Перевірте файл у папці збірки та повторіть спробу.",
+    serverListChanged: "Список серверів на диску змінився. Оновіть список і повторіть дію.",
     cancelled: "Завантаження скасовано.",
     gameRunning: "Спершу закрийте гру та дочекайтеся кінця завантажень.",
     javaNotFound: "Вибрану Java не знайдено. Перевірте шлях у налаштуваннях збірки.",

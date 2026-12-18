@@ -1,6 +1,7 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";
+  import { onMount } from "svelte";
   import { api, type Instance } from "#lib/api.ts";
   import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
   import ContextMenu, { type MenuItem } from "#lib/components/ContextMenu.svelte";
@@ -9,12 +10,12 @@
   import InstanceCard from "#lib/components/InstanceCard.svelte";
   import Select from "#lib/components/Select.svelte";
   import ShareDialog from "#lib/components/ShareDialog.svelte";
-  import { playTime } from "#lib/format.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { UI_ICONS } from "#lib/icons.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
   import { selectionMotion } from "#lib/selection-motion.ts";
   import { shortcutIcon } from "#lib/shortcut-icon.ts";
+  import { InstanceList } from "#lib/state/instance-list.svelte.ts";
   import {
     deleteInstance,
     duplicateInstance,
@@ -27,7 +28,6 @@
   import {
     type InstanceView,
     SORT_ORDERS,
-    type SortOrder,
     settings,
     togglePinned,
   } from "#lib/state/settings.svelte.ts";
@@ -40,9 +40,7 @@
   let editing = $state(false);
   let sharing = $state(false);
   let deleting = $state(false);
-  let query = $state("");
-  let ungroupedCollapsed = $state(false);
-  const searching = $derived(query.trim() !== "");
+  const list = new InstanceList();
 
   const menu = $derived.by((): MenuItem[] => {
     const instance = selected;
@@ -107,88 +105,18 @@
     SORT_ORDERS.map((value) => ({ value, label: t(`instances.sorts.${value}`) })),
   );
 
-  const visible = $derived.by(() => {
-    const needle = query.trim().toLowerCase();
-    const matches = library.instances.filter(
-      (instance) =>
-        !needle ||
-        instance.name.toLowerCase().includes(needle) ||
-        instance.version.includes(needle) ||
-        (instance.loader?.loader.includes(needle) ?? false) ||
-        (instance.group?.toLowerCase().includes(needle) ?? false),
-    );
-    return matches.sort(compare(settings.sort));
-  });
-
-  // The last played instance gets a wide tile while the list runs from the last played.
-  const featured = $derived(
-    settings.instanceView === "grid" &&
-      settings.sort === "lastPlayed" &&
-      !searching &&
-      visible[0]?.lastPlayed
-      ? visible[0].id
-      : null,
-  );
-
   const slideView = selectionMotion();
   const VIEWS: { value: InstanceView; icon: string }[] = [
     { value: "grid", icon: "M4.5 4.5h6v6h-6zM13.5 4.5h6v6h-6zM4.5 13.5h6v6h-6zM13.5 13.5h6v6h-6z" },
     { value: "list", icon: "M4.5 6.5h15M4.5 12h15M4.5 17.5h15" },
   ];
 
-  const played = $derived.by(() => {
-    let total = 0;
-    let most: Instance | null = null;
-    for (const instance of library.instances) {
-      total += instance.playSeconds;
-      if (!most || instance.playSeconds > most.playSeconds) {
-        most = instance;
-      }
-    }
-    return most && total >= 60 ? { time: playTime(total), name: most.name } : null;
-  });
-
-  const groups = $derived.by(() => {
-    const byName = new Map<string | null, Instance[]>();
-    for (const instance of visible) {
-      byName.set(instance.group, [...(byName.get(instance.group) ?? []), instance]);
-    }
-    return [...byName.entries()].sort(([a], [b]) =>
-      a === null ? -1 : b === null ? 1 : a.localeCompare(b),
-    );
-  });
-
-  function compare(order: SortOrder): (a: Instance, b: Instance) => number {
-    const time = (date: string | null) => (date ? new Date(date).getTime() : 0);
-    switch (order) {
-      case "name":
-        return (a, b) => a.name.localeCompare(b.name);
-      case "playTime":
-        return (a, b) => b.playSeconds - a.playSeconds;
-      case "created":
-        return (a, b) => time(b.createdAt) - time(a.createdAt);
-      default:
-        return (a, b) =>
-          time(b.lastPlayed) - time(a.lastPlayed) || time(b.createdAt) - time(a.createdAt);
-    }
-  }
-
-  function toggleGroup(name: string | null) {
-    if (name === null) {
-      ungroupedCollapsed = !ungroupedCollapsed;
-      return;
-    }
-    settings.collapsedGroups = settings.collapsedGroups.includes(name)
-      ? settings.collapsedGroups.filter((group) => group !== name)
-      : [...settings.collapsedGroups, name];
-  }
-
   function showMenu(instance: Instance, x: number, y: number) {
     selected = instance;
     menuAt = { x, y };
   }
 
-  $effect(() => {
+  onMount(() => {
     void loadInstances();
   });
 
@@ -211,10 +139,10 @@
   <header>
     <div class="heading">
       <h1 class="page-title">{t("instances.title")}</h1>
-      {#if played}
+      {#if list.played}
         <p class="played">
-          <span class="full">{t("instances.totalPlayTime", played)}</span>
-          <span class="short">{t("instances.playTime", { time: played.time })}</span>
+          <span class="full">{t("instances.totalPlayTime", list.played)}</span>
+          <span class="short">{t("instances.playTime", { time: list.played.time })}</span>
         </p>
       {/if}
     </div>
@@ -252,7 +180,12 @@
   {/if}
 
   {#if library.loadError}
-    <p class="status" role="alert">{t(`errors.${library.loadError.kind}`)}</p>
+    <div class="notice error" role="alert">
+      <span>{t(`errors.${library.loadError.kind}`)}</span>
+      <button type="button" class="pill-button" onclick={loadInstances}>
+        {t("account.retry")}
+      </button>
+    </div>
   {:else if library.loaded && library.instances.length === 0}
     <div class="empty">
       <img class="island" src="/covers/haven.svg" alt="" width="276" height="156">
@@ -274,11 +207,11 @@
         <input
           type="search"
           data-search
-          bind:value={query}
+          bind:value={list.query}
           placeholder={t("instances.search")}
           aria-label={t("instances.search")}
         >
-        {#if !query}
+        {#if !list.query}
           <kbd>Ctrl F</kbd>
         {/if}
       </label>
@@ -307,14 +240,12 @@
     </div>
 
     <div class="scroll" {@attach scrollFade}>
-      {#if library.loaded && visible.length === 0}
+      {#if library.loaded && list.groups.length === 0}
         <p class="status">{t("instances.nothingFound")}</p>
       {/if}
-      {#each groups as [name, instances] (name)}
-        {@const collapsed =
-          !searching &&
-          (name === null ? ungroupedCollapsed : settings.collapsedGroups.includes(name))}
-        {#if searching}
+      {#each list.groups as [name, instances] (name)}
+        {@const collapsed = list.collapsed(name)}
+        {#if list.searching}
           <div class="group group-heading">
             {@render groupLabel(name, instances.length)}
           </div>
@@ -323,7 +254,7 @@
             type="button"
             class="group"
             aria-expanded={!collapsed}
-            onclick={() => toggleGroup(name)}
+            onclick={() => list.toggleGroup(name)}
           >
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
             {@render groupLabel(name, instances.length)}
@@ -338,7 +269,7 @@
                 onmenu={(x, y) => showMenu(instance, x, y)}
                 variant={settings.instanceView === "list"
                   ? "row"
-                  : instance.id === featured
+                  : instance.id === list.featured
                     ? "wide"
                     : "card"}
               />
@@ -434,19 +365,28 @@
     color: var(--text-muted);
   }
 
-  .status.error {
-    color: var(--danger);
+  .error {
+    color: var(--danger-text);
   }
 
   .notice {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 4px 12px;
+    max-height: 28vh;
     margin-top: -8px;
     padding: 10px 14px;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
     border-radius: var(--radius-md);
-    background: var(--surface);
+    background: var(--panel-bg);
     font-size: 13px;
+  }
+
+  .notice .pill-button {
+    margin-left: auto;
+    color: var(--text);
   }
 
   .notice p {
@@ -458,7 +398,7 @@
     padding: 0;
     border: none;
     background: none;
-    color: var(--accent);
+    color: var(--accent-fg);
     cursor: pointer;
   }
 
@@ -525,7 +465,7 @@
   }
 
   .sort {
-    width: clamp(168px, 23cqi, 212px);
+    width: clamp(194px, 23cqi, 212px);
   }
 
   .sort :global(.field) {

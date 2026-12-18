@@ -38,6 +38,7 @@
   --drawer-width: clamp(222px, 22vw, 248px);
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --spring: cubic-bezier(0.25, 1.16, 0.36, 1);
+  --loop-state: running;
 
   color-scheme: light dark;
 }
@@ -131,6 +132,8 @@
   --surface: var(--surface-solid);
   --surface-strong: var(--surface-solid);
   --surface-hover: var(--surface-solid-hover);
+  --glass: none;
+  --overlay-blur: none;
 }
 
 *,
@@ -427,33 +430,8 @@ option {
   background: var(--background);
 }
 
-/* Nobody watches them meanwhile, and the game gets the GPU to itself. */
-:root[data-window="background"] *,
-:root[data-window="background"] *::before,
-:root[data-window="background"] *::after {
-  animation-play-state: paused !important;
-}
-
-/* Blur costs the GPU even behind an opaque surface, and solid is the style for slower PCs. */
-:root[data-style="solid"] * {
-  backdrop-filter: none !important;
-}
-
-/* Let loading spinners run even when the user has turned off decorative motion. */
-:root[data-motion="off"] {
-  *,
-  *::before,
-  *::after {
-    scroll-behavior: auto !important;
-    transition: none !important;
-  }
-
-  *:not(.spinner),
-  *::before,
-  *::after {
-    animation-duration: 0s !important;
-    animation-iteration-count: 1 !important;
-  }
+:root[data-window="background"] {
+  --loop-state: paused;
 }
 
 .page {
@@ -548,10 +526,16 @@ option {
   font-size: 14px;
 }
 
+:where(input, textarea)::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+
 .tooltip {
   position: fixed;
   z-index: 200;
   max-width: 280px;
+  overflow-wrap: anywhere;
   padding: 5px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -606,12 +590,8 @@ option {
   );
 }
 
-:root[data-scroll-fade="off"] .scroll-fade {
-  mask-image: none;
-}
-
 /* The mask hides what lies behind the area from blur inside it, which would then only cost the GPU. */
-:root:not([data-scroll-fade="off"]) .scroll-fade > * {
+.scroll-fade > * {
   --glass: none;
 }
 
@@ -642,4 +622,19 @@ dialog::backdrop {
 dialog.opening,
 dialog.opening::backdrop {
   opacity: 0;
+}
+
+/* Let loading spinners run even when the user has turned off decorative motion. */
+:root[data-motion="off"] {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+  }
+
+  *:not(.spinner),
+  *::before,
+  *::after {
+    animation: none !important;
+  }
 }

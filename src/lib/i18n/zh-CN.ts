@@ -2,6 +2,7 @@ import type { Messages } from "./index.svelte";
 
 export const zhCN: Messages = {
   workbench: {
+    readOnly: "此文件为只读。",
     openEditor: "在编辑器中打开",
     openWindow: "在独立窗口中打开",
     openFiles: "已打开的文件",
@@ -45,6 +46,9 @@ export const zhCN: Messages = {
     back: "返回",
   },
   account: {
+    loadFailed: "无法加载账户。",
+    switchFailed: "无法切换账户。",
+    signOutFailed: "无法退出登录。",
     signIn: "登录",
     add: "添加账户",
     waiting: "请在浏览器中完成登录",
@@ -204,6 +208,7 @@ export const zhCN: Messages = {
     loadingMore: "加载中…",
   },
   launch: {
+    eventsFailed: "无法接收游戏事件。",
     importing: "正在导入…",
     importingCount: "正在导入 {done}/{total}",
     installing: "正在安装附加内容…",
@@ -241,6 +246,8 @@ export const zhCN: Messages = {
     missing: "许可列表会在构建安装程序时生成。",
   },
   privacy: {
+    readFailed: "无法确认你是否已接受此版本的隐私政策。请重试。",
+    saveFailed: "无法保存你的选择。请检查可用磁盘空间和写入权限，然后重试。",
     title: "隐私政策",
     lead: "请阅读并接受后再使用启动器。",
     updated: "我们更新了隐私政策。请阅读并接受，以便继续使用启动器。",
@@ -434,6 +441,7 @@ export const zhCN: Messages = {
       confirm: "仍然启用",
     },
     allCategories: "全部分类",
+    reloadCategories: "重新加载分类",
     sorts: {
       relevance: "最相关",
       downloads: "下载最多",
@@ -484,6 +492,7 @@ export const zhCN: Messages = {
     },
   },
   servers: {
+    reload: "从磁盘重新加载",
     empty: "还没有服务器",
     emptyHint: "添加服务器后，它会出现在游戏的多人游戏列表中。",
     add: "添加服务器",
@@ -504,6 +513,9 @@ export const zhCN: Messages = {
     delete: "删除",
   },
   logs: {
+    readFailed: "无法读取游戏日志。",
+    copyFailed: "无法复制文本，请手动选择所需的行。",
+    noMatch: "没有匹配的行",
     filter: "筛选",
     copy: "复制",
     copied: "已复制",
@@ -600,7 +612,6 @@ export const zhCN: Messages = {
       codeCache: "更大的代码缓存",
       numa: "NUMA 优化",
       ipv4: "优先使用 IPv4",
-      oldForge: "旧版 Forge 兼容",
     },
     flagHints: {
       g1: "G1 短暂停，减少卡顿",
@@ -615,7 +626,6 @@ export const zhCN: Messages = {
       codeCache: "大型整合包中卡顿更少",
       numa: "适用于服务器处理器和多路系统",
       ipv4: "无法连接服务器时可尝试",
-      oldForge: "跳过会导致 Forge 1.7–1.12 出错的检查",
     },
   },
   update: {
@@ -734,7 +744,10 @@ export const zhCN: Messages = {
     resetHint: "恢复为 Minecraft 给该账户的皮肤。",
     resetButton: "重置",
     textureError: "无法加载皮肤纹理。",
-    noPreview: "3D 预览需要支持 WebGL 的显卡，这台电脑不支持。",
+    loadingPreview: "正在加载模型…",
+    previewError: "无法加载 3D 预览。",
+    capeError: "无法加载披风。",
+    noPreview: "WebGL 不可用，请检查显卡驱动程序。",
   },
   discord: {
     idle: "在启动器中",
@@ -766,6 +779,7 @@ export const zhCN: Messages = {
     },
   },
   errors: {
+    invalidJavaArgs: "请检查 Java 参数中的双引号是否成对。",
     invalidArchive: "无法读取备份。请检查 ZIP 压缩包和其中的 level.dat 文件，或选择其他备份。",
     packIncomplete: "整合包尚未安装完成。",
     needsPlayerName: "请选择玩家名以完成登录。",
@@ -794,6 +808,8 @@ export const zhCN: Messages = {
     noWorld: "此实例还没有世界。请先在游戏中创建世界，再向其中添加数据包。",
     noCompatibleVersion: "此模组没有适用于此实例的版本。",
     alreadyRunning: "此实例已在运行。",
+    invalidServerList: "无法读取 servers.dat。请检查实例文件夹中的文件，然后重试。",
+    serverListChanged: "磁盘上的服务器列表已更改。请重新加载后重试。",
     cancelled: "下载已取消。",
     gameRunning: "请先关闭游戏并等待下载完成。",
     javaNotFound: "找不到所选的 Java。请检查实例设置中的路径。",

@@ -43,6 +43,9 @@ pub enum Error {
     #[error("java not found at {}", .0.display())]
     JavaNotFound(PathBuf),
 
+    #[error("invalid Java arguments")]
+    InvalidJavaArgs,
+
     #[error("invalid NBT data: {0}")]
     Nbt(#[from] fastnbt::error::Error),
 
@@ -57,6 +60,12 @@ pub enum Error {
 
     #[error("data packs need a world to go into")]
     NoWorld,
+
+    #[error("invalid multiplayer server list")]
+    InvalidServerList,
+
+    #[error("the multiplayer server list has changed on disk")]
+    ServerListChanged,
 
     #[error("invalid or unsupported ZIP archive")]
     InvalidArchive,

@@ -2,6 +2,7 @@ import { untrack } from "svelte";
 import { api, type ContentKind, type Instance, type PackVersion } from "#lib/api.ts";
 import { describeError } from "#lib/errors.ts";
 import { preferredRelease } from "#lib/loaders.ts";
+import type { InstalledContent } from "./installed-content.svelte.ts";
 import { isPreparing, prepare, replaceInstance, updatePack } from "./instances.svelte.ts";
 
 const dismissed = $state<Record<string, boolean>>({});
@@ -30,7 +31,7 @@ export class InstanceUpdates {
   #revision = 0;
 
   // Editing a name or cover replaces the instance but does not change the available builds.
-  watch(instance: () => Instance, recheck: () => number) {
+  watch(instance: () => Instance, recheck: () => number, list: () => InstalledContent | null) {
     const key = $derived.by(() => {
       const { id, createdAt, version, loader, pack } = instance();
       return JSON.stringify([
@@ -51,7 +52,7 @@ export class InstanceUpdates {
       untrack(() => {
         const selected = instance();
         if (requested) this.show(selected.id);
-        void this.check(selected);
+        void this.check(selected, requested ? null : list());
       });
       return () => {
         this.#revision++;
@@ -75,7 +76,7 @@ export class InstanceUpdates {
     delete dismissed[id];
   }
 
-  async check(instance: Instance) {
+  async check(instance: Instance, list: InstalledContent | null = null) {
     const revision = ++this.#revision;
     const { id, version, pack, loader } = instance;
     this.loaderTarget = null;
@@ -92,7 +93,18 @@ export class InstanceUpdates {
     const [packs, builds, ...files] = await Promise.allSettled([
       pack ? api.modpackVersions(pack.source, pack.projectId) : [],
       loader ? api.loaderVersions(loader.loader, version) : null,
-      ...kinds.map((kind) => api.checkUpdates(id, kind, null)),
+      ...kinds.map(async (kind) => {
+        const shared = list?.instanceId === id && list.kind === kind;
+        const hashes = shared ? await list.initialHashes() : null;
+        if (revision !== this.#revision) return null;
+        if (!hashes && list?.previews?.instanceId === id) {
+          const receive = list.previews.background(kind);
+          return api.countContentUpdates(id, kind, null, (rows) => {
+            if (revision === this.#revision) receive(rows);
+          });
+        }
+        return api.countContentUpdates(id, kind, hashes);
+      }),
     ] as const);
     if (revision !== this.#revision) return;
     if (packs.status === "fulfilled") {
@@ -105,10 +117,14 @@ export class InstanceUpdates {
       if (preferred && current > builds.value.indexOf(preferred))
         this.loaderTarget = preferred.version;
     }
+    this.checkFailed = packs.status === "rejected" || builds.status === "rejected";
     for (const [index, result] of files.entries()) {
-      if (result.status === "fulfilled") this.counts[kinds[index]] = result.value.length;
+      if (result.status === "fulfilled" && result.value !== null) {
+        this.counts[kinds[index]] = result.value;
+      } else {
+        this.checkFailed = true;
+      }
     }
-    this.checkFailed = [packs, builds, ...files].some((result) => result.status === "rejected");
     this.checking = false;
   }
 

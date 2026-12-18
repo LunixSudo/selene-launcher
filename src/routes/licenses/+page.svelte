@@ -37,8 +37,10 @@
   <div class="content panel" {@attach scrollFade}>
     {#if text}
       <pre>{text}</pre>
-    {:else if failed}
-      <p>{t("licenses.missing")}</p>
+    {:else if failed || text === ""}
+      <p role="alert">{t("licenses.missing")}</p>
+    {:else}
+      <p role="status">{t("instance.loadingMore")}</p>
     {/if}
   </div>
 </section>
@@ -52,7 +54,6 @@
 
   .content {
     min-height: 0;
-    margin-bottom: 16px;
     padding: 14px 18px;
     overflow: auto;
   }
@@ -60,8 +61,9 @@
   pre {
     margin: 0;
     font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-    font-size: 11px;
-    line-height: 1.5;
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 1.55;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     user-select: text;

@@ -123,12 +123,14 @@
             </p>
           </div>
         </div>
-        <span class={["status", { online: details.phase === "running" }]}>{s(details.phase)}</span>
+        <span class="status" role="status" data-phase={details.phase}>
+          {s(details.phase)}
+        </span>
       </div>
       <div class="actions">
         {#if running}
           <button
-            class="pill-button primary"
+            class="pill-button primary stop"
             disabled={busy || details.phase === "stopping"}
             type="button"
             onclick={() => details.stop()}
@@ -447,11 +449,12 @@
     --glass: none;
     container: servers / inline-size;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-auto-rows: max-content;
     align-content: start;
     min-height: 0;
     overflow: auto;
-    padding: 0 4px 24px 2px;
+    padding: 0 4px 24px;
   }
   .server-page :global(.panel),
   .library-list {
@@ -489,6 +492,9 @@
   .server-link:hover,
   .server-link:focus-visible {
     background: var(--field);
+  }
+  .identity code {
+    user-select: all;
   }
   .server-art {
     flex: none;
@@ -539,12 +545,13 @@
       height: 42px;
     }
   }
-  header,
-  .detail {
+  header {
     display: grid;
-    gap: 12px;
+    gap: 4px;
+    padding-top: 8px;
   }
   .detail {
+    gap: 12px;
     padding: 18px 20px;
   }
   .heading,
@@ -575,9 +582,18 @@
     font-size: 13px;
     font-weight: 750;
   }
-  .online,
+  .status[data-phase="running"] {
+    color: var(--ok);
+  }
+  .actions .stop,
+  .actions .stop:hover:enabled {
+    background: var(--danger);
+    color: white;
+    box-shadow: none;
+  }
   .agreement a {
-    color: var(--accent);
+    color: var(--accent-fg);
+    font-size: 13px;
   }
   .empty-state {
     position: relative;
@@ -660,11 +676,13 @@
     display: grid;
     gap: 6px;
     padding: 16px 20px;
+    overflow-wrap: anywhere;
   }
   .install-progress span {
     color: var(--text-muted);
   }
   .command-row input {
+    flex: 1 1 150px;
     min-width: 0;
     padding: 7px 10px;
     border: 1px solid var(--border);
@@ -672,12 +690,6 @@
     background: var(--field);
     color: var(--text);
     font: inherit;
-  }
-  .command-row input {
-    flex: 1 1 150px;
-  }
-  .agreement a {
-    font-size: 13px;
   }
   .console-output {
     margin: 0;
@@ -698,8 +710,9 @@
     background: var(--field);
     color: var(--text);
   }
+  .status[data-phase="failed"],
   .error {
-    color: var(--danger);
+    color: var(--danger-text);
     overflow-wrap: anywhere;
   }
   ul {

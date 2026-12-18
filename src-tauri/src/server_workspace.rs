@@ -58,6 +58,18 @@ pub async fn server_read_text(
 }
 
 #[tauri::command]
+pub async fn server_validate_new_file(
+    launcher: State<'_, Launcher>,
+    id: String,
+    path: String,
+) -> CommandResult<()> {
+    access(&launcher, &id, true, move |dir, _| {
+        workspace::validate_new_file(dir, &path)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn server_write_text(
     launcher: State<'_, Launcher>,
     id: String,

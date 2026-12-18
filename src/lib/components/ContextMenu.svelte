@@ -27,6 +27,8 @@
 </script>
 
 <script lang="ts">
+  import { popup } from "#lib/popup.ts";
+
   let {
     items,
     position = $bindable(),
@@ -48,7 +50,7 @@
       x: Math.min(position.x, window.innerWidth - width - MARGIN),
       y: Math.min(position.y, window.innerHeight - height - MARGIN),
     };
-    menu.querySelector("button")?.focus();
+    menu.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
 
     const close = (event: Event) => {
       if (event.target instanceof Node && menu?.contains(event.target)) {
@@ -60,6 +62,8 @@
     };
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
         position = null;
       }
     };
@@ -103,6 +107,7 @@
 {#if position}
   <div
     class="menu"
+    transition:popup
     role="menu"
     tabindex="-1"
     bind:this={menu}
@@ -141,7 +146,6 @@
     border-radius: var(--radius-md);
     background: var(--surface-solid);
     box-shadow: 0 16px 40px rgb(0 0 0 / 0.22);
-    animation: appear 120ms var(--ease);
   }
 
   button {
@@ -155,6 +159,7 @@
     background: transparent;
     font-size: 13px;
     text-align: left;
+    transition: background-color 115ms var(--ease);
   }
 
   button:disabled {
@@ -179,12 +184,5 @@
     stroke-width: 1.6;
     stroke-linecap: round;
     stroke-linejoin: round;
-  }
-
-  @keyframes appear {
-    from {
-      opacity: 0;
-      transform: scale(0.97);
-    }
   }
 </style>

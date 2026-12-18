@@ -32,15 +32,19 @@
 
 <button
   type="button"
-  class="play"
-  class:running
-  class:loading={!!busy}
+  class={["play", { running, loading: !!busy }]}
   data-variant={variant}
   disabled={stopping || (busy !== null && !busy.background)}
-  style:--progress={`${busy?.percent ?? 0}%`}
   onclick={() =>
     pending ? resumePack(instance) : running ? stop(id) : play(id, null, world || null)}
 >
+  {#if busy}
+    <span
+      class="progress"
+      aria-hidden="true"
+      style:transform={`translateX(${busy.percent - 100}%)`}
+    ></span>
+  {/if}
   {#if busy && !busy.background}
     <MoonPhase percent={busy.percent} />
   {:else if pending}
@@ -52,7 +56,7 @@
       <path d={running ? UI_ICONS.stop : UI_ICONS.play} />
     </svg>
   {/if}
-  <span>
+  <span class="label">
     {#if running}
       {stopping ? t("instances.stopping") : t("instances.stop")}
     {:else}
@@ -87,17 +91,39 @@
       transform 260ms var(--spring);
   }
 
-  .play::before {
+  .play > :global(*) {
+    position: relative;
+  }
+
+  .play > .progress {
     position: absolute;
     inset: 0;
-    width: var(--progress);
+    overflow: hidden;
     background: rgb(255 255 255 / 0.2);
-    transition: width 200ms var(--ease);
+    pointer-events: none;
+    transition: transform 200ms var(--ease);
+  }
+
+  :global([data-motion="on"]) .progress::before {
+    position: absolute;
+    inset: 0 0 0 -28px;
+    background:
+      linear-gradient(
+        -45deg,
+        transparent 25%,
+        rgb(255 255 255 / 0.14) 25% 50%,
+        transparent 50% 75%,
+        rgb(255 255 255 / 0.14) 75%
+      )
+      0 0 / 28px 28px;
+    animation: stripes 900ms linear infinite var(--loop-state);
     content: "";
   }
 
-  .play > :global(*) {
-    position: relative;
+  @keyframes stripes {
+    to {
+      transform: translateX(28px);
+    }
   }
 
   .glyph {
@@ -131,7 +157,7 @@
     color: var(--accent-fg);
   }
 
-  .play:not([data-variant="detail"]) span {
+  .play:not([data-variant="detail"]) .label {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;

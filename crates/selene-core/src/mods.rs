@@ -94,6 +94,8 @@ pub struct ModFile {
     #[serde(skip)]
     pub mod_ids: Vec<String>,
     #[serde(skip)]
+    pub(crate) local_title: Option<String>,
+    #[serde(skip)]
     pub modified: Option<SystemTime>,
 }
 
@@ -187,17 +189,18 @@ pub async fn list(game_dir: &Path, kind: ContentKind) -> Result<Vec<ModFile>> {
                 }
                 Err(err) => return Err(err),
             };
-            let mod_ids = if kind == ContentKind::Mod {
-                cached_mod_ids(&path, &sha1).await
+            let info = if kind == ContentKind::Mod {
+                cached_mod_info(&path, &sha1).await
             } else {
-                Vec::new()
+                ModInfo::default()
             };
             Ok(Some(ModFile {
                 sha1,
                 file_name,
                 enabled,
                 size: metadata.len(),
-                mod_ids,
+                mod_ids: info.ids,
+                local_title: info.title,
                 modified: metadata.modified().ok(),
             }))
         })
@@ -225,97 +228,121 @@ async fn cached_sha1(path: &Path, metadata: &std::fs::Metadata) -> Result<String
     Ok(sha1)
 }
 
-async fn cached_mod_ids(path: &Path, sha1: &str) -> Vec<String> {
-    static IDS: OnceLock<Mutex<HashMap<String, Vec<String>>>> = OnceLock::new();
-    let ids = IDS.get_or_init(Mutex::default);
-    let lock = || ids.lock().unwrap_or_else(PoisonError::into_inner);
+#[derive(Clone, Default)]
+struct ModInfo {
+    ids: Vec<String>,
+    title: Option<String>,
+}
+
+impl ModInfo {
+    fn set_title(&mut self, title: Option<&str>) {
+        if let Some(name) = title.map(str::trim)
+            && self.title.is_none()
+            && !name.is_empty()
+            && name.len() <= 256
+            && !name.contains('$')
+            && !name.chars().any(char::is_control)
+        {
+            self.title = Some(name.to_owned());
+        }
+    }
+
+    fn add_json(&mut self, entry: &serde_json::Value, id: &str, name: &str) {
+        if let Some(value) = entry.get(id).and_then(serde_json::Value::as_str) {
+            self.ids.push(value.to_owned());
+            self.set_title(entry.pointer(name).and_then(serde_json::Value::as_str));
+        }
+    }
+
+    fn read_json(&mut self, path: &str, json: &str) {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+            return;
+        };
+        match path {
+            "fabric.mod.json" => self.add_json(&value, "id", "/name"),
+            "quilt.mod.json" => self.add_json(&value["quilt_loader"], "id", "/metadata/name"),
+            "mcmod.info" => {
+                if let Some(list) = value.get("modList").unwrap_or(&value).as_array() {
+                    for entry in list {
+                        self.add_json(entry, "modid", "/name");
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Only the [[mods]] tables describe this jar. Dependencies also contain modId.
+    fn read_forge(&mut self, toml: &str) {
+        let mut in_mods = false;
+        for line in toml.lines().map(str::trim) {
+            if line.starts_with('[') {
+                in_mods = line == "[[mods]]";
+            } else if in_mods && let Some((key, raw)) = line.split_once('=') {
+                let value = raw.trim().trim_matches(['"', '\'']);
+                match key.trim() {
+                    "modId" if !value.is_empty() && !value.contains('$') => {
+                        self.ids.push(value.to_owned());
+                    }
+                    "displayName" => self.set_title(Some(value)),
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+async fn cached_mod_info(path: &Path, sha1: &str) -> ModInfo {
+    static INFO: OnceLock<Mutex<HashMap<String, ModInfo>>> = OnceLock::new();
+    let cache = INFO.get_or_init(Mutex::default);
+    let lock = || cache.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(known) = lock().get(sha1) {
         return known.clone();
     }
     let path = path.to_owned();
-    let found = tokio::task::spawn_blocking(move || read_mod_ids(&path))
-        .await
-        .unwrap_or_default();
+    let Ok(Some(found)) = tokio::task::spawn_blocking(move || read_mod_info(&path)).await else {
+        return ModInfo::default();
+    };
     lock().insert(sha1.to_owned(), found.clone());
     found
 }
 
-/// The mod ids in a jar's metadata, for Fabric, Quilt, Forge, NeoForge and old Forge alike.
-fn read_mod_ids(path: &Path) -> Vec<String> {
+fn read_mod_info(path: &Path) -> Option<ModInfo> {
     use std::io::Read;
 
-    let Some(mut archive) = std::fs::File::open(path)
-        .ok()
-        .and_then(|file| zip::ZipArchive::new(file).ok())
-    else {
-        return Vec::new();
-    };
-    let mut read = |name: &str| {
-        let mut text = String::new();
-        archive.by_name(name).ok()?.read_to_string(&mut text).ok()?;
-        Some(text)
-    };
-    let mut ids = Vec::new();
-    if let Some(json) = read("fabric.mod.json") {
-        ids.extend(json_id(&json, &["id"]));
-    }
-    if let Some(json) = read("quilt.mod.json") {
-        ids.extend(json_id(&json, &["quilt_loader", "id"]));
-    }
-    for name in ["META-INF/mods.toml", "META-INF/neoforge.mods.toml"] {
-        if let Some(toml) = read(name) {
-            ids.extend(toml_mod_ids(&toml));
-        }
-    }
-    if let Some(json) = read("mcmod.info") {
-        ids.extend(mcmod_ids(&json));
-    }
-    ids.sort();
-    ids.dedup();
-    ids
-}
-
-fn json_id(json: &str, path: &[&str]) -> Option<String> {
-    let value: serde_json::Value = serde_json::from_str(json).ok()?;
-    let id = path.iter().try_fold(&value, |value, key| value.get(key))?;
-    id.as_str().map(str::to_owned)
-}
-
-/// `modId="…"` lines from `mods.toml`. Libraries the loader brings, like `minecraft` and
-/// `forge`, only show up as dependencies, which spell it `modId` too, so only the lines in a
-/// `[[mods]]` table count.
-fn toml_mod_ids(toml: &str) -> Vec<String> {
-    let mut ids = Vec::new();
-    let mut in_mods = false;
-    for line in toml.lines().map(str::trim) {
-        if line.starts_with('[') {
-            in_mods = line == "[[mods]]";
-            continue;
-        }
-        let Some(value) = line.strip_prefix("modId").map(str::trim_start) else {
+    const LIMIT: u64 = 1024 * 1024;
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
+    let mut info = ModInfo::default();
+    for name in [
+        "fabric.mod.json",
+        "quilt.mod.json",
+        "META-INF/mods.toml",
+        "META-INF/neoforge.mods.toml",
+        "mcmod.info",
+    ] {
+        let Ok(entry) = archive.by_name(name) else {
             continue;
         };
-        if let (true, Some(value)) = (in_mods, value.strip_prefix('=')) {
-            let id = value.trim().trim_matches(|ch| ch == '"' || ch == '\'');
-            if !id.is_empty() && !id.contains('$') {
-                ids.push(id.to_owned());
-            }
+        let mut text = String::new();
+        // Metadata is optional and comes from a third-party archive.
+        if entry.size() > LIMIT
+            || entry.take(LIMIT + 1).read_to_string(&mut text).is_err()
+            || text.len() as u64 > LIMIT
+        {
+            continue;
+        }
+        if Path::new(name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
+        {
+            info.read_forge(&text);
+        } else {
+            info.read_json(name, &text);
         }
     }
-    ids
-}
-
-/// `mcmod.info` is a list of mods, or an object with one under `modList`.
-fn mcmod_ids(json: &str) -> Vec<String> {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
-        return Vec::new();
-    };
-    let list = value.get("modList").unwrap_or(&value);
-    list.as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry.get("modid")?.as_str().map(str::to_owned))
-        .collect()
+    info.ids.sort();
+    info.ids.dedup();
+    Some(info)
 }
 
 type HashCache = HashMap<PathBuf, ((u64, Option<SystemTime>), String)>;
@@ -517,6 +544,7 @@ mod tests {
 modLoader="javafml"
 [[mods]]
 modId="jei"
+displayName = "Just Enough Items"
 version="${file.jarVersion}"
 [[dependencies.jei]]
     modId="minecraft"
@@ -524,23 +552,36 @@ version="${file.jarVersion}"
 [[mods]]
     modId = 'jei_addon'
 "#;
-        assert_eq!(toml_mod_ids(toml), ["jei", "jei_addon"]);
-        assert_eq!(
-            mcmod_ids(r#"[{"modid": "optifine"}, {"modid": "extra"}]"#),
-            ["optifine", "extra"]
+        let mut info = ModInfo::default();
+        info.read_forge(toml);
+        assert_eq!(info.ids, ["jei", "jei_addon"]);
+        assert_eq!(info.title.as_deref(), Some("Just Enough Items"));
+    }
+
+    #[test]
+    fn reads_titles_and_loader_ids_from_the_same_manifest() {
+        let mut info = ModInfo::default();
+        info.read_json(
+            "mcmod.info",
+            r#"[{"modid":"jei","name":"Just Enough Items"},{"modid":"extra"}]"#,
         );
-        assert_eq!(
-            mcmod_ids(r#"{"modListVersion": 2, "modList": [{"modid": "ic2"}]}"#),
-            ["ic2"]
+        assert_eq!(info.ids, ["jei", "extra"]);
+        assert_eq!(info.title.as_deref(), Some("Just Enough Items"));
+        let mut info = ModInfo::default();
+        info.read_json(
+            "mcmod.info",
+            r#"{"modListVersion":2,"modList":[{"modid":"ic2"}]}"#,
         );
-        assert_eq!(
-            json_id(
-                r#"{"quilt_loader": {"id": "qsl"}}"#,
-                &["quilt_loader", "id"]
-            )
-            .as_deref(),
-            Some("qsl")
+        info.read_json(
+            "quilt.mod.json",
+            r#"{"quilt_loader":{"id":"qsl","metadata":{"name":"Quilt"}}}"#,
         );
+        assert_eq!(info.ids, ["ic2", "qsl"]);
+        assert_eq!(info.title.as_deref(), Some("Quilt"));
+        let mut info = ModInfo::default();
+        info.read_json("fabric.mod.json", r#"{"id":"sodium","name":"Sodium"}"#);
+        assert_eq!(info.ids, ["sodium"]);
+        assert_eq!(info.title.as_deref(), Some("Sodium"));
     }
 
     #[tokio::test]

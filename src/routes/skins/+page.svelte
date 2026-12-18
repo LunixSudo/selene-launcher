@@ -7,6 +7,7 @@
   import TextureCrop from "#lib/components/TextureCrop.svelte";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
+  import { preloadSkinViewer } from "#lib/skin-texture.ts";
   import { SKIN_ANIMATIONS, settings } from "#lib/state/settings.svelte.ts";
   import { Skins } from "#lib/state/skins.svelte.ts";
   import { tooltip } from "#lib/tooltip.ts";
@@ -124,27 +125,31 @@
           {/if}
         </div>
       {/if}
-      <fieldset class="animations">
-        <legend class="sr-only">{t("skins.animation")}</legend>
-        {#each animationOptions as option (option.value)}
-          <label>
-            <input
-              type="radio"
-              name="skin-animation"
-              value={option.value}
-              aria-label={option.label}
-              bind:group={settings.skinAnimation}
-              {@attach tooltip(option.label)}
-            >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d={animationIcons[option.value]} />
-            </svg>
-            <span>{option.label}</span>
-          </label>
-        {/each}
-      </fieldset>
+      {#if shownSkin}
+        <fieldset class="animations">
+          <legend class="sr-only">{t("skins.animation")}</legend>
+          {#each animationOptions as option (option.value)}
+            <label>
+              <input
+                type="radio"
+                name="skin-animation"
+                value={option.value}
+                aria-label={option.label}
+                bind:group={settings.skinAnimation}
+                {@attach tooltip(option.label)}
+              >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d={animationIcons[option.value]} />
+              </svg>
+              <span>{option.label}</span>
+            </label>
+          {/each}
+        </fieldset>
+      {/if}
       {#if preview}
-        <p class="caption">{t("skins.previewing", { name: preview.name })}</p>
+        <p class="caption preview-name" {@attach tooltip(preview.name)}>
+          {t("skins.previewing", { name: preview.name })}
+        </p>
         <fieldset class="variant" disabled={busy}>
           <Segmented
             bind:value={() => preview.variant, (variant) => skins.setVariant(preview.id, variant)}
@@ -270,6 +275,8 @@
                   class="pick"
                   aria-pressed={skins.selected === skin.id}
                   {@attach tooltip(skin.name)}
+                  onpointerenter={shownSkin ? undefined : preloadSkinViewer}
+                  onfocus={shownSkin ? undefined : preloadSkinViewer}
                   onclick={() => (skins.selected = skin.id)}
                 >
                   <PlayerHead skin={skin.image} name={skin.name} size={44} />
@@ -334,7 +341,7 @@
     grid-auto-rows: max-content;
     align-content: start;
     justify-items: center;
-    gap: 10px;
+    gap: clamp(7px, 1.3vh, 10px);
     min-height: 0;
     padding: clamp(10px, 1.5cqi, 16px);
     overflow-y: auto;
@@ -384,6 +391,13 @@
     overflow-wrap: anywhere;
   }
 
+  .preview-name {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .actions {
     display: flex;
     flex-wrap: wrap;
@@ -413,6 +427,7 @@
 
   .variant {
     min-width: 0;
+    max-width: 100%;
     margin: 0;
     padding: 0;
     border: 0;
@@ -433,6 +448,10 @@
     align-items: center;
     justify-content: space-between;
     gap: 16px;
+  }
+
+  .panel-header {
+    flex-wrap: wrap;
   }
 
   h2,
@@ -618,6 +637,12 @@
     opacity: 1;
   }
 
+  @media (hover: none) {
+    .remove {
+      opacity: 1;
+    }
+  }
+
   .cape-art {
     width: 30px;
     height: 48px;
@@ -639,6 +664,10 @@
     .actions .pill-button {
       padding-inline: 10px;
     }
+
+    .variant :global(.segmented label) {
+      padding-inline: 8px;
+    }
   }
 
   @container (max-width: 446px) {
@@ -646,7 +675,7 @@
       padding: 14px;
     }
 
-    .panel-header,
+    .panel-header:has(p),
     .row {
       flex-direction: column;
       align-items: flex-start;

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { onMount } from "svelte";
   import logo from "#lib/assets/logo.png";
   import AccountMenu from "#lib/components/AccountMenu.svelte";
   import Downloads from "#lib/components/Downloads.svelte";
@@ -7,8 +8,10 @@
   import { ui } from "#lib/state/ui.svelte.ts";
   import { installUpdate, launcherUpdate } from "#lib/state/update.svelte.ts";
   import { tooltip } from "#lib/tooltip.ts";
+  import { listenForClose, minimize } from "#lib/window-motion.ts";
 
   const appWindow = getCurrentWindow();
+  onMount(() => listenForClose(appWindow));
 </script>
 
 <header class="titlebar" data-tauri-drag-region>
@@ -54,7 +57,7 @@
         <circle cx="9" cy="17" r="2" />
       </svg>
     </a>
-    <button type="button" aria-label={t("window.minimize")} onclick={() => appWindow.minimize()}>
+    <button type="button" aria-label={t("window.minimize")} onclick={() => minimize(appWindow)}>
       <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 5h8" /></svg>
     </button>
     <button

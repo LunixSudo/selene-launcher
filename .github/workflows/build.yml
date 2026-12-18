@@ -15,7 +15,13 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  ci:
+    uses: $/.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   build:
+    needs: ci
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90

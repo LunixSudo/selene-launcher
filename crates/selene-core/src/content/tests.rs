@@ -82,6 +82,71 @@ async fn installed_projects_only_needs_the_requested_catalog() {
 }
 
 #[tokio::test]
+async fn only_the_summary_can_reuse_a_scan_before_the_folder_changes() {
+    let profile = Profile::new();
+    let content = profile.content();
+    let instance = profile
+        .instances
+        .create("Test", "1.21.4", None)
+        .await
+        .unwrap();
+    let id = &instance.id;
+    let kind = ContentKind::ResourcePack;
+    let game = profile.instances.game_dir(id);
+    std::fs::create_dir_all(&game).unwrap();
+    let files = content
+        .preview_installed_content(id, kind, None, |_| {})
+        .await
+        .unwrap();
+    assert!(files.is_empty());
+    let hashes: Vec<_> = files.into_iter().map(|file| file.file.sha1).collect();
+    // The path becomes unreadable between rendering the list and clicking Update.
+    let dir = kind.dir(&game);
+    if dir.exists() {
+        std::fs::remove_dir(&dir).unwrap();
+    }
+    std::fs::write(&dir, "not a directory").unwrap();
+    let count = |hashes| content.count_content_updates(id, kind, hashes, None::<fn(_)>);
+    assert_eq!(count(Some(&hashes)).await.unwrap(), Some(0));
+    let unknown = [String::from("missing-from-version-cache")];
+    assert_eq!(count(Some(&unknown)).await.unwrap(), None);
+    assert!(matches!(count(None).await, Err(Error::Io { .. })));
+    assert!(matches!(
+        content.update_all(id, kind, None, |_| {}).await,
+        Err(Error::Io { .. })
+    ));
+    assert_eq!(std::fs::read_to_string(dir).unwrap(), "not a directory");
+}
+
+#[tokio::test]
+async fn summary_previews_empty_folders_but_does_not_read_an_open_folder_again() {
+    let profile = Profile::new();
+    let instance = profile
+        .instances
+        .create("Test", "1.21.4", None)
+        .await
+        .unwrap();
+    let content = profile.content();
+    let kind = ContentKind::ResourcePack;
+    let mut preview = None;
+    let count = content
+        .count_content_updates(&instance.id, kind, None, Some(|rows| preview = Some(rows)))
+        .await
+        .unwrap();
+    assert_eq!(count, Some(0));
+    assert!(preview.unwrap().is_empty());
+    content
+        .count_content_updates(
+            &instance.id,
+            kind,
+            Some(&[]),
+            Some(|_| panic!("duplicate scan")),
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn a_disappearing_file_is_not_an_empty_curseforge_match() {
     let profile = Profile::new();
     let content = profile.content();

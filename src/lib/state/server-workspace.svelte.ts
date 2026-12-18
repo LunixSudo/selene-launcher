@@ -2,18 +2,20 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { SvelteSet } from "svelte/reactivity";
+import { editorContents, editorDocument } from "#lib/editor-document.ts";
 import { type MessageKey, t } from "#lib/i18n/index.svelte.ts";
+import type { EditorTab } from "#lib/server-code-editor.ts";
 import {
   childPath,
   editorUrl,
   parentFolder,
   readServerText,
   serverFileError,
-  textFile,
+  validateNewServerFile,
   writeServerText,
 } from "#lib/server-files.ts";
 import { type FileBuffer, serverEditor } from "#lib/state/server-editor.svelte.ts";
-import { serverFolder } from "#lib/state/server-folder.svelte.ts";
 import { goto } from "$app/navigation";
 
 export interface WorkspaceOptions {
@@ -35,17 +37,23 @@ const zipFilter = [{ name: "ZIP", extensions: ["zip"] }];
 export class ServerWorkspace {
   readonly session;
   readonly drafts;
-  readonly browser = serverFolder(
-    () => this,
-    () => (this.options().expanded ? null : this.folder),
+  readonly openedFolders = new SvelteSet<string>();
+  private readonly tabViews = new Map<string, EditorTab>();
+  readOnly = $derived.by(
+    () => this.options().running || !this.session.writable || this.loadingFile,
   );
-  readOnly = $derived.by(() => this.options().running || !this.session.writable);
   private alive = false;
   private requestNumber = 0;
   folder = $state("");
+  showTree = $state(true);
+  loadingFile = $state(false);
+  validating = $state(false);
   revision = $state(0);
   private disk = $state.raw<FileBuffer | null>(null);
   file = $derived.by(() => this.disk && (this.drafts.get(this.disk.path) ?? this.disk));
+  private source = $derived(this.disk?.original);
+  private original = $derived(this.source == null ? null : editorDocument(this.source));
+  eol = $derived(this.original?.eol ?? "LF");
   dirty = $derived.by(() => this.file !== null && this.drafts.has(this.file.path));
   busy = $state(false);
   error = $state("");
@@ -73,8 +81,7 @@ export class ServerWorkspace {
         const path = this.session.selected || initialPath || [...this.drafts.keys()].at(-1);
         if (path) void this.openFile(path);
       } else {
-        this.revision++;
-        if (this.session.selected) void this.openFile(this.session.selected);
+        this.refresh();
       }
     };
     if (initialPath) this.selectTab(initialPath);
@@ -154,28 +161,97 @@ export class ServerWorkspace {
 
   private async read(path: string) {
     const original = await readServerText(this.session.id, path);
-    return { path, original, text: original.replace(/\r\n/g, "\n") };
+    return { path, original, text: editorDocument(original).text };
   }
+
+  refresh() {
+    this.revision++;
+    if (this.session.selected) void this.openFile(this.session.selected, true);
+  }
+
+  tabView(path: string) {
+    const tab = this.tabViews.get(path) ?? {};
+    // Keep only recent undo stacks. Draft text lives in the shared session.
+    this.tabViews.delete(path);
+    this.tabViews.set(path, tab);
+    if (this.tabViews.size > 8) {
+      const oldest = this.tabViews.keys().next().value;
+      if (oldest) this.tabViews.delete(oldest);
+    }
+    return tab;
+  }
+
+  toggleFolder(path: string) {
+    if (this.openedFolders.delete(path)) this.folder = parentFolder(path);
+    else {
+      this.openedFolders.add(path);
+      this.folder = path;
+    }
+  }
+
+  shortcut = (event: KeyboardEvent) => {
+    if (
+      !this.options().expanded ||
+      (!event.ctrlKey && !event.metaKey) ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.altKey ||
+      this.creating ||
+      this.confirming
+    )
+      return;
+    const { selected, tabs } = this.session;
+    if (event.code === "KeyB") {
+      event.preventDefault();
+      this.showTree = !this.showTree;
+    } else if (event.code === "KeyN") {
+      event.preventDefault();
+      this.beginCreate();
+    } else if (event.code === "KeyW" && selected) {
+      event.preventDefault();
+      if (!this.busy) this.closeTab(selected);
+    } else if (["Tab", "PageUp", "PageDown"].includes(event.code) && tabs.length) {
+      event.preventDefault();
+      if (this.busy) return;
+      const step = event.shiftKey || event.code === "PageUp" ? -1 : 1;
+      const index = (tabs.indexOf(selected) + step + tabs.length) % tabs.length;
+      void this.openFile(tabs[index]);
+    }
+  };
 
   private selectTab(path: string) {
     if (this.options().expanded && !this.session.tabs.includes(path)) this.session.tabs.push(path);
     this.session.selected = path;
   }
 
-  async openFile(path: string) {
-    if (!textFile.test(path)) return;
+  async openFile(path: string, refresh = false) {
+    if (!path) return;
+    if (!refresh) {
+      this.folder = parentFolder(path);
+      if (this.options().expanded) {
+        for (let folder = this.folder; folder; folder = parentFolder(folder))
+          this.openedFolders.add(folder);
+      }
+      if (this.session.selected === path && (this.disk || this.loadingFile) && !this.error) return;
+    }
     const request = ++this.requestNumber;
     this.selectTab(path);
-    this.folder = parentFolder(path);
-    this.disk = this.drafts.get(path) ?? null;
+    const draft = this.drafts.get(path);
+    if (draft || this.disk?.path !== path) this.disk = draft ?? null;
     this.error = "";
     this.status = null;
-    if (this.disk) return;
+    this.loadingFile = !draft;
+    if (draft) return;
     try {
       const loaded = await this.read(path);
       if (request === this.requestNumber && this.alive) this.disk = loaded;
     } catch (err) {
-      if (request === this.requestNumber && this.alive) this.error = serverFileError(err);
+      if (request === this.requestNumber && this.alive) {
+        this.disk = null;
+        this.error = serverFileError(err);
+      }
+    } finally {
+      if (request === this.requestNumber) this.loadingFile = false;
     }
   }
 
@@ -190,35 +266,50 @@ export class ServerWorkspace {
     }
   }
 
+  private async forgetDraft(draft: FileBuffer) {
+    this.session.update(draft.path, null);
+    try {
+      await this.session.flush();
+    } catch (error) {
+      this.session.update(draft.path, draft);
+      throw error;
+    }
+  }
+
+  private async removeTab(path: string) {
+    const { tabs } = this.session;
+    const index = tabs.indexOf(path);
+    if (index >= 0) tabs.splice(index, 1);
+    this.tabViews.delete(path);
+    if (this.session.selected !== path) return;
+    const next = this.options().expanded && tabs[Math.min(index, tabs.length - 1)];
+    if (next) await this.openFile(next);
+    else {
+      this.requestNumber++;
+      this.loadingFile = false;
+      this.session.selected = "";
+      this.disk = null;
+      this.error = "";
+      this.status = null;
+    }
+  }
+
   closeTab(path: string) {
-    const close = async () => {
-      const index = this.session.tabs.indexOf(path);
-      if (index < 0) return;
-      if (this.drafts.has(path)) {
-        if (this.readOnly) return;
-        this.session.update(path, null);
-        await this.session.flush();
-      }
-      this.session.tabs.splice(index, 1);
-      if (this.session.selected !== path) return;
-      const next = this.session.tabs[Math.min(index, this.session.tabs.length - 1)];
-      if (next) await this.openFile(next);
-      else {
-        this.requestNumber++;
-        this.session.selected = "";
-        this.disk = null;
-      }
-    };
-    if (this.drafts.has(path))
-      this.ask("workbench.discard", t("workbench.discardAsk", { path }), close);
-    else void close();
+    const draft = this.drafts.get(path);
+    if (!draft) return void this.removeTab(path);
+    if (this.readOnly) return;
+    this.ask("workbench.discard", t("workbench.discardAsk", { path }), async () => {
+      if (this.readOnly || this.drafts.get(path) !== draft) return;
+      await this.forgetDraft(draft);
+      await this.removeTab(path);
+    });
   }
 
   edit(text: string) {
     if (!this.file || this.readOnly || this.busy) return;
     this.status = null;
     const changed = { ...this.file, text };
-    if (this.file.original !== null && text === this.file.original.replace(/\r\n/g, "\n")) {
+    if (this.original?.text === text) {
       this.disk = changed;
       this.session.update(this.file.path, null);
     } else {
@@ -232,10 +323,7 @@ export class ServerWorkspace {
     return this.session.track(
       this.perform(async () => {
         this.writable();
-        // Редактор использует LF, а на диске сохраняем исходный формат строк.
-        const text = current.original?.includes("\r\n")
-          ? current.text.replace(/\n/g, "\r\n")
-          : current.text;
+        const text = editorContents(current.text, current.original);
         await writeServerText(this.session.id, current.path, current.original, text);
         if (this.disk?.path === current.path) this.disk = { ...current, original: text };
         const latest = this.drafts.get(current.path);
@@ -249,26 +337,45 @@ export class ServerWorkspace {
   }
 
   beginCreate() {
+    if (this.readOnly || this.busy || this.validating) return;
     this.name = "";
     this.nameError = "";
     this.creating = true;
   }
 
-  createFile() {
-    if (this.readOnly || this.busy) return;
+  async createFile() {
+    if (this.readOnly || this.busy || this.validating) return;
     const filename = this.name.trim();
+    const path = childPath(this.folder, filename);
     if (
-      !textFile.test(filename) ||
-      /[<>:"/\\|?*]/.test(filename) ||
-      (!this.folder && /^(eula\.txt|selene-server\.json)$/i.test(filename)) ||
-      this.browser.items.some((entry) => entry.name.toLowerCase() === filename.toLowerCase()) ||
-      this.drafts.has(childPath(this.folder, filename))
+      !filename ||
+      /[/\\]/.test(filename) ||
+      [...this.drafts.keys()].some((draft) => draft.toLowerCase() === path.toLowerCase())
     ) {
       this.nameError = t("workbench.invalidPath");
       return;
     }
+    this.validating = true;
+    this.nameError = "";
+    try {
+      await validateNewServerFile(this.session.id, path);
+    } catch (error) {
+      this.nameError = serverFileError(error);
+      return;
+    } finally {
+      this.validating = false;
+    }
+    if (
+      !this.alive ||
+      !this.creating ||
+      this.readOnly ||
+      this.busy ||
+      path !== childPath(this.folder, this.name.trim()) ||
+      this.drafts.has(path)
+    )
+      return;
     this.requestNumber++;
-    const next = { path: childPath(this.folder, filename), original: null, text: "" };
+    const next = { path, original: null, text: "" };
     this.session.update(next.path, next);
     this.selectTab(next.path);
     this.disk = next;
@@ -290,9 +397,9 @@ export class ServerWorkspace {
       this.writable();
       if (this.drafts.get(current.path) !== current) return;
       const loaded = current.original === null ? null : await this.read(current.path);
-      if (this.disk?.path === current.path) this.disk = loaded;
-      this.session.update(current.path, null);
-      await this.session.flush();
+      await this.forgetDraft(current);
+      if (!loaded) await this.removeTab(current.path);
+      else if (this.disk?.path === current.path) this.disk = loaded;
       this.revision++;
     });
   }

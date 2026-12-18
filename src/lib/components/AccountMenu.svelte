@@ -5,6 +5,8 @@
   import PlayerNameDialog from "#lib/components/PlayerNameDialog.svelte";
   import SignInProblem from "#lib/components/SignInProblem.svelte";
   import { t } from "#lib/i18n/index.svelte.ts";
+  import { preloadAccountViewer } from "#lib/navigation.ts";
+  import { popup } from "#lib/popup.ts";
   import {
     activeAccount,
     cancelSignIn,
@@ -20,10 +22,7 @@
 
   const active = $derived(activeAccount());
   const expired = $derived(Boolean(active && session.expired.includes(active.id)));
-
-  $effect(() => {
-    void loadAccounts();
-  });
+  const retry = $derived(session.loadFailed && !session.signingIn);
 
   $effect(() => {
     if (!open) {
@@ -39,6 +38,11 @@
   });
 
   function toggle() {
+    if (retry) {
+      open = false;
+      void loadAccounts();
+      return;
+    }
     // With nothing else to pick, the button does what it says.
     const lone = session.accounts.length === 0 || (expired && session.accounts.length === 1);
     if (lone && !session.signingIn && !open) {
@@ -74,15 +78,23 @@
 <div class="account" bind:this={root}>
   <button
     type="button"
-    class="pill"
-    class:expired={expired && !session.signingIn}
-    aria-haspopup="menu"
-    aria-expanded={open}
+    class={["pill", { expired: retry || (expired && !session.signingIn) }]}
+    disabled={session.changing || (session.loading && !session.signingIn)}
+    title={retry ? t("account.loadFailed") : undefined}
+    aria-haspopup={retry ? undefined : "menu"}
+    aria-expanded={retry ? undefined : open}
     onclick={toggle}
   >
     {#if session.signingIn}
       <span class="moon"><MoonPhase percent={50} /></span>
       <span>{t("account.waitingShort")}</span>
+    {:else if retry}
+      <span class="plus">{@render icon("M20 5v6h-6M20 11a8 8 0 1 0-2 6")}</span>
+      <span class="sr-only">{t("account.loadFailed")}</span>
+      <span>{t("account.retry")}</span>
+    {:else if session.loading && !active}
+      <span class="moon"><MoonPhase percent={50} /></span>
+      <span>{t("account.menu")}</span>
     {:else if active}
       <PlayerHead skin={active.skin} name={active.name} size={24} />
       <span>{expired ? t("account.signInAgain") : active.name}</span>
@@ -92,8 +104,8 @@
     {/if}
   </button>
 
-  {#if open}
-    <div class="menu" role="menu" aria-label={t("account.menu")}>
+  {#if open && !retry}
+    <div class="menu" transition:popup role="menu" aria-label={t("account.menu")}>
       {#each session.accounts as account (account.id)}
         {@const current = account.id === session.active}
         {@const lapsed = session.expired.includes(account.id)}
@@ -102,13 +114,14 @@
             type="button"
             role="menuitemradio"
             aria-checked={current}
+            disabled={session.changing || session.signingIn}
             class="pick"
             onclick={() => choose(account.id)}
           >
             <PlayerHead skin={account.skin} name={account.name} size={36} />
             <span class="names">
               <span class="name">{account.name}</span>
-              <span class="sub" class:bad={lapsed}>
+              <span class={["sub", { bad: lapsed }]}>
                 {lapsed
                   ? t("account.expired")
                   : current
@@ -141,7 +154,7 @@
         type="button"
         role="menuitem"
         class="item"
-        disabled={session.signingIn}
+        disabled={session.signingIn || session.changing}
         onclick={() => act(signIn)}
       >
         {@render icon("M12 5v14M5 12h14")}
@@ -152,12 +165,20 @@
           type="button"
           role="menuitem"
           class="item"
+          disabled={session.signingIn || session.changing}
           onclick={() => act(() => (session.naming = "change"))}
         >
           {@render icon("M15.5 4.5l4 4L9 19H5v-4z")}
           {t("playerName.changeTitle")}
         </button>
-        <a class="item" role="menuitem" href="/skins" onclick={() => (open = false)}>
+        <a
+          class="item"
+          role="menuitem"
+          href="/skins"
+          onpointerenter={preloadAccountViewer}
+          onfocus={preloadAccountViewer}
+          onclick={() => (open = false)}
+        >
           {@render icon("M9 3.5 4 6l2 4 2-1v11h8V9l2 1 2-4-5-2.5a3 3 0 0 1-6 0z")}
           {t("account.skin")}
         </a>
@@ -177,6 +198,7 @@
           type="button"
           role="menuitem"
           class="item danger"
+          disabled={session.signingIn || session.changing}
           onclick={() => act(() => signOut(active.id))}
         >
           {@render icon("M14 4.5h4.5v15H14M10 8l-4 4 4 4M6 12h9")}
@@ -189,7 +211,7 @@
   <PlayerNameDialog />
 
   {#if session.error && !open}
-    <div class="problem">
+    <div class="problem" transition:popup>
       <SignInProblem error={session.error} ondismiss={() => (session.error = null)} />
     </div>
   {/if}
@@ -270,7 +292,7 @@
     width: 24px;
     height: 24px;
     color: var(--gold);
-    animation: pulse 1.6s ease-in-out infinite;
+    animation: pulse 1.6s ease-in-out infinite var(--loop-state);
   }
 
   @keyframes pulse {
@@ -293,7 +315,6 @@
       0 0 0 1px var(--border),
       0 30px 60px -20px rgb(0 0 0 / 0.6);
     backdrop-filter: var(--glass);
-    animation: drop 320ms var(--spring);
   }
 
   .menu {
@@ -305,13 +326,6 @@
   .problem {
     width: 380px;
     padding: 16px 14px 16px 16px;
-  }
-
-  @keyframes drop {
-    from {
-      opacity: 0;
-      transform: translateY(-6px) scale(0.98);
-    }
   }
 
   .who {
@@ -332,6 +346,13 @@
     background: transparent;
     color: var(--text);
     text-align: left;
+  }
+
+  .pick,
+  .item {
+    transition:
+      background-color 140ms var(--ease),
+      color 140ms var(--ease);
   }
 
   .pick:hover {

@@ -2,17 +2,13 @@
   import { coverOf } from "#lib/appearance.ts";
   import MoonPhase from "#lib/components/MoonPhase.svelte";
   import { t } from "#lib/i18n/index.svelte.ts";
-  import { activity, cancelStart, library } from "#lib/state/instances.svelte.ts";
+  import { popup } from "#lib/popup.ts";
+  import { cancelStart, downloadItems, library } from "#lib/state/instances.svelte.ts";
   import { tooltip } from "#lib/tooltip.ts";
 
   let open = $state(false);
 
-  const items = $derived(
-    library.instances.flatMap((instance) => {
-      const busy = activity(instance.id);
-      return busy ? [{ instance, busy }] : [];
-    }),
-  );
+  const items = $derived(downloadItems());
   const percent = $derived(
     items.length > 0
       ? Math.round(items.reduce((sum, { busy }) => sum + busy.percent, 0) / items.length)
@@ -36,8 +32,7 @@
 <div class="downloads">
   <button
     type="button"
-    class="toggle"
-    class:active={items.length > 0}
+    class={["toggle", { active: items.length > 0 }]}
     aria-expanded={open}
     aria-label={t("downloads.title")}
     {@attach tooltip(t("downloads.title"))}
@@ -54,7 +49,9 @@
 
   {#if open}
     <div class="outside" aria-hidden="true" onclick={() => (open = false)}></div>
-    <div class="pop" role="dialog" aria-label={t("downloads.title")}>
+  {/if}
+  {#if open}
+    <div class="pop" transition:popup role="dialog" aria-label={t("downloads.title")}>
       <h2>{t("downloads.title")}</h2>
       {#each items as { instance, busy } (instance.id)}
         <div class="item">
@@ -64,7 +61,7 @@
             <span class="label">
               {busy.background ? t("downloads.ahead", { percent: busy.percent }) : busy.label}
             </span>
-            <span class="bar"><span style:width="{busy.percent}%"></span></span>
+            <span class="bar"><span style:transform={`scaleX(${busy.percent / 100})`}></span></span>
           </div>
           {#if cancellable(instance.id)}
             <button
@@ -155,14 +152,6 @@
       0 0 0 1px var(--border),
       0 30px 60px -20px rgb(0 0 0 / 0.6);
     backdrop-filter: var(--glass);
-    animation: drop 320ms var(--spring);
-  }
-
-  @keyframes drop {
-    from {
-      opacity: 0;
-      transform: translateY(-6px) scale(0.98);
-    }
   }
 
   h2 {
@@ -222,7 +211,8 @@
     height: 100%;
     border-radius: inherit;
     background: var(--accent);
-    transition: width 300ms var(--ease);
+    transform-origin: left center;
+    transition: transform 200ms var(--ease);
   }
 
   .icon-button svg {

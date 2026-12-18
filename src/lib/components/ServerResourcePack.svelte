@@ -56,7 +56,7 @@
       </button>
       {#if pack.error}
         <button class="pill-button" type="button" disabled={pack.busy} onclick={() => pack.read()}>
-          {s("reloadPack")}
+          {t("servers.reload")}
         </button>
       {/if}
       {#if pack.saved}
@@ -78,6 +78,10 @@
     padding: 16px 20px;
     font-weight: 750;
   }
+  summary:focus-visible {
+    outline-offset: -4px;
+    border-radius: var(--radius-lg);
+  }
   form {
     display: grid;
     gap: 12px;
@@ -91,6 +95,7 @@
   }
   p {
     margin: 0;
-    color: var(--danger);
+    color: var(--danger-text);
+    overflow-wrap: anywhere;
   }
 </style>

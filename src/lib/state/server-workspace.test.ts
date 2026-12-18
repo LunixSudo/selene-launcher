@@ -1,0 +1,218 @@
+import { invoke } from "@tauri-apps/api/core";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { ServerWorkspace } from "./server-workspace.svelte.ts";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({}) }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
+vi.mock("$app/navigation", () => ({ goto: vi.fn() }));
+vi.mock("#lib/i18n/index.svelte.ts", () => ({ t: (key: string) => key }));
+vi.mock("#lib/i18n/local-servers.ts", () => ({ serverError: String }));
+
+let workspace: ServerWorkspace;
+let running: boolean;
+let unmount: () => void;
+let id = 0;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  running = false;
+  id++;
+  workspace = new ServerWorkspace(() => ({ id: String(id), expanded: true, running }));
+  vi.spyOn(workspace.session, "attach").mockImplementation((acquire) => {
+    workspace.session.writable = true;
+    acquire();
+    return () => {};
+  });
+  vi.spyOn(workspace.session, "flush").mockResolvedValue();
+  unmount = workspace.mount();
+});
+
+afterEach(() => {
+  unmount();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.mocked(invoke).mockReset();
+});
+
+async function confirm() {
+  const request = workspace.pending;
+  if (!request) throw new Error("Missing confirmation");
+  await workspace.confirm(request.action);
+}
+
+test("opening nested files reveals their folders and an earlier read cannot replace the active tab", async () => {
+  const first = Promise.withResolvers<string>();
+  vi.mocked(invoke).mockReturnValueOnce(first.promise).mockResolvedValueOnce("bar");
+  const pending = workspace.openFile("a.txt");
+  await workspace.openFile("lib/src/main.ts");
+  expect(workspace.openedFolders.has("lib")).toBe(true);
+  expect(workspace.openedFolders.has("lib/src")).toBe(true);
+  expect(workspace.loadingFile).toBe(false);
+  first.reject(new Error("obsolete"));
+  await pending;
+  expect(workspace.file?.text).toBe("bar");
+  expect(workspace.error).toBe("");
+  expect(workspace.session.tabs).toEqual(["a.txt", "lib/src/main.ts"]);
+});
+
+test("reselecting a file retains the document, refreshing it blocks stale edits until disk is read", async () => {
+  const refresh = Promise.withResolvers<string>();
+  vi.mocked(invoke).mockResolvedValueOnce("first").mockReturnValueOnce(refresh.promise);
+  await workspace.openFile("a.txt");
+  const current = workspace.file;
+  await workspace.openFile("a.txt");
+  expect(vi.mocked(invoke)).toHaveBeenCalledTimes(1);
+  const updated = workspace.openFile("a.txt", true);
+  expect(workspace.file).toBe(current);
+  expect(workspace.readOnly).toBe(true);
+  workspace.edit("stale");
+  refresh.resolve("second");
+  await updated;
+  expect(workspace.file?.text).toBe("second");
+  expect(workspace.readOnly).toBe(false);
+  expect(workspace.dirty).toBe(false);
+});
+
+test("refreshing the document leaves a separately selected folder open", async () => {
+  vi.mocked(invoke).mockResolvedValue("text");
+  await workspace.openFile("src/app.js");
+  workspace.toggleFolder("src");
+  workspace.toggleFolder("resources");
+  await workspace.openFile("src/app.js", true);
+  expect(workspace.folder).toBe("resources");
+  expect(workspace.openedFolders.has("src")).toBe(false);
+  expect(workspace.openedFolders.has("resources")).toBe(true);
+});
+
+test("saving the active tab preserves the disk signature, line endings and the other draft", async () => {
+  const original = "\uFEFFfirst\r\nsecond\r\n";
+  vi.mocked(invoke).mockResolvedValueOnce(original).mockResolvedValueOnce("next");
+  await workspace.openFile("a.txt");
+  const view = workspace.tabView("a.txt");
+  expect(workspace.file?.text).toBe("first\nsecond\n");
+  expect(workspace.eol).toBe("CRLF");
+  workspace.edit("new\nfirst\nsecond\n");
+  await workspace.openFile("b.txt");
+  workspace.edit("other draft");
+  await workspace.openFile("a.txt");
+  expect(workspace.tabView("a.txt")).toBe(view);
+  await workspace.saveFile();
+  expect(invoke).toHaveBeenLastCalledWith("server_write_text", {
+    id: String(id),
+    path: "a.txt",
+    original,
+    text: "\uFEFFnew\r\nfirst\r\nsecond\r\n",
+  });
+  expect(workspace.status).toBe("workbench.saved");
+  expect(workspace.drafts.has("a.txt")).toBe(false);
+  expect(workspace.drafts.get("b.txt")?.text).toBe("other draft");
+});
+
+test("a server that is running cannot be edited or saved", async () => {
+  running = true;
+  vi.mocked(invoke).mockResolvedValueOnce("text");
+  await workspace.openFile("config.yml");
+  workspace.edit("new");
+  workspace.beginCreate();
+  await workspace.saveFile();
+  expect(workspace.file?.text).toBe("text");
+  expect(workspace.creating).toBe(false);
+  expect(invoke).toHaveBeenCalledTimes(1);
+});
+
+test("a failed native filename check never creates a local draft", async () => {
+  vi.mocked(invoke).mockRejectedValueOnce(new Error("local server: invalidPath"));
+  workspace.beginCreate();
+  workspace.name = "server.jar";
+  await workspace.createFile();
+  expect(invoke).toHaveBeenCalledWith("server_validate_new_file", {
+    id: String(id),
+    path: "server.jar",
+  });
+  expect(workspace.nameError).toBe("workbench.invalidPath");
+  expect(workspace.drafts.size).toBe(0);
+  expect(workspace.session.tabs).toEqual([]);
+});
+
+test("discarding a new file removes its uncommitted tab and restores a neighbouring file", async () => {
+  vi.mocked(invoke)
+    .mockResolvedValueOnce("a")
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce("a");
+  await workspace.openFile("scripts/a.py");
+  workspace.beginCreate();
+  workspace.name = "new.rs";
+  await workspace.createFile();
+  expect(workspace.file?.path).toBe("scripts/new.rs");
+  workspace.discard();
+  await confirm();
+  expect(workspace.file?.path).toBe("scripts/a.py");
+  expect(workspace.drafts.size).toBe(0);
+  expect(workspace.session.tabs).toEqual(["scripts/a.py"]);
+});
+
+test("closing the create dialog ignores a late result of native validation", async () => {
+  const result = Promise.withResolvers<void>();
+  vi.mocked(invoke).mockReturnValueOnce(result.promise);
+  workspace.beginCreate();
+  workspace.name = "new.py";
+  const validating = workspace.createFile();
+  workspace.creating = false;
+  result.resolve();
+  await validating;
+  expect(workspace.file).toBeNull();
+  expect(workspace.drafts.size).toBe(0);
+});
+
+test("a save conflict and a failed reload keep the local draft intact", async () => {
+  vi.mocked(invoke)
+    .mockResolvedValueOnce("disk")
+    .mockRejectedValueOnce(new Error("local server: editConflict"))
+    .mockRejectedValueOnce(new Error("local server: io"));
+  await workspace.openFile("file.md");
+  workspace.edit("local");
+  await workspace.saveFile();
+  expect(workspace.error).toBe("workbench.editConflict");
+  workspace.discard();
+  await confirm();
+  expect(workspace.error).toBe("errors.io");
+  expect(workspace.file?.text).toBe("local");
+  expect(workspace.dirty).toBe(true);
+});
+
+test("losing draft storage does not silently discard the tab being closed", async () => {
+  vi.mocked(invoke).mockResolvedValueOnce("disk");
+  await workspace.openFile("file.md");
+  workspace.edit("local");
+  workspace.closeTab("file.md");
+  vi.mocked(workspace.session.flush).mockRejectedValueOnce(new Error("full"));
+  await confirm();
+  expect(workspace.session.tabs).toEqual(["file.md"]);
+  expect(workspace.file?.text).toBe("local");
+  expect(workspace.dirty).toBe(true);
+});
+
+test("a close confirmation cannot discard a newer draft from the other window", async () => {
+  vi.mocked(invoke).mockResolvedValueOnce("disk");
+  await workspace.openFile("file.md");
+  workspace.edit("local");
+  workspace.closeTab("file.md");
+  workspace.session.update("file.md", { path: "file.md", text: "other", original: "disk" });
+  await confirm();
+  expect(workspace.session.tabs).toEqual(["file.md"]);
+  expect(workspace.file?.text).toBe("other");
+});
+
+test("closing the final tab while loading ignores the in-flight response", async () => {
+  const result = Promise.withResolvers<string>();
+  vi.mocked(invoke).mockReturnValueOnce(result.promise);
+  const opening = workspace.openFile("last.md");
+  workspace.closeTab("last.md");
+  result.resolve("file");
+  await opening;
+  expect(workspace.file).toBeNull();
+  expect(workspace.loadingFile).toBe(false);
+  expect(workspace.session.selected).toBe("");
+});

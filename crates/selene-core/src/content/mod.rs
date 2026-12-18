@@ -3,6 +3,7 @@
 mod catalog;
 mod install;
 mod installed;
+mod labels;
 mod modpacks;
 pub mod optifine;
 mod packs;
@@ -26,6 +27,7 @@ use serde::{Deserialize, Serialize};
 pub use crate::instance::PackSource as Source;
 pub use catalog::Search;
 pub use install::InstallRequest;
+pub use labels::ContentLabel;
 pub use modpacks::{PackDownload, PackVersion};
 pub use packs::{ImportResult, Pack, PackFormat};
 
@@ -40,6 +42,7 @@ pub struct Content<'a> {
 
 #[derive(Default)]
 pub struct ContentCache {
+    labels: labels::Labels,
     fingerprints: Mutex<HashMap<String, u32>>,
     preview: Mutex<Option<install::Previewed>>,
     optifine_page: tokio::sync::Mutex<Option<(std::time::Instant, String)>>,

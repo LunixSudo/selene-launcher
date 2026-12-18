@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasher;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use futures_util::{StreamExt, TryStreamExt, stream};
 use jiff::Timestamp;
@@ -412,27 +412,42 @@ pub async fn projects(client: &Client, ids: &[String]) -> Result<Vec<Project>> {
     Ok(projects)
 }
 
+// A successful lookup may return no match. A failed request must leave the hash absent.
+static KNOWN_VERSIONS: LazyLock<Mutex<HashMap<String, Option<Version>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn lookup_versions(sha1s: &[String]) -> (HashMap<String, Version>, Vec<&String>) {
+    let known = KNOWN_VERSIONS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let mut versions = HashMap::new();
+    let mut missing = Vec::new();
+    for sha1 in sha1s {
+        match known.get(sha1) {
+            Some(Some(version)) => {
+                versions.insert(sha1.clone(), version.clone());
+            }
+            Some(None) => {}
+            None => missing.push(sha1),
+        }
+    }
+    (versions, missing)
+}
+
+pub(crate) fn cached_versions(sha1s: &[String]) -> Option<HashMap<String, Version>> {
+    let (versions, missing) = lookup_versions(sha1s);
+    missing.is_empty().then_some(versions)
+}
+
 /// Looks files up by SHA-1, so mods added by hand are recognised too.
 pub async fn versions_by_hash(
     client: &Client,
     sha1s: &[String],
 ) -> Result<HashMap<String, Version>> {
-    // What a file is never changes, so each hash is asked about once per session.
-    static KNOWN: Mutex<Option<HashMap<String, Option<Version>>>> = Mutex::new(None);
-    let lock = || KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
-
-    let unknown: Vec<&String> = {
-        let known = lock();
-        sha1s
-            .iter()
-            .filter(|sha1| {
-                known
-                    .as_ref()
-                    .is_none_or(|known| !known.contains_key(*sha1))
-            })
-            .collect()
-    };
+    let (mut versions, mut unknown) = lookup_versions(sha1s);
     if !unknown.is_empty() {
+        unknown.sort_unstable();
+        unknown.dedup();
         let mut found: HashMap<String, Version> = http::send(
             client,
             client
@@ -443,21 +458,18 @@ pub async fn versions_by_hash(
         .error_for_status()?
         .json()
         .await?;
-        let mut known = lock();
-        let known = known.get_or_insert_default();
+        let mut known = KNOWN_VERSIONS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         for sha1 in unknown {
-            known.insert(sha1.clone(), found.remove(sha1));
+            let version = found.remove(sha1);
+            if let Some(item) = &version {
+                versions.insert(sha1.clone(), item.clone());
+            }
+            known.insert(sha1.clone(), version);
         }
     }
-
-    let known = lock();
-    Ok(sha1s
-        .iter()
-        .filter_map(|sha1| {
-            let version = known.as_ref()?.get(sha1)?.clone()?;
-            Some((sha1.clone(), version))
-        })
-        .collect())
+    Ok(versions)
 }
 
 /// The newest compatible version for each file, keyed by the file's SHA-1. `current` holds
@@ -647,6 +659,31 @@ fn kind_of(version: &Version, fallback: ContentKind) -> ContentKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_lookups_distinguish_unlisted_files_from_incomplete_results() {
+        let version: Version = serde_json::from_value(json!({
+            "id": "test-version", "project_id": "project", "name": "Mod",
+            "version_number": "1", "version_type": "release", "files": []
+        }))
+        .unwrap();
+        let listed = String::from("test-listed");
+        let unlisted = String::from("test-unlisted");
+        let missing = String::from("test-missing");
+        {
+            let mut known = KNOWN_VERSIONS.lock().unwrap();
+            known.insert(listed.clone(), Some(version));
+            known.insert(unlisted.clone(), None);
+        }
+        let files = [listed.clone(), unlisted.clone(), listed.clone()];
+        let matches = cached_versions(&files).unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[&listed].id, "test-version");
+        assert!(cached_versions(&[unlisted.clone(), missing]).is_none());
+        let mut known = KNOWN_VERSIONS.lock().unwrap();
+        known.remove(&listed);
+        known.remove(&unlisted);
+    }
 
     #[test]
     fn updates_never_get_less_stable() {

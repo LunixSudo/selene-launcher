@@ -1,108 +1,72 @@
 <script lang="ts">
-  import { api, type Server } from "#lib/api.ts";
-  import { describeError } from "#lib/errors.ts";
+  import { coverOf } from "#lib/appearance.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { UI_ICONS } from "#lib/icons.ts";
   import { library, play } from "#lib/state/instances.svelte.ts";
+  import { ServerListState } from "#lib/state/server-list.svelte.ts";
   import { tooltip } from "#lib/tooltip.ts";
   import Dialog from "./Dialog.svelte";
 
   let { instanceId }: { instanceId: string } = $props();
 
-  let servers = $state.raw<Server[] | null>(null);
-  let error = $state<string | null>(null);
-  let editing = $state(false);
-  let editIndex = $state<number | null>(null);
-  let name = $state("");
-  let address = $state("");
-
+  const id = $props.id();
   const status = $derived(library.launches[instanceId]?.status);
   const busy = $derived(status !== undefined && status !== "failed");
+  const list = $derived(new ServerListState(instanceId, busy));
 
-  $effect(() => {
-    void instanceId;
-    void status;
-    void load();
-  });
-
-  async function load() {
-    try {
-      servers = await api.servers(instanceId);
-    } catch (err) {
-      error = describeError(err);
-    }
-  }
-
-  async function save(next: Server[]) {
-    error = null;
-    try {
-      await api.saveServers(instanceId, next);
-      servers = next;
-    } catch (err) {
-      error = describeError(err);
-    }
-  }
-
-  function edit(index: number | null) {
-    editIndex = index;
-    const server = index === null ? null : servers?.[index];
-    name = server?.name ?? "";
-    address = server?.address ?? "";
-    editing = true;
-  }
-
-  async function submit() {
-    const list = [...(servers ?? [])];
-    const server: Server = {
-      name: name.trim() || t("servers.namePlaceholder"),
-      address: address.trim(),
-      icon: editIndex === null ? null : (list[editIndex]?.icon ?? null),
-    };
-    if (editIndex === null) {
-      list.push(server);
-    } else {
-      list[editIndex] = server;
-    }
-    await save(list);
-    editing = false;
-  }
+  $effect(() => list.connect());
 </script>
 
 <div class="toolbar">
-  <button type="button" class="pill-button" disabled={busy} onclick={() => edit(null)}>
+  {#if list.error && !list.open}
+    <p class="error" role="alert">{list.error}</p>
+    <button type="button" class="pill-button" onclick={() => list.load()}>
+      {list.servers ? t("servers.reload") : t("account.retry")}
+    </button>
+  {:else if !list.servers}
+    <p role="status">{t("instance.loadingMore")}</p>
+  {/if}
+  <button
+    type="button"
+    class="pill-button"
+    disabled={!list.canChange}
+    onclick={() => list.show("add")}
+  >
     {t("servers.add")}
   </button>
 </div>
 
-{#if error}
-  <p class="error" role="alert">{error}</p>
-{/if}
-
-{#if servers && servers.length === 0}
+{#if list.servers?.length === 0}
   <div class="empty-state">
     <h3>{t("servers.empty")}</h3>
     <p>{t("servers.emptyHint")}</p>
   </div>
-{:else if servers}
+{:else if list.servers}
   <ul class="rows">
-    {#each servers as server, index (index)}
+    {#each list.servers as server, index (server)}
+      {@const description = `${id}-${index}`}
       <li class="row-item">
-        {#if server.icon}
-          <img class="row-icon" src="data:image/png;base64,{server.icon}" alt="">
-        {:else}
-          <span class="row-icon" aria-hidden="true"></span>
-        {/if}
-        <div class="row-info">
-          <span class="row-title">{server.name}</span>
-          <span class="row-meta">{server.address}</span>
+        <span class="row-icon" style:background={coverOf(server.address, null)} aria-hidden="true">
+          {#if server.icon}
+            <img
+              src="data:image/png;base64,{server.icon}"
+              alt=""
+              onerror={(event) => event.currentTarget.setAttribute("hidden", "")}
+            >
+          {/if}
+        </span>
+        <div class="row-info" id={description}>
+          <span class="row-title" {@attach tooltip(server.name)}>{server.name}</span>
+          <span class="row-meta" {@attach tooltip(server.address)}>{server.address}</span>
         </div>
         <button
           type="button"
           class="icon-button"
           {@attach tooltip(t("servers.edit"))}
           aria-label={t("servers.edit")}
-          disabled={busy}
-          onclick={() => edit(index)}
+          aria-describedby={description}
+          disabled={!list.canChange}
+          onclick={() => list.show("edit", server)}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.edit} /></svg>
         </button>
@@ -111,15 +75,17 @@
           class="icon-button danger"
           {@attach tooltip(t("servers.remove"))}
           aria-label={t("servers.remove")}
-          disabled={busy}
-          onclick={() => save(servers?.filter((_, other) => other !== index) ?? [])}
+          aria-describedby={description}
+          disabled={!list.canChange}
+          onclick={() => list.show("remove", server)}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.delete} /></svg>
         </button>
         <button
           type="button"
           class="pill-button primary"
-          disabled={busy}
+          aria-describedby={description}
+          disabled={!list.canChange}
           onclick={() => play(instanceId, server.address)}
         >
           {t("servers.join")}
@@ -129,28 +95,95 @@
   </ul>
 {/if}
 
-<Dialog
-  bind:open={editing}
-  title={editIndex === null ? t("servers.add") : t("servers.edit")}
-  onsubmit={submit}
->
-  <label class="form-field">
-    <span>{t("servers.name")}</span>
-    <input bind:value={name} maxlength="64" placeholder={t("servers.namePlaceholder")}>
-  </label>
-  <label class="form-field">
-    <span>{t("servers.address")}</span>
-    <input bind:value={address} required spellcheck="false" placeholder="play.example.com">
-  </label>
+{#key list}
+  {@const removing = list.action === "remove"}
+  <Dialog
+    bind:open={list.open}
+    title={list.action === "remove"
+      ? t("delete.title", { name: list.name })
+      : t(`servers.${list.action}`)}
+    onsubmit={() => list.submit()}
+  >
+    {#if removing}
+      <p class="address">{list.address}</p>
+    {:else}
+      <label class="form-field">
+        <span>{t("servers.name")}</span>
+        <input
+          bind:value={list.name}
+          maxlength="64"
+          placeholder={t("servers.namePlaceholder")}
+          readonly={!list.canChange}
+        >
+      </label>
+      <label class="form-field">
+        <span>{t("servers.address")}</span>
+        <input
+          bind:value={list.address}
+          required
+          spellcheck="false"
+          placeholder="play.example.com"
+          readonly={!list.canChange}
+        >
+      </label>
+    {/if}
+    {#if list.open && list.error}
+      <p class="error" role="alert">{list.error}</p>
+    {/if}
 
-  {#snippet actions()}
-    <button type="button" onclick={() => (editing = false)}>{t("create.cancel")}</button>
-    <button type="submit" class="primary">{t("servers.save")}</button>
-  {/snippet}
-</Dialog>
+    {#snippet actions()}
+      <button type="button" disabled={list.saving} onclick={() => (list.open = false)}>
+        {t("create.cancel")}
+      </button>
+      {#if list.changed}
+        <button type="button" class="primary" onclick={() => list.load()}>
+          {t("servers.reload")}
+        </button>
+      {:else}
+        <button
+          type="submit"
+          class={removing ? "danger" : "primary"}
+          disabled={!list.canChange || (!removing && !list.address.trim())}
+        >
+          {removing ? t("servers.remove") : t("servers.save")}
+        </button>
+      {/if}
+    {/snippet}
+  </Dialog>
+{/key}
 
 <style>
+  p {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .toolbar {
+    flex-wrap: wrap;
+  }
+
+  .toolbar p {
+    flex: 1 1 200px;
+  }
+
+  .row-item:focus-within {
+    background: var(--field);
+  }
+
+  .row-icon img {
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--surface-solid);
+  }
+
+  .row-meta,
+  .address {
+    color: var(--text-2);
+    user-select: text;
+  }
+
   .error {
-    color: var(--danger);
+    color: var(--danger-text);
   }
 </style>

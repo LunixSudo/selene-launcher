@@ -240,81 +240,105 @@ pub fn world_dir(game_dir: &Path, folder: &str) -> Result<PathBuf> {
     }
 }
 
+type Tags = HashMap<String, Value>;
+
+#[derive(Default)]
+struct ServerList {
+    root: Tags,
+    entries: Vec<(Server, Tags)>,
+}
+
 /// The multiplayer list as the game shows it.
 pub fn servers(game_dir: &Path) -> Result<Vec<Server>> {
-    let Some(root) = read_servers(game_dir)? else {
-        return Ok(Vec::new());
-    };
-    let Some(Value::List(entries)) = compound(&root).and_then(|root| root.get("servers")) else {
-        return Ok(Vec::new());
-    };
-    Ok(entries
-        .iter()
-        .filter_map(|entry| {
-            let entry = compound(entry)?;
-            let text = |key: &str| match entry.get(key) {
-                Some(Value::String(value)) => Some(value.clone()),
-                _ => None,
-            };
-            Some(Server {
-                name: text("name").unwrap_or_default(),
-                address: text("ip")?,
-                icon: text("icon"),
-            })
-        })
+    Ok(read_servers(game_dir)?
+        .entries
+        .into_iter()
+        .map(|(server, _)| server)
         .collect())
 }
 
-/// Rewrites the server list, keeping fields the game stores that the launcher does not edit.
-pub fn save_servers(game_dir: &Path, servers: &[Server]) -> Result<()> {
-    let old: HashMap<String, HashMap<String, Value>> = read_servers(game_dir)?
-        .as_ref()
-        .and_then(compound)
-        .and_then(|root| match root.get("servers") {
-            Some(Value::List(entries)) => Some(entries.clone()),
-            _ => None,
-        })
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|entry| match entry {
-            Value::Compound(entry) => match entry.get("ip") {
-                Some(Value::String(ip)) => Some((ip.clone(), entry)),
-                _ => None,
-            },
-            _ => None,
-        })
-        .collect();
+/// Only missing files count as empty. Skipping even one malformed entry would lose it
+/// when the player next saves the list.
+fn read_servers(game_dir: &Path) -> Result<ServerList> {
+    crate::fs::check_unlinked(game_dir, Path::new(SERVERS_FILE))?;
+    let path = game_dir.join(SERVERS_FILE);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(ServerList::default()),
+        Err(err) => return Err(Error::io(&path, err)),
+    };
+    let data = fastnbt::from_bytes(&bytes).map_err(|_| Error::InvalidServerList)?;
+    let Value::Compound(mut root) = data else {
+        return Err(Error::InvalidServerList);
+    };
+    let Some(Value::List(list)) = root.remove("servers") else {
+        return Err(Error::InvalidServerList);
+    };
 
+    let mut entries = Vec::with_capacity(list.len());
+    for entry in list {
+        let Value::Compound(mut tags) = entry else {
+            return Err(Error::InvalidServerList);
+        };
+        let Some(Value::String(name)) = tags.remove("name") else {
+            return Err(Error::InvalidServerList);
+        };
+        let Some(Value::String(address)) = tags.remove("ip") else {
+            return Err(Error::InvalidServerList);
+        };
+        let icon = match tags.get("icon") {
+            Some(Value::String(icon)) => Some(icon.clone()),
+            None => None,
+            Some(_) => return Err(Error::InvalidServerList),
+        };
+        entries.push((
+            Server {
+                name,
+                address,
+                icon,
+            },
+            tags,
+        ));
+    }
+    Ok(ServerList { root, entries })
+}
+
+pub fn save_servers(game_dir: &Path, servers: &[Server], expected: &[Server]) -> Result<()> {
+    let ServerList { mut root, entries } = read_servers(game_dir)?;
+    if !entries.iter().map(|(server, _)| server).eq(expected) {
+        return Err(Error::ServerListChanged);
+    }
+    // A server's icon and resource-pack permissions belong to its address.
+    // Different profiles can point to the same address.
+    let mut by_address: HashMap<String, Vec<(String, Tags)>> = HashMap::new();
+    for (server, tags) in entries {
+        by_address
+            .entry(server.address)
+            .or_default()
+            .push((server.name, tags));
+    }
     let entries = servers
         .iter()
         .map(|server| {
-            let mut entry = old.get(&server.address).cloned().unwrap_or_default();
-            entry.insert("name".into(), Value::String(server.name.clone()));
-            entry.insert("ip".into(), Value::String(server.address.clone()));
-            Value::Compound(entry)
+            let mut tags = by_address
+                .get_mut(&server.address)
+                .filter(|matches| !matches.is_empty())
+                .map(|matches| {
+                    let index = matches
+                        .iter()
+                        .position(|(name, _)| *name == server.name)
+                        .unwrap_or(0);
+                    matches.remove(index).1
+                })
+                .unwrap_or_default();
+            tags.insert("name".into(), Value::String(server.name.clone()));
+            tags.insert("ip".into(), Value::String(server.address.clone()));
+            Value::Compound(tags)
         })
         .collect();
-    let root = Value::Compound(HashMap::from([("servers".into(), Value::List(entries))]));
-
-    let path = game_dir.join(SERVERS_FILE);
-    let bytes = fastnbt::to_bytes(&root)?;
-    crate::fs::write_atomic_blocking(&path, &bytes)
-}
-
-fn read_servers(game_dir: &Path) -> Result<Option<Value>> {
-    let path = game_dir.join(SERVERS_FILE);
-    match fs::read(&path) {
-        Ok(bytes) => Ok(fastnbt::from_bytes(&bytes).ok()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(Error::io(&path, err)),
-    }
-}
-
-fn compound(value: &Value) -> Option<&HashMap<String, Value>> {
-    match value {
-        Value::Compound(map) => Some(map),
-        _ => None,
-    }
+    root.insert("servers".into(), Value::List(entries));
+    let bytes = fastnbt::to_bytes(&Value::Compound(root))?;
+    crate::fs::write_atomic_blocking(&game_dir.join(SERVERS_FILE), &bytes)
 }
 
 /// Screenshots, newest first.
@@ -608,7 +632,11 @@ mod tests {
             address: "mc.example.com".into(),
             icon: None,
         };
-        save_servers(dir.path(), std::slice::from_ref(&first)).unwrap();
+        save_servers(dir.path(), std::slice::from_ref(&first), &[]).unwrap();
+        assert!(matches!(
+            save_servers(dir.path(), &[], &[]),
+            Err(Error::ServerListChanged)
+        ));
 
         let mut root: Value =
             fastnbt::from_bytes(&fs::read(dir.path().join(SERVERS_FILE)).unwrap()).unwrap();
@@ -617,6 +645,7 @@ mod tests {
             && let Value::Compound(entry) = &mut entries[0]
         {
             entry.insert("acceptTextures".into(), Value::Byte(1));
+            root.insert("custom".into(), Value::Int(17));
         }
         fs::write(
             dir.path().join(SERVERS_FILE),
@@ -626,13 +655,37 @@ mod tests {
 
         let renamed = Server {
             name: "Lobby".into(),
-            ..first
+            ..first.clone()
         };
-        save_servers(dir.path(), &[renamed]).unwrap();
+        save_servers(dir.path(), &[renamed], &[first]).unwrap();
         let saved: Value =
             fastnbt::from_bytes(&fs::read(dir.path().join(SERVERS_FILE)).unwrap()).unwrap();
         let text = format!("{saved:?}");
         assert!(text.contains("acceptTextures"));
+        assert!(text.contains("custom"));
         assert_eq!(servers(dir.path()).unwrap()[0].name, "Lobby");
+    }
+
+    #[test]
+    fn never_replaces_unreadable_or_partial_server_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(SERVERS_FILE);
+        let malformed = Value::Compound(HashMap::from([(
+            "servers".into(),
+            Value::List(vec![Value::Compound(HashMap::new())]),
+        )]));
+        for bytes in [
+            vec![1, 2, 3],
+            fastnbt::to_bytes(&Value::Compound(HashMap::new())).unwrap(),
+            fastnbt::to_bytes(&malformed).unwrap(),
+        ] {
+            fs::write(&path, &bytes).unwrap();
+            assert!(matches!(servers(dir.path()), Err(Error::InvalidServerList)));
+            assert!(matches!(
+                save_servers(dir.path(), &[], &[]),
+                Err(Error::InvalidServerList)
+            ));
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+        }
     }
 }
