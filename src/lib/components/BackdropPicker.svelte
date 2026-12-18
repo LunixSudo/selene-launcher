@@ -131,6 +131,19 @@
     .gallery {
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }
+
+    .gallery.instance {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+
+    .instance .backdrop {
+      grid-column: span 2;
+    }
+
+    .instance .backdrop:nth-child(-n + 2) {
+      grid-column: span 3;
+      grid-template-rows: max(72px, (100cqi - 12px) * 3 / 16) auto;
+    }
   }
 
   .backdrop {
@@ -152,6 +165,10 @@
     transition:
       box-shadow 160ms var(--ease),
       transform 350ms var(--spring);
+  }
+
+  .preview.cover {
+    image-rendering: pixelated;
   }
 
   .art {

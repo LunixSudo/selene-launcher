@@ -2,6 +2,8 @@ import type { Messages } from "./index.svelte";
 
 export const ptBR: Messages = {
   workbench: {
+    deleteBackup: "Excluir backup",
+    trashBackup: "Mover “{name}” para a lixeira? O mundo atual será mantido.",
     readOnly: "O arquivo é somente leitura.",
     openEditor: "Abrir no editor",
     openWindow: "Abrir em outra janela",
@@ -172,8 +174,7 @@ export const ptBR: Messages = {
   },
   instance: {
     backdrop: "Fundo da instância",
-    backdropHint:
-      "Aparece enquanto esta instância está aberta. A capa flui devagar pela janela inteira.",
+    backdropHint: "Este fundo aparece apenas nesta instância.",
     back: "Instâncias",
     content: "Complementos",
     catalog: "Catálogo",
@@ -295,6 +296,26 @@ export const ptBR: Messages = {
     confirm: "Instalar ({count})",
   },
   edit: {
+    icons: {
+      cube: "Bloco",
+      sword: "Espada",
+      pickaxe: "Picareta",
+      gem: "Cristal",
+      tree: "Pinheiro",
+      flame: "Chama",
+      moon: "Lua",
+      mountain: "Montanhas",
+      star: "Estrela",
+      heart: "Coração",
+      shield: "Escudo",
+      rocket: "Foguete",
+      castle: "Castelo",
+      potion: "Poção",
+      compass: "Bússola",
+      bow: "Arco",
+      axe: "Machado",
+      portal: "Portal",
+    },
     title: "Editar instância",
     name: "Nome",
     icon: "Ícone",

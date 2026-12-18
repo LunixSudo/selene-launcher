@@ -101,6 +101,30 @@ struct InstalledVersion {
     libraries: Vec<Library>,
 }
 
+pub(crate) async fn server_versions(client: &Client, loader: Loader) -> Result<Vec<String>> {
+    if loader == Loader::NeoForge {
+        let metadata = http::get(client, &format!("{NEOFORGE_MAVEN_URL}/maven-metadata.xml"))
+            .await?
+            .error_for_status()?
+            .text()
+            .await?;
+        return Ok(maven_versions(&metadata)
+            .iter()
+            .filter(|s| !s.contains('-'))
+            .filter_map(|s| neoforge_game_version(s))
+            .collect());
+    }
+    let metadata: HashMap<String, Vec<String>> = http::get_json(client, FORGE_METADATA_URL).await?;
+    // Modern dedicated installers produce a Java argument file instead of a runnable JAR.
+    Ok(metadata
+        .into_iter()
+        .filter(|(version, builds)| {
+            !builds.is_empty() && !loader::compare_versions(version, "1.17.1").is_lt()
+        })
+        .map(|(version, _)| version)
+        .collect())
+}
+
 /// Builds that install on `game_version`, newest first.
 pub async fn releases(
     client: &Client,
@@ -354,7 +378,7 @@ fn on_central(url: &str) -> Option<String> {
         .then(|| format!("https://repo1.maven.org/maven2/{path}"))
 }
 
-fn installer_url(loader: &LoaderVersion, game_version: &str) -> String {
+pub(crate) fn installer_url(loader: &LoaderVersion, game_version: &str) -> String {
     let version = &loader.version;
     match loader.loader {
         Loader::NeoForge if game_version == "1.20.1" => {

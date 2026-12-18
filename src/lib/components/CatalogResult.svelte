@@ -173,7 +173,7 @@
     max-width: 30%;
   }
 
-  .actions :global(button) {
+  .actions > :global(button) {
     min-width: 104px;
     min-height: 34px;
     padding: 4px 14px;
@@ -187,11 +187,11 @@
       color 140ms var(--ease);
   }
 
-  .actions :global(button:disabled) {
+  .actions > :global(button:disabled) {
     opacity: 0.7;
   }
 
-  .actions :global(button:hover:enabled) {
+  .actions > :global(button:hover:enabled) {
     background: var(--accent);
     color: var(--accent-text);
   }

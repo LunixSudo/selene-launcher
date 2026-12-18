@@ -1,10 +1,11 @@
 <script lang="ts">
   import { api, type Instance } from "#lib/api.ts";
-  import { COVERS, coverOf, DEFAULT_ICON, ICONS, iconOf } from "#lib/appearance.ts";
+  import { COVERS, coverOf, DEFAULT_ICON, ICON_KEYS, ICONS, iconOf } from "#lib/appearance.ts";
   import { describeError } from "#lib/errors.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { shortcutIcon } from "#lib/shortcut-icon.ts";
   import { library, replaceInstance } from "#lib/state/instances.svelte.ts";
+  import { tooltip } from "#lib/tooltip.ts";
   import Dialog from "./Dialog.svelte";
 
   let { instance, open = $bindable() }: { instance: Instance; open: boolean } = $props();
@@ -50,7 +51,7 @@
   }
 </script>
 
-<Dialog bind:open title={t("edit.title")} width={460} onsubmit={save}>
+<Dialog bind:open title={t("edit.title")} width={508} onsubmit={save}>
   <div class="preview" style:background={coverOf(instance.id, cover)}>
     <span class="tile">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d={iconOf(icon)} /></svg>
@@ -58,33 +59,35 @@
     <span class="name">{name || instance.name}</span>
   </div>
 
-  <label class="form-field">
-    <span>{t("edit.name")}</span>
-    <input bind:value={name} maxlength="64" required>
-  </label>
-
-  <label class="form-field">
-    <span>{t("edit.group")}</span>
-    <input
-      bind:value={group}
-      maxlength="32"
-      list="instance-groups"
-      placeholder={t("edit.groupPlaceholder")}
-    >
-    <datalist id="instance-groups">
-      {#each groups as name (name)}
-        <option value={name}></option>
-      {/each}
-    </datalist>
-  </label>
+  <div class="fields">
+    <label class="form-field">
+      <span>{t("edit.name")}</span>
+      <input bind:value={name} maxlength="64" required>
+    </label>
+    <label class="form-field">
+      <span>{t("edit.group")}</span>
+      <input
+        bind:value={group}
+        maxlength="32"
+        list="instance-groups"
+        placeholder={t("edit.groupPlaceholder")}
+      >
+      <datalist id="instance-groups">
+        {#each groups as name (name)}
+          <option value={name}></option>
+        {/each}
+      </datalist>
+    </label>
+  </div>
 
   <fieldset>
     <legend>{t("edit.icon")}</legend>
     <div class="icons">
-      {#each Object.entries(ICONS) as [key, path] (key)}
-        <label class="choice">
-          <input type="radio" name="icon" value={key} bind:group={icon} aria-label={key}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg>
+      {#each ICON_KEYS as key (key)}
+        {@const label = t(`edit.icons.${key}`)}
+        <label class="choice" {@attach tooltip(label)}>
+          <input type="radio" name="icon" value={key} bind:group={icon} aria-label={label}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[key]} /></svg>
         </label>
       {/each}
     </div>
@@ -125,7 +128,7 @@
     display: flex;
     align-items: flex-end;
     gap: 12px;
-    height: 104px;
+    height: clamp(68px, 100vh - 536px, 104px);
     padding: 14px;
     border-radius: var(--radius-md);
     image-rendering: pixelated;
@@ -160,6 +163,16 @@
     white-space: nowrap;
   }
 
+  .fields {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 12px;
+  }
+
+  .fields input {
+    min-width: 0;
+  }
+
   fieldset {
     margin: 0;
     padding: 0;
@@ -184,6 +197,11 @@
     grid-template-columns: repeat(6, 1fr);
   }
 
+  .icons svg {
+    width: 23px;
+    height: 23px;
+  }
+
   .choice {
     display: grid;
     place-items: center;
@@ -192,7 +210,10 @@
     border-radius: var(--radius-sm);
     background: var(--field);
     cursor: pointer;
-    transition: border-color 150ms var(--ease);
+    transition:
+      border-color 150ms var(--ease),
+      background-color 150ms var(--ease),
+      color 150ms var(--ease);
   }
 
   .swatch {
@@ -212,6 +233,15 @@
     outline-offset: 2px;
   }
 
+  .icons .choice:hover {
+    background: color-mix(in srgb, var(--text) 8%, var(--field));
+  }
+
+  .icons .choice:has(input:checked) {
+    color: var(--accent-fg);
+    background: color-mix(in srgb, var(--accent) 15%, var(--field));
+  }
+
   .choice input {
     position: absolute;
     opacity: 0;
@@ -222,5 +252,25 @@
     margin: 0;
     color: var(--danger);
     font-size: 13px;
+  }
+
+  @media (max-height: 632px) {
+    .preview {
+      padding: 10px 12px;
+    }
+
+    .choice {
+      height: 34px;
+    }
+
+    .swatch {
+      height: 26px;
+    }
+  }
+
+  @media (max-width: 480px) {
+    .fields {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 </style>

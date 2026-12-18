@@ -3,6 +3,8 @@
   import { editorText } from "#lib/i18n/editor.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { CodeEditorController, type CodeEditorProps } from "#lib/state/code-editor.svelte.ts";
+  import EditorIcon from "./EditorIcon.svelte";
+  import EditorPicker from "./EditorPicker.svelte";
 
   let props: CodeEditorProps = $props();
   const controller = new CodeEditorController(() => props);
@@ -13,7 +15,18 @@
 
 <svelte:window onkeydowncapture={controller.shortcut} />
 
-<div class={["code-editor", { expanded: props.expanded }]}>
+{#if controller.palette}
+  <EditorPicker
+    label={labels.commands}
+    choices={controller.commands}
+    select={controller.run}
+    dismiss={controller.dismiss}
+  />
+{/if}
+<div
+  class={["code-editor", { expanded: props.expanded }]}
+  style:--editor-size="{controller.size}px"
+>
   {#if controller.failed || controller.syntaxFailed}
     <div class="notice" role="alert">
       {controller.failed ? labels.loadError : labels.syntaxError}
@@ -37,6 +50,17 @@
   </div>
   {#if editor && status}
     <div class="tools">
+      <button
+        type="button"
+        aria-label={labels.commands}
+        aria-keyshortcuts="Control+Shift+P"
+        title={`${labels.commands} (Ctrl+Shift+P)`}
+        onclick={() => (controller.palette = true)}
+      >
+        <EditorIcon name="commands" />
+        <span class="command-label">{labels.commands}</span>
+      </button>
+      <span class="divider"></span>
       <button
         type="button"
         disabled={props.readonly || !status.canUndo}
@@ -86,6 +110,9 @@
         <span class="caption">{labels.wrap}</span>
       </button>
       <span class="spacer"></span>
+      {#if status.cursors > 1}
+        <span class="cursors">×{status.cursors}</span>
+      {/if}
       {#if props.readonly}
         <span class="lock" title={labels.readOnly}>
           <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -132,7 +159,6 @@
 <style>
   .code-editor {
     --editor-font: "Cascadia Mono", Consolas, ui-monospace, monospace;
-    --editor-size: 13px;
     --editor-paper: light-dark(#fdfdff, #1a192c);
     container: editor / inline-size;
     display: flex;
@@ -146,7 +172,6 @@
     color: var(--text);
   }
   .expanded {
-    --editor-size: 14px;
     flex: 1;
     min-height: 0;
     height: auto;
@@ -248,6 +273,11 @@
   .spacer {
     flex: 1;
   }
+  .cursors {
+    color: var(--accent-fg);
+    font-variant-numeric: tabular-nums;
+    margin-inline: 5px;
+  }
   .position {
     font-variant-numeric: tabular-nums;
   }
@@ -295,8 +325,13 @@
     font: inherit;
     text-overflow: ellipsis;
   }
-  @container editor (max-width: 680px) {
+  @container editor (max-width: 835px) {
     .caption {
+      display: none;
+    }
+  }
+  @container editor (max-width: 670px) {
+    .command-label {
       display: none;
     }
   }
@@ -313,6 +348,7 @@
     }
   }
   @container editor (max-width: 345px) {
+    .cursors,
     .divider {
       display: none;
     }

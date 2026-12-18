@@ -59,6 +59,8 @@ function savedSource(): Source {
 type LoadPage = (page: number) => Promise<CatalogPage>;
 
 export class CatalogPages {
+  constructor(private readonly errorMessage = describeError) {}
+
   hits = $state.raw<CatalogHit[]>([]);
   loading = $state(false);
   hasMore = $state(false);
@@ -113,7 +115,7 @@ export class CatalogPages {
       this.hasMore = result.hasMore;
       this.next = page + 1;
     } catch (error) {
-      if (this.request === request) this.error = describeError(error);
+      if (this.request === request) this.error = this.errorMessage(error);
     } finally {
       if (this.request === request) this.loading = false;
     }

@@ -99,6 +99,20 @@ pub async fn world_backups(
 }
 
 #[tauri::command]
+pub async fn delete_world_backup(
+    launcher: State<'_, Launcher>,
+    instance_id: String,
+    backup: WorldBackup,
+) -> CommandResult<()> {
+    let game_dir = launcher.game_dir(&instance_id)?;
+    change_save(&launcher, &instance_id, async move {
+        let path = blocking(move || saves::world_backup_path(&game_dir, &backup)).await?;
+        move_to_trash(path).await
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn restore_world(
     launcher: State<'_, Launcher>,
     instance_id: String,

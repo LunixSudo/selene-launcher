@@ -5,7 +5,6 @@
   import "#lib/styles/motion.css";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount, type Snippet } from "svelte";
-  import { fade } from "svelte/transition";
   import { api } from "#lib/api.ts";
   import { coverOf, sceneOf } from "#lib/appearance.ts";
   import logo from "#lib/assets/logo.png";
@@ -22,6 +21,7 @@
   import { trackNavigation } from "#lib/history.ts";
   import { locale, t } from "#lib/i18n/index.svelte.ts";
   import { preloadAccountViewer } from "#lib/navigation.ts";
+  import { shortcutCode } from "#lib/shortcut-code.ts";
   import { playClick } from "#lib/sound.ts";
   import { loadAccounts } from "#lib/state/accounts.svelte.ts";
   import { backdropPreview } from "#lib/state/backdrop-preview.svelte.ts";
@@ -57,6 +57,7 @@
   );
   const own = $derived((instance && settings.instanceBackdrops[instance.id]) ?? "app");
   const backdrop = $derived(own === "app" ? settings.backdrop : own);
+  const scene = $derived(instance ? sceneOf(instance.id, instance.cover) : null);
 
   $effect(() => {
     document.documentElement.lang = locale();
@@ -147,7 +148,8 @@
 
   function onkeydown(event: KeyboardEvent) {
     const ctrl = event.ctrlKey || event.metaKey;
-    if (import.meta.env.PROD && (event.key === "F5" || (ctrl && event.code === "KeyR"))) {
+    const code = ctrl ? shortcutCode(event) : event.code;
+    if (import.meta.env.PROD && (event.key === "F5" || (ctrl && code === "KeyR"))) {
       event.preventDefault();
       return;
     }
@@ -158,16 +160,16 @@
       (event.target instanceof Element && event.target.closest(".cm-editor"))
     )
       return;
-    if (ctrl && event.code === "KeyK") {
+    if (ctrl && code === "KeyK") {
       event.preventDefault();
       ui.paletteOpen = !ui.paletteOpen;
-    } else if (ctrl && event.code === "KeyF") {
+    } else if (ctrl && code === "KeyF") {
       // Every page with a list marks its search field; Ctrl+F jumps there.
-      const search = document.querySelector<HTMLInputElement>("[data-search]");
+      const search = document.querySelector<HTMLInputElement>("[data-search]:not([hidden] *)");
       event.preventDefault();
       search?.focus();
       search?.select();
-    } else if (import.meta.env.PROD && ctrl && ["KeyP", "KeyU", "KeyG"].includes(event.code)) {
+    } else if (import.meta.env.PROD && ctrl && ["KeyP", "KeyU", "KeyG"].includes(code)) {
       event.preventDefault();
     }
   }
@@ -224,21 +226,15 @@
     kind={backdropPreview.kind ?? backdrop}
     still={stillBackdrop}
     cover={instance ? coverOf(instance.id, instance.cover) : null}
-    scene={instance ? sceneOf(instance.id, instance.cover) : null}
+    {scene}
   />
-  {#if instance && own !== "cover"}
-    {#key instance.id}
-      <!-- The instance's cover across the top of its page, fading out under the tabs. -->
-      <div
-        class="wall"
-        style:background={coverOf(instance.id, instance.cover)}
-        aria-hidden="true"
-        transition:fade={{ duration: motionEnabled() ? 260 : 0 }}
-      ></div>
-    {/key}
-  {/if}
   <BackdropPreview />
-  <div class="app" class:pinned={settings.menuPinned} class:previewing={backdropPreview.active}>
+  <div
+    class="app"
+    class:pinned={settings.menuPinned}
+    class:previewing={backdropPreview.active}
+    class:shade={!!instance && (backdrop !== "cover" || !scene)}
+  >
     <TitleBar />
     {#if games.failed}
       <div class="game-events-error" role="alert">
@@ -286,26 +282,12 @@
     overflow: hidden;
     background: var(--surface-solid);
   }
-  .wall {
-    position: fixed;
-    inset: var(--titlebar-height) 0 auto;
-    z-index: 0;
-    height: 184px;
-    image-rendering: pixelated;
-    mask-image: linear-gradient(transparent, #000 16%, #000 40%, transparent 92%);
-    pointer-events: none;
-  }
 
-  .wall::after {
-    position: absolute;
-    inset: 0;
+  .app.shade {
     background: linear-gradient(
-      100deg,
-      var(--background),
-      color-mix(in srgb, var(--background) 82%, transparent) 38%,
-      color-mix(in srgb, var(--background) 44%, transparent)
+      color-mix(in srgb, var(--background) 54%, transparent) 180px,
+      transparent 420px
     );
-    content: "";
   }
 
   .app.previewing,

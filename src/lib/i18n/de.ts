@@ -2,6 +2,8 @@ import type { Messages } from "./index.svelte";
 
 export const de: Messages = {
   workbench: {
+    deleteBackup: "Sicherung löschen",
+    trashBackup: "„{name}“ in den Papierkorb verschieben? Die aktuelle Welt bleibt erhalten.",
     readOnly: "Diese Datei ist schreibgeschützt.",
     openEditor: "Im Editor öffnen",
     openWindow: "In eigenem Fenster öffnen",
@@ -174,8 +176,7 @@ export const de: Messages = {
   },
   instance: {
     backdrop: "Hintergrund der Instanz",
-    backdropHint:
-      "Wird angezeigt, solange diese Instanz offen ist. Das Titelbild fließt langsam über das ganze Fenster.",
+    backdropHint: "Dieser Hintergrund gilt nur für diese Instanz.",
     back: "Instanzen",
     content: "Erweiterungen",
     catalog: "Katalog",
@@ -298,6 +299,26 @@ export const de: Messages = {
     confirm: "Installieren ({count})",
   },
   edit: {
+    icons: {
+      cube: "Block",
+      sword: "Schwert",
+      pickaxe: "Spitzhacke",
+      gem: "Kristall",
+      tree: "Tanne",
+      flame: "Flamme",
+      moon: "Mond",
+      mountain: "Berge",
+      star: "Stern",
+      heart: "Herz",
+      shield: "Schild",
+      rocket: "Rakete",
+      castle: "Burg",
+      potion: "Trank",
+      compass: "Kompass",
+      bow: "Bogen",
+      axe: "Axt",
+      portal: "Portal",
+    },
     title: "Instanz bearbeiten",
     name: "Name",
     icon: "Symbol",

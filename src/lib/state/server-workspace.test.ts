@@ -42,6 +42,33 @@ async function confirm() {
   await workspace.confirm(request.action);
 }
 
+test("a snapshot can only move to trash if it is still listed and the server is stopped", async () => {
+  const copy = { id: "snapshot-A", engine: "paper" as const, version: "1.21.4", timestamp: 100 };
+  const other = { ...copy, id: "snapshot-B" };
+  workspace.copies = [copy, other];
+  workspace.askDeleteCopy(copy, "Paper");
+  workspace.copies = [other];
+  await confirm();
+  expect(invoke).not.toHaveBeenCalled();
+  workspace.copies = [copy, other];
+  workspace.askDeleteCopy(copy, "Paper");
+  running = true;
+  await confirm();
+  expect(invoke).not.toHaveBeenCalled();
+  running = false;
+  workspace.askDeleteCopy(copy, "Paper");
+  vi.mocked(invoke).mockRejectedValueOnce("io");
+  await confirm();
+  expect(workspace.copies).toEqual([copy, other]);
+  expect(workspace.error).not.toBe("");
+  await confirm();
+  expect(invoke).toHaveBeenLastCalledWith("delete_server_snapshot", {
+    id: String(id),
+    snapshot: copy.id,
+  });
+  expect(workspace.copies).toEqual([other]);
+});
+
 test("opening nested files reveals their folders and an earlier read cannot replace the active tab", async () => {
   const first = Promise.withResolvers<string>();
   vi.mocked(invoke).mockReturnValueOnce(first.promise).mockResolvedValueOnce("bar");

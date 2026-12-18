@@ -2,6 +2,8 @@ import type { Messages } from "./index.svelte";
 
 export const tr: Messages = {
   workbench: {
+    deleteBackup: "Yedeği sil",
+    trashBackup: "“{name}” çöp kutusuna taşınsın mı? Geçerli dünya korunacak.",
     readOnly: "Bu dosya salt okunur.",
     openEditor: "Düzenleyicide aç",
     openWindow: "Ayrı pencerede aç",
@@ -172,7 +174,7 @@ export const tr: Messages = {
   },
   instance: {
     backdrop: "Profil arka planı",
-    backdropHint: "Bu profil açıkken gösterilir. Kapak görseli tüm pencerede yavaşça akar.",
+    backdropHint: "Bu arka plan yalnızca bu profilde görünür.",
     back: "Profiller",
     content: "Eklentiler",
     catalog: "Katalog",
@@ -293,6 +295,26 @@ export const tr: Messages = {
     confirm: "Kur ({count})",
   },
   edit: {
+    icons: {
+      cube: "Blok",
+      sword: "Kılıç",
+      pickaxe: "Kazma",
+      gem: "Kristal",
+      tree: "Çam",
+      flame: "Alev",
+      moon: "Ay",
+      mountain: "Dağlar",
+      star: "Yıldız",
+      heart: "Kalp",
+      shield: "Kalkan",
+      rocket: "Roket",
+      castle: "Kale",
+      potion: "İksir",
+      compass: "Pusula",
+      bow: "Yay",
+      axe: "Balta",
+      portal: "Portal",
+    },
     title: "Profili düzenle",
     name: "Ad",
     icon: "Simge",

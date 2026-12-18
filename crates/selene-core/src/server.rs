@@ -1,7 +1,10 @@
 mod addons;
+pub use addons::{Report, Update, inspect_addons, remove_addon, update_addon};
+mod change;
+pub use change::{Change, Choices, change, choices};
 mod install;
 pub mod workspace;
-pub use addons::{Addon, addons, install_addon, set_addon_enabled};
+pub use addons::{Addon, addons, install_addon, install_curseforge_addon, set_addon_enabled};
 pub use install::{create, versions};
 
 use std::path::{Path, PathBuf};
@@ -10,14 +13,56 @@ use std::process::Stdio;
 use serde::{Deserialize, Serialize};
 use tokio::{fs, process::Command};
 
-use crate::{Error, Result, java::JavaRuntime};
+use crate::{Error, Result, java::JavaRuntime, loader::Loader};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Engine {
     Vanilla,
     Paper,
+    Purpur,
     Fabric,
+    Quilt,
+    Forge,
+    NeoForge,
+}
+
+impl Engine {
+    pub(crate) fn plugins(self) -> bool {
+        matches!(self, Self::Paper | Self::Purpur)
+    }
+
+    fn loader(self) -> Option<Loader> {
+        match self {
+            Self::Fabric => Some(Loader::Fabric),
+            Self::Quilt => Some(Loader::Quilt),
+            Self::Forge => Some(Loader::Forge),
+            Self::NeoForge => Some(Loader::NeoForge),
+            Self::Vanilla | Self::Paper | Self::Purpur => None,
+        }
+    }
+
+    fn entry_point(self, version: &str, build: &str) -> Result<String> {
+        if self.loader().is_some_and(Loader::uses_installer) {
+            for value in [version, build] {
+                if value.is_empty() || !value.split('.').all(|v| v.parse::<u32>().is_ok()) {
+                    return Err(invalid("invalidSettings"));
+                }
+            }
+        }
+        let platform = if cfg!(windows) { "win" } else { "unix" };
+        Ok(match self {
+            Self::Vanilla | Self::Paper | Self::Purpur => "server.jar".into(),
+            Self::Fabric => "fabric-server-launch.jar".into(),
+            Self::Quilt => "quilt-server-launch.jar".into(),
+            Self::Forge => {
+                format!("libraries/net/minecraftforge/forge/{version}-{build}/{platform}_args.txt")
+            }
+            Self::NeoForge => {
+                format!("libraries/net/neoforged/neoforge/{build}/{platform}_args.txt")
+            }
+        })
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -95,6 +140,11 @@ pub async fn get(root: &Path, id: &str) -> Result<Server> {
     }
     let bytes = fs::read(&path).await.map_err(|e| Error::io(&path, e))?;
     let server: Server = serde_json::from_slice(&bytes)?;
+    validate_server(&server, id)?;
+    Ok(server)
+}
+
+fn validate_server(server: &Server, id: &str) -> Result<()> {
     if server.id != id
         || !crate::fs::is_plain_name(&server.runtime)
         || !server
@@ -104,8 +154,7 @@ pub async fn get(root: &Path, id: &str) -> Result<Server> {
     {
         return Err(invalid("invalidSettings"));
     }
-    validate_options(&server.name, server.port, server.memory_mb)?;
-    Ok(server)
+    validate_options(&server.name, server.port, server.memory_mb)
 }
 
 pub async fn configure(
@@ -194,15 +243,21 @@ pub async fn start(dir: &Path, runtimes: &Path, server: &Server) -> Result<tokio
         home: runtimes.join(&server.runtime),
     }
     .console_executable();
-    let jar = match server.engine {
-        Engine::Vanilla | Engine::Paper => "server.jar",
-        Engine::Fabric => "fabric-server-launch.jar",
-    };
+    let entry = server.engine.entry_point(&server.version, &server.build)?;
+    crate::fs::check_unlinked(dir, Path::new(&entry))?;
+    if !dir.join(&entry).is_file() {
+        return Err(invalid("noServerJar"));
+    }
     let mut cmd = Command::new(&java);
     cmd.current_dir(dir)
         .arg("-Djava.awt.headless=true")
-        .arg(format!("-Xmx{}M", server.memory_mb))
-        .args(["-jar", jar, "nogui"])
+        .arg(format!("-Xmx{}M", server.memory_mb));
+    if server.engine.loader().is_some_and(Loader::uses_installer) {
+        cmd.arg(format!("@{entry}"));
+    } else {
+        cmd.args(["-jar", &entry]);
+    }
+    cmd.arg("nogui")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -233,10 +233,31 @@ impl Version {
 
 pub async fn search(client: &Client, query: &SearchQuery<'_>) -> Result<SearchResults> {
     let project_type = ProjectType::from(query.kind);
-    let mut facets = vec![
-        vec![format!("project_type:{}", project_type.as_str())],
-        vec![format!("versions:{}", query.target.game_version)],
+    let types = vec![format!("project_type:{}", project_type.as_str())];
+    search_filtered(client, query, vec![types]).await
+}
+
+pub(crate) async fn search_server(
+    client: &Client,
+    query: &SearchQuery<'_>,
+) -> Result<SearchResults> {
+    let mut types = vec!["project_type:mod".to_owned()];
+    if query.target.loaders.contains(&"paper") {
+        types.push("project_type:plugin".to_owned());
+    }
+    let sides = vec![
+        "server_side:required".to_owned(),
+        "server_side:optional".to_owned(),
     ];
+    search_filtered(client, query, vec![types, sides]).await
+}
+
+async fn search_filtered(
+    client: &Client,
+    query: &SearchQuery<'_>,
+    mut facets: Vec<Vec<String>>,
+) -> Result<SearchResults> {
+    facets.push(vec![format!("versions:{}", query.target.game_version)]);
     // Resource packs are all tagged `minecraft`, so filtering by it would change nothing.
     if query.kind != ContentKind::ResourcePack && !query.target.loaders.is_empty() {
         facets.push(

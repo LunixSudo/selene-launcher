@@ -15,6 +15,7 @@ vi.mock("#lib/api.ts", () => ({
     backUpWorld: vi.fn(),
     renameWorld: vi.fn(),
     deleteWorld: vi.fn(),
+    deleteWorldBackup: vi.fn(),
     openWorldFolder: vi.fn(),
   },
 }));
@@ -46,6 +47,31 @@ test("a late list error cannot hide newer saves and a failed reload clears old r
   expect(api.backUpWorld).not.toHaveBeenCalled();
   await list.load();
   expect(list.loadError).toBe("");
+});
+
+test("deleting an archive requires a current selection and preserves the other backups", async () => {
+  const list = new WorldListState("one", false);
+  const next = { ...backup, file: "next.zip" };
+  vi.mocked(api.worldBackups).mockResolvedValue([backup, next]);
+  await list.showBackups();
+  list.askDeleteBackup(backup);
+  list.deleteBackupOpen = false;
+  await list.removeBackup();
+  list.askDeleteBackup({ ...backup });
+  await list.removeBackup();
+  expect(api.deleteWorldBackup).not.toHaveBeenCalled();
+  list.askDeleteBackup(backup);
+  await list.restore();
+  expect(api.restoreWorld).not.toHaveBeenCalled();
+  await list.removeBackup();
+  expect(api.deleteWorldBackup).toHaveBeenCalledExactlyOnceWith("one", backup);
+  expect(list.file).toBe(next.file);
+  expect(list.backups).toEqual([next]);
+  list.askDeleteBackup(next);
+  vi.mocked(api.deleteWorldBackup).mockRejectedValueOnce("denied");
+  await list.removeBackup();
+  expect(list.restoreError).toBe("denied");
+  expect(list.backups).toEqual([next]);
 });
 
 test("dialogs from a previous instance cannot change a world with the same folder", async () => {

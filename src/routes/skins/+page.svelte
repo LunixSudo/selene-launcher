@@ -33,8 +33,9 @@
   const busy = $derived(skins.busy || skins.writing);
   const shownSkin = $derived(preview?.image ?? (profile ? profile.skin?.url : account?.skin));
   const activeCape = $derived(profile?.capes.find((cape) => cape.active) ?? null);
+  const waitingForProfile = $derived(!!account && !profile && !skins.profileError);
   const capeOptions = $derived([
-    { id: "none", name: t("skins.noCape"), url: null, active: !activeCape },
+    { id: "none", name: t("skins.noCape"), url: null, active: !!profile && !activeCape },
     ...(profile?.capes ?? []),
   ]);
   const previewCape = $derived(hoveredCape ?? focusedCape);
@@ -171,25 +172,23 @@
             {skins.busy ? t("skins.applying") : t("skins.apply")}
           </button>
         </div>
-      {:else if profile && shownSkin}
-        <p class="caption">{t("skins.current", { name: profile.name })}</p>
-        {#if profile.skin}
-          <button
-            type="button"
-            class="pill-button"
-            disabled={!skins.canWrite || savedCurrent}
-            onclick={() => skins.saveCurrent()}
-          >
-            {savedCurrent
-              ? t("skins.saved")
-              : skins.saving
-                ? t("skins.saving")
-                : t("skins.saveCurrent")}
-          </button>
-        {/if}
+      {:else if account && shownSkin}
+        <p class="caption">{t("skins.current", { name: profile?.name ?? account.name })}</p>
+        <button
+          type="button"
+          class="pill-button"
+          disabled={!profile?.skin || !skins.canWrite || savedCurrent}
+          onclick={() => skins.saveCurrent()}
+        >
+          {savedCurrent
+            ? t("skins.saved")
+            : skins.saving
+              ? t("skins.saving")
+              : t("skins.saveCurrent")}
+        </button>
       {/if}
-      {#if profile?.capes.length}
-        <fieldset class="capes" onwheel={scrollCapes}>
+      {#if account}
+        <fieldset class="capes" aria-busy={waitingForProfile} onwheel={scrollCapes}>
           <legend class="sr-only">{t("skins.cape")}</legend>
           {#each capeOptions as cape (cape.id)}
             <button
@@ -197,7 +196,7 @@
               class="cape"
               class:selected={cape.active}
               aria-pressed={cape.active}
-              disabled={busy}
+              disabled={busy || !profile?.capes.length}
               aria-label={cape.name}
               {@attach tooltip(cape.name)}
               onpointerenter={() => (hoveredCape = cape.id)}
@@ -220,6 +219,15 @@
               </span>
             </button>
           {/each}
+          {#if !profile?.capes.length}
+            <span class="caption" role="status">
+              {waitingForProfile
+                ? t("instance.loadingMore")
+                : profile
+                  ? t("skins.noCape")
+                  : t("skins.cape")}
+            </span>
+          {/if}
         </fieldset>
       {/if}
     </aside>
@@ -298,14 +306,19 @@
         {/if}
       </section>
 
-      {#if profile}
+      {#if account}
         <section class="panel">
           <div class="row">
             <div>
               <h3>{t("skins.reset")}</h3>
               <p>{t("skins.resetHint")}</p>
             </div>
-            <button type="button" class="pill-button" disabled={busy} onclick={() => skins.reset()}>
+            <button
+              type="button"
+              class="pill-button"
+              disabled={busy || !profile}
+              onclick={() => skins.reset()}
+            >
               {t("skins.resetButton")}
             </button>
           </div>
@@ -556,17 +569,22 @@
 
   .capes {
     display: flex;
-    gap: 6px;
+    gap: 8px;
     width: 100%;
-    /* A fieldset is as wide as its content unless told otherwise, which kept the row from
-       scrolling. */
+    /* Reserve the same row for a pending profile and a scrollable collection. */
+    height: 80px;
     min-width: 0;
-    padding: 8px 4px 6px;
+    padding: 8px 4px 2px;
     overflow-x: auto;
     overflow-y: hidden;
     overscroll-behavior-x: contain;
     border-top: 1px solid var(--border);
     scrollbar-width: thin;
+  }
+
+  .capes .caption {
+    align-self: center;
+    margin-bottom: 8px;
   }
 
   .tile {
@@ -698,6 +716,15 @@
 
     .stage:has(:global(.viewer-slot)) {
       grid-template-rows: clamp(140px, 34vh, 240px);
+    }
+  }
+  :global(:root[data-motion="on"]) .cape:not(:first-of-type) {
+    animation: cape-in 150ms var(--ease);
+  }
+
+  @keyframes cape-in {
+    from {
+      opacity: 0;
     }
   }
 </style>

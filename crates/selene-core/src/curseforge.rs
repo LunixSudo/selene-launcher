@@ -12,6 +12,7 @@ use crate::{Result, http};
 
 const API_URL: &str = "https://api.curseforge.com/v1";
 const MINECRAFT_GAME_ID: u32 = 432;
+pub(crate) const BUKKIT_PLUGINS: u32 = 5;
 const SHA1_ALGORITHM: u32 = 1;
 const REQUIRED_DEPENDENCY: u32 = 3;
 const RESOLVE_CONCURRENCY: usize = 6;
@@ -171,6 +172,24 @@ pub struct SearchResults {
     pub total: u32,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ServerMatch {
+    #[serde(flatten)]
+    project: Mod,
+    #[serde(default)]
+    latest_files_indexes: Vec<FileIndex>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FileIndex {
+    file_id: u32,
+    game_version: String,
+    mod_loader: Option<u32>,
+    release_type: u8,
+}
+
 /// What resolving an install produced: files to download, and mods whose authors only allow
 /// downloads from the CurseForge website.
 #[derive(Debug, Clone, Default)]
@@ -191,7 +210,7 @@ fn sort_field(sort: CatalogSort) -> u32 {
     }
 }
 
-fn class_id(kind: ContentKind) -> u32 {
+pub(crate) fn class_id(kind: ContentKind) -> u32 {
     match kind {
         ContentKind::Mod => 6,
         ContentKind::ResourcePack => 12,
@@ -220,7 +239,16 @@ fn loader_type(loader: Loader) -> u32 {
 }
 
 impl File {
-    fn sha1(&self) -> Option<&str> {
+    pub(crate) fn client_only(&self) -> bool {
+        let tagged = |name| {
+            self.game_versions
+                .iter()
+                .any(|tag| tag.eq_ignore_ascii_case(name))
+        };
+        tagged("Client") && !tagged("Server")
+    }
+
+    pub(crate) fn sha1(&self) -> Option<&str> {
         self.hashes
             .iter()
             .find(|hash| hash.algo == SHA1_ALGORITHM)
@@ -259,9 +287,60 @@ impl CurseForge {
     }
 
     pub async fn search(&self, query: &SearchQuery<'_>) -> Result<SearchResults> {
+        let response = self.search_class(query, class_id(query.kind)).await?;
+        Ok(SearchResults {
+            total: response.pagination.map_or(0, |p| p.total_count),
+            mods: response.data,
+        })
+    }
+
+    pub(crate) async fn search_server(
+        &self,
+        query: &SearchQuery<'_>,
+        class: u32,
+    ) -> Result<SearchResults> {
+        let response: Response<Vec<ServerMatch>> = self.search_class(query, class).await?;
+        let loader = query.loader.map(loader_type);
+        let mut mods = Vec::new();
+        let mut ids = Vec::new();
+        for item in response.data {
+            if item.project.class_id != Some(class) {
+                continue;
+            }
+            if let Some(index) = item.latest_files_indexes.iter().find(|f| {
+                f.game_version == query.game_version
+                    && f.release_type == 1
+                    && f.mod_loader == loader
+            }) {
+                ids.push(index.file_id);
+            }
+            mods.push(item.project);
+        }
+        // Only file metadata distinguishes client-only Fabric mods. One lookup covers the page.
+        if loader.is_some() {
+            let excluded: HashSet<_> = self
+                .files(&ids)
+                .await?
+                .iter()
+                .filter(|file| file.client_only())
+                .map(|file| file.mod_id)
+                .collect();
+            mods.retain(|project| !excluded.contains(&project.id));
+        }
+        Ok(SearchResults {
+            total: response.pagination.map_or(0, |p| p.total_count),
+            mods,
+        })
+    }
+
+    async fn search_class<T: serde::de::DeserializeOwned>(
+        &self,
+        query: &SearchQuery<'_>,
+        class: u32,
+    ) -> Result<Response<Vec<T>>> {
         let mut params = vec![
             ("gameId", MINECRAFT_GAME_ID.to_string()),
-            ("classId", class_id(query.kind).to_string()),
+            ("classId", class.to_string()),
             ("gameVersion", query.game_version.to_owned()),
             ("searchFilter", query.text.to_owned()),
             ("sortField", sort_field(query.sort).to_string()),
@@ -275,18 +354,12 @@ impl CurseForge {
         if !query.categories.is_empty() {
             params.push(("categoryIds", serde_json::to_string(query.categories)?));
         }
-        let response: Response<Vec<Mod>> =
-            http::send(&self.client, self.get("/mods/search").query(&params))
-                .await?
-                .error_for_status()?
-                .json()
-                .await?;
-        Ok(SearchResults {
-            total: response
-                .pagination
-                .map_or(0, |pagination| pagination.total_count),
-            mods: response.data,
-        })
+        let response = http::send(&self.client, self.get("/mods/search").query(&params))
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        Ok(response)
     }
 
     /// Modpacks for any loader, since a pack brings its own, and for one game version if given.
@@ -578,13 +651,13 @@ impl CurseForge {
 /// CurseForge's file fingerprint: 32-bit `MurmurHash2` with seed 1 over the file with all
 /// whitespace bytes removed.
 pub fn fingerprint(bytes: &[u8]) -> u32 {
+    fingerprint_owned(bytes.to_vec())
+}
+
+pub(crate) fn fingerprint_owned(mut data: Vec<u8>) -> u32 {
     const M: u32 = 0x5bd1_e995;
 
-    let data: Vec<u8> = bytes
-        .iter()
-        .copied()
-        .filter(|byte| !matches!(byte, b'\t' | b'\n' | b'\r' | b' '))
-        .collect();
+    data.retain(|byte| !matches!(byte, b'\t' | b'\n' | b'\r' | b' '));
     let mut hash = 1 ^ u32::try_from(data.len()).unwrap_or(u32::MAX);
 
     let (chunks, rest) = data.as_chunks::<4>();

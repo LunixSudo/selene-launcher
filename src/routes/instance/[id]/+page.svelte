@@ -3,6 +3,8 @@
   import ContentCatalog from "#lib/components/ContentCatalog.svelte";
   import ContentList from "#lib/components/ContentList.svelte";
   import CrashNotice from "#lib/components/CrashNotice.svelte";
+  import DetailHeader from "#lib/components/DetailHeader.svelte";
+  import DetailTabs from "#lib/components/DetailTabs.svelte";
   import GameConsole from "#lib/components/GameConsole.svelte";
   import InstanceSettings from "#lib/components/InstanceSettings.svelte";
   import LaunchButton from "#lib/components/LaunchButton.svelte";
@@ -20,7 +22,6 @@
   import { UI_ICONS } from "#lib/icons.ts";
   import { LOADER_NAMES } from "#lib/loaders.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
-  import { selectionMotion } from "#lib/selection-motion.ts";
   import { CatalogPreviews } from "#lib/state/catalog-search.svelte.ts";
   import { DataPackWorlds } from "#lib/state/data-pack-worlds.svelte.ts";
   import { ContentPreviews, InstalledContent } from "#lib/state/installed-content.svelte.ts";
@@ -55,7 +56,8 @@
     kinds.map((value) => ({ value, label: t(`content.kinds.${value}`) })),
   );
   const crash = $derived(instance ? library.crashes[instance.id] : undefined);
-  const slideTab = selectionMotion();
+  const panelId = $props.id();
+  const tabOptions = $derived(tabs.map((id) => ({ id, label: t(`instance.${id}`) })));
   const tab = $derived(chosenTab ?? tabs[0]);
   const instanceId = $derived(page.params.id ?? "");
   const worlds = $derived(new DataPackWorlds(instanceId));
@@ -92,66 +94,58 @@
 
 {#if instance}
   <section class="page">
-    <header>
-      <a class="back-link" href="/">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5" /></svg>
-        {t("instance.back")}
-      </a>
-      <div class="heading">
-        <h1 class="page-title">{instance.name}</h1>
-        <div class="facts">
-          <span class="fact">
-            <span class="chip">
-              {instance.loader ? LOADER_NAMES[instance.loader.loader] : t("instances.vanilla")}
-            </span>
-            {instance.loader
-              ? `${instance.loader.version} · ${instance.version}`
-              : instance.version}
-          </span>
-          {#if instance.playSeconds >= 60}
-            <span class="fact">
-              {t("instances.playTime", { time: playTime(instance.playSeconds) })}
-            </span>
-          {/if}
-        </div>
-      </div>
-      <div class="actions">
-        <button
-          type="button"
-          class={["round", { checking }]}
-          disabled={checking || !!instance.pack?.installing || !!library.updatingPacks[instance.id]}
-          aria-label={t("updates.check")}
-          {@attach tooltip(t("updates.check"))}
-          onclick={() => recheck++}
-        >
-          <svg class="spinner" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M19 12a7 7 0 1 1-2.05-4.95M19 4.5V8h-3.5" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          class="round"
-          aria-label={t("instances.openFolder")}
-          {@attach tooltip(t("instances.openFolder"))}
-          onclick={() => api.openInstanceFolder(instance.id)}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.folder} /></svg>
-        </button>
-        <button
-          type="button"
-          class="round"
-          aria-label={t("instance.share")}
-          {@attach tooltip(t("instance.share"))}
-          onclick={() => (sharing = true)}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.share} /></svg>
-        </button>
-        <LaunchButton {instance} {launch} variant="detail" world={playWorld} />
-        {#if !instance.pack?.installing}
-          <LaunchTarget {instance} {running} bind:value={playWorld} />
+    <DetailHeader
+      href="/"
+      back={t("instance.back")}
+      itemId={instance.id}
+      name={instance.name}
+      cover={instance.cover}
+      icon={instance.icon}
+      engine={instance.loader ? LOADER_NAMES[instance.loader.loader] : t("instances.vanilla")}
+      version={instance.loader
+        ? `${instance.loader.version} · ${instance.version}`
+        : instance.version}
+    >
+      {#snippet facts()}
+        {#if instance.playSeconds >= 60}
+          {t("instances.playTime", { time: playTime(instance.playSeconds) })}
         {/if}
-      </div>
-    </header>
+      {/snippet}
+      <button
+        type="button"
+        class={["round", { checking }]}
+        disabled={checking || !!instance.pack?.installing || !!library.updatingPacks[instance.id]}
+        aria-label={t("updates.check")}
+        {@attach tooltip(t("updates.check"))}
+        onclick={() => recheck++}
+      >
+        <svg class="spinner" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M19 12a7 7 0 1 1-2.05-4.95M19 4.5V8h-3.5" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="round"
+        aria-label={t("instances.openFolder")}
+        {@attach tooltip(t("instances.openFolder"))}
+        onclick={() => api.openInstanceFolder(instance.id)}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.folder} /></svg>
+      </button>
+      <button
+        type="button"
+        class="round"
+        aria-label={t("instance.share")}
+        {@attach tooltip(t("instance.share"))}
+        onclick={() => (sharing = true)}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.share} /></svg>
+      </button>
+      <LaunchButton {instance} {launch} variant="detail" world={playWorld} />
+      {#if !instance.pack?.installing}
+        <LaunchTarget {instance} {running} bind:value={playWorld} />
+      {/if}
+    </DetailHeader>
 
     {#if crash}
       <CrashNotice
@@ -174,25 +168,21 @@
         onupdated={contentChanged}
       />
 
-      <div class="tabs" role="tablist">
-        {#each tabs as name (name)}
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === name}
-            onclick={() => (chosenTab = name)}
-          >
-            {t(`instance.${name}`)}
-            <span class="tab-mark" aria-hidden="true" {@attach slideTab(tab === name)}></span>
-          </button>
-        {/each}
-      </div>
+      <DetailTabs
+        tabs={tabOptions}
+        value={tab}
+        label={instance.name}
+        {panelId}
+        onselect={(id) => (chosenTab = id)}
+      />
     </div>
 
     {#key tab}
       <div
         class={["content", { files: tab === "worlds" || tab === "screenshots" }]}
+        id={panelId}
         role="tabpanel"
+        aria-labelledby={`${panelId}-${tab}`}
         {@attach panelFade}
       >
         {#if tab === "content"}
@@ -261,199 +251,14 @@
     gap: var(--instance-gap);
   }
 
-  /* In a narrow window the buttons move under the name instead of squeezing it. */
-  header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: 6px 20px;
-    padding-top: 4px;
-  }
-
-  .back-link {
-    flex-basis: 100%;
-  }
-
-  .heading {
-    flex: 1 1 220px;
-    min-width: 0;
-  }
-
-  h1 {
-    overflow: hidden;
-    font-size: clamp(29px, 3.25cqi, 38px);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .facts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 9px;
-  }
-
   @media (max-height: 660px) {
     .page {
       --instance-gap: 10px;
-    }
-
-    .facts {
-      margin-top: 5px;
-    }
-  }
-
-  .fact {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 26px;
-    color: var(--text-2);
-    font-size: 13.5px;
-    font-weight: 750;
-    overflow-wrap: anywhere;
-  }
-
-  .fact + .fact::before {
-    width: 3px;
-    height: 3px;
-    border-radius: 50%;
-    background: var(--text-muted);
-    content: "";
-  }
-
-  .chip {
-    padding: 3px 10px;
-    border-radius: 7px;
-    background: var(--accent-soft);
-    color: var(--accent-fg);
-    font-size: 11.5px;
-    font-weight: 800;
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 10px;
-    max-width: 100%;
-    margin-left: auto;
-    --target-height: 46px;
-    --target-width: 200px;
-    --target-fill: var(--panel-bg);
-    white-space: nowrap;
-  }
-
-  .actions svg {
-    width: 19px;
-    height: 19px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.8;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-
-  .round {
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 40px;
-    height: 40px;
-    padding: 0;
-    border: none;
-    border-radius: 50%;
-    background: var(--panel-bg);
-    box-shadow:
-      inset 0 1px 0 var(--edge-top),
-      inset 0 0 0 1px var(--border);
-    color: var(--text-2);
-    backdrop-filter: var(--glass);
-    transition:
-      background 150ms var(--ease),
-      color 150ms var(--ease),
-      transform 260ms var(--spring);
-  }
-
-  .round:hover:enabled {
-    background: var(--surface-hover);
-    color: var(--text);
-  }
-
-  .round:active:enabled {
-    transform: scale(0.94);
-  }
-
-  .round.checking svg {
-    animation: spin 0.9s linear infinite var(--loop-state);
-  }
-
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
     }
   }
 
   .navigation {
     flex: none;
-  }
-
-  .tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 clamp(12px, 2cqi, 28px);
-    border-bottom: 1px solid var(--border);
-  }
-
-  .tabs button {
-    position: relative;
-    min-height: 39px;
-    padding: 0 0 6px;
-    border: none;
-    background: transparent;
-    color: var(--text-2);
-    font-size: 14.5px;
-    font-weight: 750;
-    transition: color 150ms var(--ease);
-  }
-
-  .tabs button:hover,
-  .tabs button[aria-selected="true"] {
-    color: var(--text);
-  }
-
-  .tab-mark {
-    visibility: hidden;
-    pointer-events: none;
-    transform-origin: left center;
-    position: absolute;
-    inset: auto 0 -1px;
-    height: 3px;
-    border-radius: 3px;
-    background: var(--accent);
-  }
-
-  .tabs button[aria-selected="true"] .tab-mark {
-    visibility: visible;
-  }
-
-  @container instance (width < 840px) {
-    .actions {
-      justify-content: flex-start;
-      gap: 8px;
-      margin: 4px auto 0 0;
-      --target-width: 188px;
-    }
-
-    .heading {
-      flex-basis: 100%;
-    }
-
-    .tabs button {
-      min-height: 34px;
-      font-size: 13px;
-    }
   }
 
   .content {
@@ -487,7 +292,11 @@
     background: var(--surface-strong);
   }
 
-  .files :global(.empty-state p),
+  .kit :global(.empty-state) {
+    padding-block: clamp(16px, 12vh - 54px, 48px);
+  }
+
+  .content :global(.empty-state p),
   .files :global(.icon-button) {
     color: var(--text-2);
   }

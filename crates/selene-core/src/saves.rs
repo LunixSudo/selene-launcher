@@ -3,7 +3,7 @@
 mod backups;
 
 pub(crate) use backups::unpack_world;
-pub use backups::{WorldBackup, back_up_world, restore_world, world_backups};
+pub use backups::{WorldBackup, back_up_world, restore_world, world_backup_path, world_backups};
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -483,6 +483,29 @@ mod tests {
         }
         assert_eq!(read_world(&original).unwrap().name, "Current");
         assert_eq!(fs::read(archive).unwrap(), bytes);
+    }
+
+    #[test]
+    fn only_a_current_backup_can_be_sent_to_trash() {
+        let temp = tempfile::tempdir().unwrap();
+        let game = temp.path();
+        let dir = game.join("backups");
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("home.zip");
+        fs::write(&file, b"old").unwrap();
+        let item = || world_backups(game).unwrap().pop().unwrap();
+        assert_eq!(world_backup_path(game, &item()).unwrap(), file);
+        for name in ["../home.zip", "home.json", "sub/home.zip", "folder.zip"] {
+            let backup = WorldBackup {
+                file: name.into(),
+                ..item()
+            };
+            assert!(world_backup_path(game, &backup).is_err());
+        }
+        let old = item();
+        fs::write(&file, b"replacement").unwrap();
+        assert!(world_backup_path(game, &old).is_err());
+        assert_eq!(fs::read(file).unwrap(), b"replacement");
     }
 
     fn backup_fixture(game: &Path, entries: &[(&str, &[u8])]) {

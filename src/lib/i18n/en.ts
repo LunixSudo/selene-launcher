@@ -2,6 +2,8 @@ import type { Messages } from "./index.svelte";
 
 export const en: Messages = {
   workbench: {
+    deleteBackup: "Delete backup",
+    trashBackup: "Move “{name}” to the trash? The current world will be kept.",
     readOnly: "This file is read-only.",
     openEditor: "Open in editor",
     openWindow: "Open in new window",
@@ -172,8 +174,7 @@ export const en: Messages = {
   },
   instance: {
     backdrop: "Instance background",
-    backdropHint:
-      "Shown while this instance is open. The cover slowly flows across the whole window.",
+    backdropHint: "This background applies only to this instance.",
     back: "Instances",
     content: "Add-ons",
     catalog: "Catalog",
@@ -290,6 +291,26 @@ export const en: Messages = {
     confirm: "Install ({count})",
   },
   edit: {
+    icons: {
+      cube: "Block",
+      sword: "Sword",
+      pickaxe: "Pickaxe",
+      gem: "Crystal",
+      tree: "Fir",
+      flame: "Flame",
+      moon: "Moon",
+      mountain: "Peaks",
+      star: "Star",
+      heart: "Heart",
+      shield: "Shield",
+      rocket: "Rocket",
+      castle: "Castle",
+      potion: "Potion",
+      compass: "Compass",
+      bow: "Bow",
+      axe: "Axe",
+      portal: "Portal",
+    },
     title: "Edit instance",
     name: "Name",
     icon: "Icon",

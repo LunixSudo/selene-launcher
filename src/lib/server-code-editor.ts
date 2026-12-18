@@ -1,15 +1,33 @@
 import {
+  autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+  completeAnyWord,
+  startCompletion,
+} from "@codemirror/autocomplete";
+import {
+  copyLineDown,
   defaultKeymap,
+  deleteLine,
   history,
   historyField,
   historyKeymap,
   indentWithTab,
+  moveLineDown,
+  moveLineUp,
   redo,
   redoDepth,
   undo,
   undoDepth,
 } from "@codemirror/commands";
-import { bracketMatching, foldGutter, foldKeymap, syntaxHighlighting } from "@codemirror/language";
+import {
+  bracketMatching,
+  foldAll,
+  foldGutter,
+  foldKeymap,
+  syntaxHighlighting,
+  unfoldAll,
+} from "@codemirror/language";
 import {
   closeSearchPanel,
   gotoLine,
@@ -17,6 +35,8 @@ import {
   openSearchPanel,
   searchKeymap,
   searchPanelOpen,
+  selectNextOccurrence,
+  selectSelectionMatches,
 } from "@codemirror/search";
 import { Compartment, countColumn, EditorState, type Extension } from "@codemirror/state";
 import {
@@ -26,6 +46,7 @@ import {
   highlightActiveLineGutter,
   keymap,
   lineNumbers,
+  tooltips,
 } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
 import { type EditorLanguage, loadEditorLanguage } from "#lib/editor-languages.ts";
@@ -48,8 +69,7 @@ export interface EditorTab {
   snapshot?: {
     value: string;
     history: unknown;
-    anchor: number;
-    head: number;
+    selection: EditorState["selection"];
     top: number;
     left: number;
   };
@@ -70,6 +90,7 @@ export function editorStatus(state: EditorState) {
   return {
     line: line.number,
     column: 1 + (offset > 4096 ? offset : countColumn(line.text, state.tabSize, offset)),
+    cursors: state.selection.ranges.length,
     canUndo: undoDepth(state) > 0,
     canRedo: redoDepth(state) > 0,
     searching: searchPanelOpen(state),
@@ -114,7 +135,7 @@ export function documentState(
   const saved = snapshot?.value === value ? snapshot : undefined;
   return EditorState.create({
     doc: value,
-    selection: saved && { anchor: saved.anchor, head: saved.head },
+    selection: saved?.selection,
     extensions: [
       history(),
       saved ? historyField.init(() => saved.history) : [],
@@ -157,6 +178,7 @@ export function createCodeEditor(
         return true;
       },
     },
+    ...closeBracketsKeymap,
     ...searchKeymap,
     ...historyKeymap,
     ...foldKeymap,
@@ -174,6 +196,11 @@ export function createCodeEditor(
         wrapping.of(options.wrap ? EditorView.lineWrapping : []),
         lineNumbers(),
         syntax.of(parser),
+        tooltips({ tooltipSpace: (view) => view.scrollDOM.getBoundingClientRect() }),
+        autocompletion({ activateOnTyping: false, maxRenderedOptions: 12, icons: false }),
+        EditorState.languageData.of((state) =>
+          state.readOnly ? [] : [{ autocomplete: completeAnyWord }],
+        ),
         syntaxHighlighting(classHighlighter),
         highlightActiveLineGutter(),
         highlightActiveLine(),
@@ -216,8 +243,13 @@ export function createCodeEditor(
       const language = options.language;
       const extension = await loadEditorLanguage(language);
       if (current !== generation) return;
+      const pairs = ["Text", "Properties", "INI", "MCFunction", "Markdown"].includes(language)
+        ? []
+        : closeBrackets();
       parser =
-        language === "Text" ? [] : [extension, foldGutter({ openText: "▾", closedText: "▸" })];
+        language === "Text"
+          ? []
+          : [extension, pairs, foldGutter({ openText: "▾", closedText: "▸" })];
       view.dispatch({ effects: syntax.reconfigure(parser) });
     } catch {
       if (current !== generation) return;
@@ -261,6 +293,53 @@ export function createCodeEditor(
     jump() {
       gotoLine(view);
     },
+    commands() {
+      const labels = options.words;
+      const list: {
+        value: string;
+        label: string;
+        shortcut: string;
+        run: (view: EditorView) => void;
+      }[] = [
+        { value: "find", label: labels.find, shortcut: "Ctrl+F", run: openSearchPanel },
+        { value: "jump", label: labels.jump, shortcut: "Ctrl+G", run: gotoLine },
+        { value: "wrap", label: labels.wrap, shortcut: "Alt+Z", run: actions.wrap },
+        { value: "next", label: labels.nextMatch, shortcut: "Ctrl+D", run: selectNextOccurrence },
+        {
+          value: "all",
+          label: labels.allMatches,
+          shortcut: "Ctrl+Shift+L",
+          run: selectSelectionMatches,
+        },
+      ];
+      if (!view.state.readOnly) {
+        list.splice(1, 0, {
+          value: "replace",
+          label: labels.replace,
+          shortcut: "Ctrl+H",
+          run: search.replace,
+        });
+        list.push(
+          { value: "suggest", label: labels.suggest, shortcut: "Ctrl+Space", run: startCompletion },
+          {
+            value: "duplicate",
+            label: labels.duplicate,
+            shortcut: "Alt+Shift+↓",
+            run: copyLineDown,
+          },
+          { value: "up", label: labels.moveUp, shortcut: "Alt+↑", run: moveLineUp },
+          { value: "down", label: labels.moveDown, shortcut: "Alt+↓", run: moveLineDown },
+          { value: "delete", label: labels.deleteLine, shortcut: "Ctrl+Shift+K", run: deleteLine },
+        );
+      }
+      if (options.language !== "Text") {
+        list.push(
+          { value: "fold", label: labels.foldAll, shortcut: "Ctrl+Alt+[", run: foldAll },
+          { value: "unfold", label: labels.unfoldAll, shortcut: "Ctrl+Alt+]", run: unfoldAll },
+        );
+      }
+      return list;
+    },
     find(toggle = false) {
       if (toggle && searchPanelOpen(view.state)) {
         closeSearchPanel(view);
@@ -270,12 +349,10 @@ export function createCodeEditor(
     destroy() {
       generation++;
       if (tab) {
-        const { anchor, head } = view.state.selection.main;
         tab.snapshot = {
           value: options.value,
           history: view.state.field(historyField),
-          anchor,
-          head,
+          selection: view.state.selection,
           top: view.scrollDOM.scrollTop,
           left: view.scrollDOM.scrollLeft,
         };

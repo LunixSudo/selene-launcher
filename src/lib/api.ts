@@ -465,6 +465,8 @@ export const api = {
   cancelLaunch: (id: string) => invoke<void>("cancel_launch", { id }),
   worlds: (instanceId: string) => invoke<World[]>("worlds", { instanceId }),
   worldBackups: (instanceId: string) => invoke<WorldBackup[]>("world_backups", { instanceId }),
+  deleteWorldBackup: (instanceId: string, backup: WorldBackup) =>
+    invoke<void>("delete_world_backup", { instanceId, backup }),
   restoreWorld: (instanceId: string, file: string) =>
     invoke<string>("restore_world", { instanceId, file }),
   renameWorld: (instanceId: string, folder: string, name: string) =>

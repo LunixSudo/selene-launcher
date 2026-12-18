@@ -2,6 +2,8 @@ import type { Messages } from "./index.svelte";
 
 export const es: Messages = {
   workbench: {
+    deleteBackup: "Eliminar copia",
+    trashBackup: "¿Mover «{name}» a la papelera? Se conservará el mundo actual.",
     readOnly: "Este archivo es de solo lectura.",
     openEditor: "Abrir en el editor",
     openWindow: "Abrir en otra ventana",
@@ -173,8 +175,7 @@ export const es: Messages = {
   },
   instance: {
     backdrop: "Fondo de la instancia",
-    backdropHint:
-      "Se muestra mientras esta instancia está abierta. La portada fluye despacio por toda la ventana.",
+    backdropHint: "Este fondo solo se usa en esta instancia.",
     back: "Instancias",
     content: "Complementos",
     catalog: "Catálogo",
@@ -296,6 +297,26 @@ export const es: Messages = {
     confirm: "Instalar ({count})",
   },
   edit: {
+    icons: {
+      cube: "Bloque",
+      sword: "Espada",
+      pickaxe: "Pico",
+      gem: "Cristal",
+      tree: "Abeto",
+      flame: "Llama",
+      moon: "Luna",
+      mountain: "Montañas",
+      star: "Estrella",
+      heart: "Corazón",
+      shield: "Escudo",
+      rocket: "Cohete",
+      castle: "Castillo",
+      potion: "Poción",
+      compass: "Brújula",
+      bow: "Arco",
+      axe: "Hacha",
+      portal: "Portal",
+    },
     title: "Editar instancia",
     name: "Nombre",
     icon: "Icono",

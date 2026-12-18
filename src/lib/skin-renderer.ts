@@ -7,13 +7,14 @@ import {
   WaveAnimation,
 } from "skinview3d";
 import type { SkinVariant } from "./api.ts";
-import { nextFrameTime } from "./frame-timing.ts";
+import { MAX_FPS, nextFrameTime } from "./frame-timing.ts";
 import type { SkinAnimation } from "./state/settings.svelte.ts";
 
-const FRAME_MS = 1000 / 30;
+const IDLE_MS = 1000 / 30;
+const INTERACTIVE_MS = 1000 / MAX_FPS;
 const BOUNCE_MS = 420;
 const DEFAULT_ZOOM = 0.8;
-const WING_ZOOM = 0.52;
+const FLIGHT_ZOOM_PER_ASPECT = 0.53;
 // Sample each pose once when the system requests reduced motion.
 const stillAt = { idle: 0, walk: 0.2, run: 0.1, fly: 3.5, wave: 0.5 };
 const poses = {
@@ -49,6 +50,8 @@ export class SkinRenderer {
   private frame: number | null = null;
   private previous: number | null = null;
   private next = 0;
+  private nextIdle = 0;
+  private turning = false;
   private bounceAt: number | null = null;
   private prepared = false;
   private playing = false;
@@ -79,7 +82,7 @@ export class SkinRenderer {
     viewer.renderer.outputColorSpace = "srgb-linear";
     viewer.controls.enableZoom = false;
     viewer.controls.enablePan = false;
-    viewer.controls.dampingFactor = 0.18;
+    viewer.controls.dampingFactor = 0.3;
     viewer.controls.addEventListener("change", this.rotate);
     viewer.playerWrapper.rotation.y = -0.45;
     canvas.addEventListener("webglcontextlost", this.suspend);
@@ -155,7 +158,8 @@ export class SkinRenderer {
     const aspect = this.width / this.height;
     let target = DEFAULT_ZOOM;
     if (this.poseName === "fly") {
-      target = (this.hasCape ? WING_ZOOM : DEFAULT_ZOOM) * Math.min(1, aspect);
+      // Framing must stay fixed while the pointer moves between cape previews.
+      target = Math.min(DEFAULT_ZOOM, aspect * FLIGHT_ZOOM_PER_ASPECT);
     } else if (this.poseName === "run" || this.poseName === "wave") {
       const withCape = this.poseName === "run" && this.hasCape;
       target = Math.min(DEFAULT_ZOOM, aspect * (withCape ? 0.8 : 1));
@@ -168,8 +172,7 @@ export class SkinRenderer {
     this.playing = enabled;
     if (enabled) this.request();
     else {
-      this.previous = null;
-      this.next = 0;
+      this.resetTiming();
       if (this.bounceAt !== null) this.bounce(1);
     }
   }
@@ -188,7 +191,8 @@ export class SkinRenderer {
   }
 
   private rotate = () => {
-    if (!this.playing) this.request();
+    if (this.playing) this.turning = true;
+    else this.request();
   };
 
   private suspend = () => {
@@ -198,10 +202,16 @@ export class SkinRenderer {
 
   private restore = () => {
     this.lost = false;
-    this.previous = null;
-    this.next = 0;
+    this.resetTiming();
     this.request();
   };
+
+  private resetTiming() {
+    this.previous = null;
+    this.next = 0;
+    this.nextIdle = 0;
+    this.turning = false;
+  }
 
   // Skin, pose, cape and size often arrive together. Paint them in a single frame.
   private request() {
@@ -214,16 +224,20 @@ export class SkinRenderer {
     this.frame = null;
     if (this.playing) {
       this.request();
-      const next = nextFrameTime(now, this.next, FRAME_MS);
+      // Dragging and the short settling motion shouldn't wait for the next idle pose.
+      const next = nextFrameTime(now, this.next, INTERACTIVE_MS);
       if (next === null) return;
+      const idle = nextFrameTime(now, this.nextIdle, IDLE_MS);
+      if (idle === null && !this.turning && this.bounceAt === null) return;
       this.next = next;
+      if (idle !== null) this.nextIdle = idle;
       const elapsed = Math.min(now - (this.previous ?? now), 100);
       this.previous = now;
       this.viewer.animation?.update(this.viewer.playerObject, elapsed / 1000);
       if (this.bounceAt !== null) {
         this.bounce(Math.min(1, Math.max(0, now - this.bounceAt) / BOUNCE_MS));
       }
-      this.viewer.controls.update();
+      if (this.turning) this.turning = this.viewer.controls.update();
     }
     this.viewer.render();
     this.onPaint?.();

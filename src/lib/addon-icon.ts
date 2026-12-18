@@ -17,6 +17,7 @@ interface Thumbnail {
 // Keep the first screen of recently opened folders ready for the next paint.
 const recent = new Map<string, Thumbnail | null>();
 const restoring = new Map<string, Promise<Thumbnail | undefined>>();
+const refreshing = new Map<string, Promise<Thumbnail | undefined>>();
 
 function remember(url: string, icon: Thumbnail | null) {
   recent.delete(url);
@@ -83,13 +84,29 @@ export async function restoreAddonIcon(url: string) {
   }
 }
 
-async function download(url: string, anonymous: boolean) {
+async function download(url: string, cache: Cache) {
   const image = new Image();
-  if (anonymous) image.crossOrigin = "anonymous";
+  image.crossOrigin = "anonymous";
   image.referrerPolicy = "no-referrer";
   image.src = url;
   await image.decode();
-  return image;
+  const src = thumbnail(image);
+  if (!src) return;
+  const icon = { src, savedAt: Date.now() };
+  remember(url, icon);
+  // A full disk cache must not delay or discard a thumbnail we can already display.
+  void save(cache, url, icon).catch(() => {});
+  return icon;
+}
+
+function refresh(url: string, cache: Cache) {
+  const pending = refreshing.get(url);
+  if (pending) return pending;
+  const task = download(url, cache)
+    .catch(() => undefined)
+    .finally(() => refreshing.delete(url));
+  refreshing.set(url, task);
+  return task;
 }
 
 function thumbnail(image: HTMLImageElement) {
@@ -143,24 +160,14 @@ export function addonIcon(url: string, online: boolean): Attachment<HTMLImageEle
       if (saved) display(saved);
       if (!online || (saved && fresh(saved))) return;
 
-      // Some image hosts allow display but not canvas access. Use the normal browser cache there.
       const cache = await storage;
       if (!active) return;
-      const image = await download(url, Boolean(cache)).catch(() =>
-        cache && !node.hasAttribute("src") ? download(url, false) : undefined,
-      );
+      const icon = cache && (await refresh(url, cache));
       if (!active) return;
-      if (!image) {
-        node.hidden = !node.hasAttribute("src");
-        return;
-      }
-      const src = image.crossOrigin && thumbnail(image);
-      if (src) {
-        const icon = { src, savedAt: Date.now() };
-        remember(url, icon);
+      if (icon) {
         display(icon);
-        if (cache) await save(cache, url, icon);
-      } else {
+      } else if (!saved) {
+        // Some hosts permit an ordinary image but not drawing it onto a canvas.
         node.hidden = false;
         node.src = url;
       }

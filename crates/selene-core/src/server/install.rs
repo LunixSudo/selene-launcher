@@ -9,10 +9,14 @@ use tokio::{fs, io::AsyncWriteExt, process::Command};
 
 use super::{Engine, Options, Server, bind_locally, invalid, validate_options};
 use crate::download::{self, Download};
+use crate::forge;
+use crate::loader::{self, Loader, LoaderVersion};
 use crate::manifest::{VersionEntry, VersionKind, VersionManifest};
 use crate::version::{JavaVersion, VersionInfo};
 use crate::{Error, Result, http, java};
 
+const PURPUR: &str = "https://api.purpurmc.org/v2/purpur";
+const QUILT: &str = "https://meta.quiltmc.org/v3/versions";
 const PAPER: &str = "https://fill.papermc.io/v3/projects/paper";
 const FABRIC: &str = "https://meta.fabricmc.net/v2/versions";
 
@@ -38,8 +42,29 @@ pub async fn versions(
             let project: PaperProject = http::get_json(client, PAPER).await?;
             Some(project.versions.into_values().flatten().collect())
         }
-        Engine::Fabric => {
-            let games: Vec<Release> = http::get_json(client, &format!("{FABRIC}/game")).await?;
+        Engine::Purpur => {
+            #[derive(Deserialize)]
+            struct Project {
+                versions: HashSet<String>,
+            }
+            Some(http::get_json::<Project>(client, PURPUR).await?.versions)
+        }
+        Engine::Forge | Engine::NeoForge => {
+            let loader = engine.loader().ok_or_else(|| invalid("invalidSettings"))?;
+            Some(
+                forge::server_versions(client, loader)
+                    .await?
+                    .into_iter()
+                    .collect(),
+            )
+        }
+        Engine::Fabric | Engine::Quilt => {
+            let base = if engine == Engine::Quilt {
+                QUILT
+            } else {
+                FABRIC
+            };
+            let games: Vec<Release> = http::get_json(client, &format!("{base}/game")).await?;
             Some(
                 games
                     .into_iter()
@@ -104,7 +129,7 @@ async fn paper(client: &Client, dir: &Path, version: &str) -> Result<(String, u3
         .checksums
         .get("sha256")
         .ok_or_else(|| invalid("noChecksum"))?;
-    download_sha256(
+    download_verified::<Sha256>(
         client,
         &artifact.url,
         digest,
@@ -116,7 +141,7 @@ async fn paper(client: &Client, dir: &Path, version: &str) -> Result<(String, u3
 }
 
 // Runs only in an unpublished staging folder. No partial jar becomes a runnable server.
-async fn download_sha256(
+async fn download_verified<D: Digest>(
     client: &Client,
     url: &str,
     expected: &str,
@@ -127,7 +152,7 @@ async fn download_sha256(
     let mut file = fs::File::create_new(path)
         .await
         .map_err(|e| Error::io(path, e))?;
-    let mut hash = Sha256::new();
+    let mut hash = D::new();
     let mut size = 0u64;
     while let Some(bytes) = response.chunk().await? {
         size += bytes.len() as u64;
@@ -150,32 +175,14 @@ async fn download_sha256(
     file.flush().await.map_err(|e| Error::io(path, e))
 }
 
-#[derive(Deserialize)]
-struct Loader {
-    loader: Release,
-}
-
-async fn fabric(client: &Client, dir: &Path, version: &str, java: &Path) -> Result<String> {
-    let loaders: Vec<Loader> =
-        http::get_json(client, &format!("{FABRIC}/loader/{version}")).await?;
-    let loader = loaders
-        .into_iter()
-        .find(|l| l.loader.stable)
-        .ok_or_else(|| invalid("noStableBuild"))?
-        .loader
-        .version;
-    let installers: Vec<Release> = http::get_json(client, &format!("{FABRIC}/installer")).await?;
-    let installer = installers
-        .into_iter()
-        .find(|r| r.stable)
-        .ok_or_else(|| invalid("noStableBuild"))?
-        .version;
-    if !installer.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
-        return Err(invalid("invalidDownload"));
-    }
-    let url = format!(
-        "https://maven.fabricmc.net/net/fabricmc/fabric-installer/{installer}/fabric-installer-{installer}.jar"
-    );
+async fn run_installer(
+    client: &Client,
+    dir: &Path,
+    java: &Path,
+    url: &str,
+    args: &[&str],
+    entry: &str,
+) -> Result<()> {
     let sha256 = client
         .get(format!("{url}.sha256"))
         .send()
@@ -183,29 +190,29 @@ async fn fabric(client: &Client, dir: &Path, version: &str, java: &Path) -> Resu
         .error_for_status()?
         .text()
         .await?;
-    let jar = dir.join("fabric-installer.jar");
-    download_sha256(client, &url, &sha256, 16 * 1024 * 1024, &jar).await?;
+    let jar = dir.join("selene-installer.jar");
+    download_verified::<Sha256>(client, url, &sha256, 32 * 1024 * 1024, &jar).await?;
     let mut cmd = Command::new(java);
     cmd.current_dir(dir)
-        .args([
-            "-Djava.awt.headless=true",
-            "-jar",
-            "fabric-installer.jar",
-            "server",
-            "-dir",
-            ".",
-            "-mcversion",
-            version,
-            "-loader",
-            &loader,
-            "-noprofile",
-        ])
+        .args(["-Djava.awt.headless=true", "-jar", "selene-installer.jar"])
+        .args(args)
         .stdin(Stdio::null())
         .kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
-    let output = cmd.output().await.map_err(|e| Error::io(java, e))?;
-    if !output.status.success() || !dir.join("fabric-server-launch.jar").is_file() {
+    let mut output = cmd.output().await.map_err(|e| Error::io(java, e))?;
+    // Both Forge installers verify the libraries already on disk before retrying.
+    if args == ["--installServer"]
+        && !output.status.success()
+        && [&output.stdout, &output.stderr].iter().any(|log| {
+            let text = String::from_utf8_lossy(log);
+            text.contains("SocketTimeoutException")
+                || text.contains("These libraries failed to download")
+        })
+    {
+        output = cmd.output().await.map_err(|e| Error::io(java, e))?;
+    }
+    if !output.status.success() || !dir.join(entry).is_file() {
         return Err(Error::LoaderInstaller(format!(
             "{}\n{}",
             String::from_utf8_lossy(&output.stderr),
@@ -213,7 +220,131 @@ async fn fabric(client: &Client, dir: &Path, version: &str, java: &Path) -> Resu
         )));
     }
     fs::remove_file(&jar).await.map_err(|e| Error::io(jar, e))?;
-    Ok(loader)
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct QuiltInstaller {
+    version: String,
+}
+
+async fn install_loader(
+    client: &Client,
+    dir: &Path,
+    cache: &Path,
+    engine: Engine,
+    game: &str,
+    java: &Path,
+) -> Result<String> {
+    let loader = engine.loader().ok_or_else(|| invalid("invalidSettings"))?;
+    let releases = loader::releases(client, loader, game, &cache.join("loaders")).await?;
+    let release = releases
+        .iter()
+        .find(|r| r.recommended && r.stable)
+        .or_else(|| releases.iter().find(|r| r.stable))
+        .ok_or_else(|| invalid("noStableBuild"))?;
+    let build = &release.version;
+    let entry = engine.entry_point(game, build)?;
+    match loader {
+        Loader::Fabric | Loader::Quilt => {
+            let (repo, group, version, args) = if loader == Loader::Fabric {
+                let releases: Vec<Release> =
+                    http::get_json(client, &format!("{FABRIC}/installer")).await?;
+                let version = releases.into_iter().find(|r| r.stable).map(|r| r.version);
+                (
+                    "https://maven.fabricmc.net/net",
+                    "fabricmc/fabric-installer",
+                    version,
+                    vec![
+                        "server",
+                        "-dir",
+                        ".",
+                        "-mcversion",
+                        game,
+                        "-loader",
+                        build,
+                        "-noprofile",
+                    ],
+                )
+            } else {
+                let releases: Vec<QuiltInstaller> =
+                    http::get_json(client, &format!("{QUILT}/installer")).await?;
+                let version = releases
+                    .into_iter()
+                    .map(|r| r.version)
+                    .filter(|s| !s.contains('-'))
+                    .max_by(|a, b| loader::compare_versions(a, b));
+                (
+                    "https://maven.quiltmc.org/repository/release/org",
+                    "quiltmc/quilt-installer",
+                    version,
+                    vec!["install", "server", game, build, "--install-dir=."],
+                )
+            };
+            let version = version.ok_or_else(|| invalid("noStableBuild"))?;
+            if !version.split('.').all(|v| v.parse::<u32>().is_ok()) {
+                return Err(invalid("invalidDownload"));
+            }
+            let name = group
+                .rsplit('/')
+                .next()
+                .ok_or_else(|| invalid("invalidDownload"))?;
+            let url = format!("{repo}/{group}/{version}/{name}-{version}.jar");
+            run_installer(client, dir, java, &url, &args, &entry).await?;
+        }
+        Loader::Forge | Loader::NeoForge => {
+            let url = forge::installer_url(
+                &LoaderVersion {
+                    loader,
+                    version: build.clone(),
+                },
+                game,
+            );
+            run_installer(client, dir, java, &url, &["--installServer"], &entry).await?;
+        }
+    }
+    Ok(build.clone())
+}
+
+#[derive(Deserialize)]
+struct PurpurBuild {
+    project: String,
+    version: String,
+    build: String,
+    result: String,
+    md5: String,
+}
+
+async fn purpur(client: &Client, dir: &Path, version: &str) -> Result<(String, u32)> {
+    let base = format!("{PURPUR}/{version}");
+    let info: PurpurBuild = http::get_json(client, &format!("{base}/latest")).await?;
+    if info.project != "purpur"
+        || info.version != version
+        || info.result != "SUCCESS"
+        || info.build.parse::<u32>().is_err()
+    {
+        return Err(invalid("noStableBuild"));
+    }
+    // Purpur publishes only an MD5 transfer checksum. Pin the build on the official HTTPS origin.
+    let url = format!("{base}/{}/download", info.build);
+    download_verified::<md5::Md5>(
+        client,
+        &url,
+        &info.md5,
+        192 * 1024 * 1024,
+        &dir.join("server.jar"),
+    )
+    .await?;
+    let minimum = if loader::compare_versions(version, "1.20.5").is_ge() {
+        21
+    } else if loader::compare_versions(version, "1.17").is_ge() {
+        17
+    } else if loader::compare_versions(version, "1.16.5").is_ge() {
+        16
+    } else {
+        11
+    };
+    Ok((info.build, minimum))
 }
 
 async fn java_for(
@@ -296,7 +427,7 @@ pub async fn create(
     Ok(server)
 }
 
-async fn prepare(
+pub(super) async fn prepare(
     client: &Client,
     dir: &Path,
     cache: &Path,
@@ -308,7 +439,9 @@ async fn prepare(
     let info = VersionInfo::fetch(client, entry, &cache.join("versions")).await?;
     let (mut build, minimum) = match engine {
         Engine::Paper => paper(client, dir, &entry.id).await?,
-        Engine::Vanilla | Engine::Fabric => {
+        Engine::Purpur => purpur(client, dir, &entry.id).await?,
+        Engine::Forge | Engine::NeoForge => (String::new(), 17),
+        Engine::Vanilla | Engine::Fabric | Engine::Quilt => {
             let jar = info
                 .downloads
                 .server
@@ -332,9 +465,17 @@ async fn prepare(
         minimum,
     )
     .await?;
-    if engine == Engine::Fabric {
-        stage("fabric");
-        build = fabric(client, dir, &entry.id, &java.console_executable()).await?;
+    if engine.loader().is_some() {
+        stage("loader");
+        build = install_loader(
+            client,
+            dir,
+            cache,
+            engine,
+            &entry.id,
+            &java.console_executable(),
+        )
+        .await?;
     }
     Ok((build, java.component))
 }
@@ -360,6 +501,45 @@ mod tests {
     #[ignore = "downloads a server and Java; requires SELENE_TEST_ACCEPT_EULA_1_21_4=yes"]
     async fn live_fabric_1_21_4() {
         check_installation(Engine::Fabric).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "Downloads server distributions and runs their installers without starting a world"]
+    async fn live_dedicated_installers() {
+        let client = http::client().unwrap();
+        let manifest = VersionManifest::fetch(&client).await.unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let entry = manifest.get("1.21.4").unwrap();
+        let mut failures = Vec::new();
+        for engine in [
+            Engine::Purpur,
+            Engine::Quilt,
+            Engine::Forge,
+            Engine::NeoForge,
+        ] {
+            let work = tempfile::tempdir().unwrap();
+            let result = async {
+                let games = versions(&client, &manifest, engine).await?;
+                assert!(games.contains(&entry.id), "{engine:?}");
+                prepare(&client, work.path(), cache.path(), entry, engine, |stage| {
+                    eprintln!("{engine:?}: {stage}");
+                })
+                .await
+            }
+            .await;
+            match result {
+                Ok((build, java)) => {
+                    let entry = engine.entry_point("1.21.4", &build).unwrap();
+                    assert!(work.path().join(entry).is_file());
+                    eprintln!("{engine:?} {build} {java} ready");
+                }
+                Err(error) => {
+                    eprintln!("{engine:?} {error}");
+                    failures.push(engine);
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
     }
 
     async fn check_installation(engine: Engine) {
@@ -403,18 +583,17 @@ mod tests {
                 .await
                 .unwrap();
             let list = crate::server::addons(&server, &dir).await.unwrap();
-            assert!(!list.is_empty());
-            crate::server::set_addon_enabled(&server, &dir, &list[0].name, false)
+            assert_ne!(list, Vec::<crate::server::Addon>::new());
+            crate::server::set_addon_enabled(&server, &dir, &list[0], false)
                 .await
                 .unwrap();
-            assert!(
-                crate::server::addons(&server, &dir)
-                    .await
-                    .unwrap()
-                    .iter()
-                    .any(|a| !a.enabled)
-            );
-            crate::server::set_addon_enabled(&server, &dir, &list[0].name, true)
+            let disabled = crate::server::addons(&server, &dir)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|a| a.name == list[0].name && !a.enabled)
+                .unwrap();
+            crate::server::set_addon_enabled(&server, &dir, &disabled, true)
                 .await
                 .unwrap();
             eprintln!("{engine:?}: installed and toggled {}", list[0].name);

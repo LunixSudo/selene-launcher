@@ -4,10 +4,16 @@ import { describeError } from "#lib/errors.ts";
 export function worldOptions(worlds: World[], reserved?: string) {
   const counts = new Map<string, number>();
   for (const { name } of worlds) counts.set(name, (counts.get(name) ?? 0) + 1);
-  return worlds.map(({ folder, name }) => ({
-    value: folder,
-    label: name === reserved || (counts.get(name) ?? 0) > 1 ? `${name} (${folder})` : name,
-  }));
+  const labels = worlds.map(({ folder, name }) =>
+    name === reserved || counts.get(name) !== 1 ? `${name} (${folder})` : name,
+  );
+  const taken = new Set(labels);
+  return worlds.map(({ folder, name }, index) => {
+    const label = labels[index];
+    if (label === name || folder === reserved || taken.has(folder)) return { value: folder, label };
+    const numbered = folder.startsWith(name) && /^ \(\d+\)$/.test(folder.slice(name.length));
+    return { value: folder, label: folder === name || numbered ? folder : label };
+  });
 }
 
 /** The list and the catalog share the same verified folder while browsing data packs. */

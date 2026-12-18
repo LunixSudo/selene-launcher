@@ -46,6 +46,14 @@ pub async fn server_files(
 }
 
 #[tauri::command]
+pub async fn server_file_index(
+    launcher: State<'_, Launcher>,
+    id: String,
+) -> CommandResult<workspace::FileIndex> {
+    access(&launcher, &id, false, |dir, _| workspace::file_index(dir)).await
+}
+
+#[tauri::command]
 pub async fn server_read_text(
     launcher: State<'_, Launcher>,
     id: String,
@@ -125,6 +133,44 @@ pub async fn server_reset_world(
         workspace::reset_world(dir, template.as_deref())
     })
     .await
+}
+
+#[tauri::command]
+pub async fn server_snapshots(
+    launcher: State<'_, Launcher>,
+    id: String,
+) -> CommandResult<Vec<workspace::Snapshot>> {
+    access(&launcher, &id, false, |dir, _| workspace::snapshots(dir)).await
+}
+
+#[tauri::command]
+pub async fn delete_server_snapshot(
+    launcher: State<'_, Launcher>,
+    id: String,
+    snapshot: String,
+) -> CommandResult<()> {
+    let _guard = launcher.servers.workspace_operation().await;
+    launcher.servers.idle(&id)?;
+    let root = local_servers::root(&launcher);
+    server::get(&root, &id).await?;
+    let dir = server::folder(&root, &id)?;
+    let path = tokio::task::spawn_blocking(move || workspace::snapshot_path(&dir, &snapshot))
+        .await
+        .map_err(std::io::Error::other)??;
+    crate::commands::saves::move_to_trash(path).await
+}
+
+#[tauri::command]
+pub async fn restore_server_snapshot(
+    launcher: State<'_, Launcher>,
+    id: String,
+    snapshot: String,
+) -> CommandResult<Server> {
+    let restored = access(&launcher, &id, true, move |dir, server| {
+        workspace::restore_snapshot(dir, server, &snapshot)
+    })
+    .await?;
+    Ok(restored)
 }
 
 #[tauri::command]

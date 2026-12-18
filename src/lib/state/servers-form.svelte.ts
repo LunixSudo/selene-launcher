@@ -1,6 +1,17 @@
 import { serverError } from "#lib/i18n/local-servers.ts";
-import { type Engine, engines, type LocalServer, local } from "#lib/local-servers.ts";
-import { installServer, rememberServer, serverLibrary } from "./server-library.svelte.ts";
+import {
+  type Engine,
+  engines,
+  type LocalServer,
+  local,
+  supportsPlugins,
+} from "#lib/local-servers.ts";
+import {
+  changeServer,
+  installServer,
+  rememberServer,
+  serverLibrary,
+} from "./server-library.svelte.ts";
 
 export const engineOptions = (Object.keys(engines) as Engine[]).map((value) => ({
   value,
@@ -13,11 +24,23 @@ const pendingSettings = new Map<string, symbol>();
 export class ServerForm {
   open = $state(false);
   editing = $state<string>();
+  changing = $state.raw<LocalServer>();
+  engine = $state<Engine>("vanilla");
+  version = $state("");
+  older = $state.raw<string[]>([]);
+  downgrade = $derived(this.older.includes(this.version));
+  replacesAddons = $derived(
+    this.changing &&
+      this.changing.engine !== "vanilla" &&
+      !(
+        supportsPlugins(this.engine) &&
+        supportsPlugins(this.changing.engine) &&
+        this.version === this.changing.version
+      ),
+  );
   saving = $state(false);
   error = $state("");
   name = $state("");
-  engine = $state<Engine>("vanilla");
-  version = $state("");
   versions = $state.raw<string[]>([]);
   versionsLoading = $state(false);
   versionError = $state("");
@@ -35,9 +58,15 @@ export class ServerForm {
   );
   versionOptions = $derived(this.versions.map((value) => ({ value, label: value })));
   canSubmit = $derived(
-    this.editing
-      ? !!this.name.trim()
-      : this.consent && this.versions.includes(this.version) && !serverLibrary.installing,
+    this.changing
+      ? !serverLibrary.installing &&
+          !this.versionsLoading &&
+          this.versions.includes(this.version) &&
+          (this.version !== this.changing.version || this.engine !== this.changing.engine) &&
+          (!this.downgrade || this.consent)
+      : this.editing
+        ? !!this.name.trim()
+        : this.consent && this.versions.includes(this.version) && !serverLibrary.installing,
   );
 
   private request = 0;
@@ -69,7 +98,24 @@ export class ServerForm {
       });
   }
 
+  change(server: LocalServer, engine: Engine = server.engine) {
+    if (serverLibrary.installing || this.saving) return;
+    this.changing = server;
+    this.editing = undefined;
+    this.version = server.version;
+    this.error = "";
+    this.open = true;
+    return this.loadVersions(engine);
+  }
+
+  chooseVersion(version: string) {
+    if (this.changing) this.consent = false;
+    this.version = version;
+  }
+
   show(server?: LocalServer) {
+    this.changing = undefined;
+    this.older = [];
     this.request++;
     this.readMemoryLimit();
     this.editing = server?.id;
@@ -88,15 +134,22 @@ export class ServerForm {
 
   async loadVersions(chosen: Engine) {
     const request = ++this.request;
+    const server = this.changing;
+    if (server) this.consent = false;
     this.engine = chosen;
     this.versions = [];
     this.versionsLoading = true;
     this.versionError = "";
     try {
-      const result = await local.versions(chosen);
+      const { versions: result, older } = server
+        ? await local.changeChoices(server.id, chosen)
+        : { versions: await local.versions(chosen), older: [] };
       if (request !== this.request || !this.open) return;
       this.versions = result;
-      if (!result.includes(this.version)) this.version = result[0] ?? "";
+      this.older = older;
+      if (!result.includes(this.version))
+        this.version =
+          server && result.includes(server.version) ? server.version : (result[0] ?? "");
     } catch (err) {
       if (request === this.request && this.open) this.versionError = serverError(err);
     } finally {
@@ -106,6 +159,13 @@ export class ServerForm {
 
   async submit() {
     if (!this.open || this.saving || !this.canSubmit) return;
+    if (this.changing) {
+      const server = this.changing;
+      const { engine, version, downgrade } = this;
+      this.open = false;
+      await changeServer(server, engine, version, downgrade);
+      return;
+    }
     const name = this.name.trim();
     if (!this.editing) {
       this.open = false;

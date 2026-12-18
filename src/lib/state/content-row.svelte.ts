@@ -1,13 +1,17 @@
 import type { InstalledFile } from "#lib/api.ts";
 import { PREVIEW_ROWS } from "./installed-content.svelte.ts";
 
-// The scroll-ahead margin covers at least one group.
+export const ROW_STEP = 58; // 56px row and its 2px gap
 const GROUP_SIZE = 8;
+// A full group would trigger the next batch during the folder transition on small screens.
+const PREFETCH_ROWS = 4;
 
-export function contentGroups(files: InstalledFile[]) {
+export function contentGroups(files: InstalledFile[], viewportHeight = Infinity) {
+  // The full window height also leaves room for scrolling past the first screen.
+  const first = Math.min(PREVIEW_ROWS, Math.max(GROUP_SIZE, Math.ceil(viewportHeight / ROW_STEP)));
   const groups: InstalledFile[][] = [];
   for (let i = 0; i < files.length; ) {
-    const end = i === 0 ? PREVIEW_ROWS : i + GROUP_SIZE;
+    const end = i === 0 ? first : i + GROUP_SIZE;
     groups.push(files.slice(i, end));
     i = end;
   }
@@ -43,7 +47,10 @@ export class ContentRows {
               if (entry.isIntersecting) this.pending.get(entry.target)?.();
             }
           },
-          { root: node.closest('[role="tabpanel"]'), rootMargin: "640px 0px" },
+          {
+            root: node.closest('[role="tabpanel"]'),
+            rootMargin: `${ROW_STEP * PREFETCH_ROWS}px 0px`,
+          },
         );
         const observer = this.observer;
         this.pending.set(node, () => {

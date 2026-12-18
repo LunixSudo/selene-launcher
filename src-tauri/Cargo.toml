@@ -9,6 +9,9 @@ repository.workspace = true
 homepage.workspace = true
 publish = false
 
+[features]
+local-preview = []
+
 [lib]
 name = "selene_launcher_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]

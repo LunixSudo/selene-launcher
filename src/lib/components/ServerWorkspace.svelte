@@ -1,20 +1,29 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { editorText } from "#lib/i18n/editor.ts";
-  import { t } from "#lib/i18n/index.svelte.ts";
+  import { locale, t } from "#lib/i18n/index.svelte.ts";
   import { serverText } from "#lib/i18n/local-servers.ts";
+  import { engines } from "#lib/local-servers.ts";
   import { parentFolder } from "#lib/server-files.ts";
   import { ServerWorkspace, type WorkspaceOptions } from "#lib/state/server-workspace.svelte.ts";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Dialog from "./Dialog.svelte";
   import EditorIcon, { fileIcon } from "./EditorIcon.svelte";
+  import EditorPicker from "./EditorPicker.svelte";
   import ServerCodeEditor from "./ServerCodeEditor.svelte";
   import ServerFileTree from "./ServerFileTree.svelte";
+  import TrashButton from "./TrashButton.svelte";
 
   let props: WorkspaceOptions = $props();
   const workspace = new ServerWorkspace(() => props);
-  const { session, drafts } = workspace;
+  const { session, drafts, picker } = workspace;
   const expanded = $derived(!!props.expanded);
+  const date = $derived(
+    new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeStyle: "medium" }),
+  );
+  $effect(() => {
+    if (props.worlds) void workspace.loadCopies();
+  });
   const file = $derived(workspace.file);
   const path = $derived(file?.path);
   const tab = $derived(path ? workspace.tabView(path) : undefined);
@@ -28,9 +37,43 @@
   }
 </script>
 
-<svelte:window onkeydown={workspace.shortcut} />
+<svelte:window onkeydown={workspace.shortcut} onkeydowncapture={workspace.quickOpen} />
+
+{#if picker.visible}
+  <EditorPicker
+    files
+    label={editorText().openFile}
+    choices={picker.choices}
+    select={workspace.openPicked}
+    dismiss={picker.close}
+    loading={picker.loading}
+    limited={picker.limited}
+    error={picker.error}
+    retry={picker.open}
+  />
+{/if}
+
+{#snippet quickOpen()}
+  <button
+    type="button"
+    class="action quick-open"
+    aria-label={editorText().openFile}
+    title={`${editorText().openFile} (Ctrl+P)`}
+    aria-keyshortcuts="Control+P"
+    disabled={busy}
+    onclick={picker.open}
+  >
+    <EditorIcon name="find" />
+    {#if expanded}
+      <kbd>Ctrl P</kbd>
+    {/if}
+  </button>
+{/snippet}
 
 {#snippet fileActions()}
+  {#if !expanded}
+    {@render quickOpen()}
+  {/if}
   <button
     type="button"
     class="action"
@@ -57,195 +100,289 @@
 {/snippet}
 
 <section class={["workspace", { panel: !expanded, expanded }]}>
-  {#if !expanded}
+  {#if props.worlds}
     <div class="heading">
-      <h2>{t("workbench.title")}</h2>
-      {@render fileActions()}
+      <h2>{serverText("worldPanel")}</h2>
+      <button
+        type="button"
+        class="pill-button"
+        disabled={busy || readonly}
+        onclick={() => workspace.exportZip()}
+      >
+        {t("workbench.exportZip")}
+      </button>
     </div>
-  {/if}
-  <div
-    class={[
-      "columns",
-      {
-        split: !expanded && (!!file || workspace.loadingFile),
-        hiddenTree: expanded && !workspace.showTree,
-      },
-    ]}
-  >
-    {#if !expanded || workspace.showTree}
-      <aside class="tree">
-        {#if expanded}
-          <div class="tree-heading">
-            <h2>{t("workbench.title")}</h2>
-            {@render fileActions()}
-          </div>
-        {:else if workspace.folder}
-          <div class="path">
-            <button
-              type="button"
-              class="action"
-              disabled={busy}
-              title={t("workbench.up")}
-              aria-label={t("workbench.up")}
-              onclick={() => (workspace.folder = parentFolder(workspace.folder))}
-            >
-              <EditorIcon name="up" />
-            </button>
-            <code title={workspace.folder}>/{workspace.folder}</code>
-          </div>
-        {/if}
-        <div class="branches">
-          <ServerFileTree {workspace} folder={expanded ? "" : workspace.folder} flat={!expanded} />
+    <p class="hint">{serverText("worldHint")}</p>
+    <div class="world-actions">
+      <button
+        type="button"
+        class="pill-button"
+        disabled={busy || readonly}
+        onclick={() => workspace.importZip(true)}
+      >
+        {t("workbench.restore")}
+      </button>
+      <button
+        type="button"
+        class="pill-button"
+        disabled={busy || readonly}
+        onclick={() => workspace.importZip(false)}
+      >
+        {t("workbench.importZip")}
+      </button>
+      <button
+        type="button"
+        class="pill-button reset"
+        disabled={busy || readonly}
+        onclick={() => workspace.resetWorld()}
+      >
+        {t("workbench.reset")}
+      </button>
+    </div>
+    <div class="heading history">
+      <h2>{t("workbench.backups")}</h2>
+      <button
+        type="button"
+        class="pill-button"
+        disabled={busy}
+        onclick={() => workspace.openBackups()}
+      >
+        {serverText("open")}
+      </button>
+    </div>
+    {#if workspace.copyError}
+      <p class="error" role="alert">{workspace.copyError}</p>
+      <button type="button" class="pill-button" onclick={() => workspace.loadCopies()}>
+        {t("account.retry")}
+      </button>
+    {:else if workspace.readingCopies}
+      <p class="hint" role="status">{serverText("loading")}</p>
+    {:else}
+      {#each workspace.copies as copy (copy.id)}
+        {@const name = `${engines[copy.engine]} ${copy.version} · ${date.format(copy.timestamp * 1000)}`}
+        <div class="world-actions snapshot">
+          <strong>{engines[copy.engine]} {copy.version}</strong>
+          <time title={copy.id}>{date.format(copy.timestamp * 1000)}</time>
+          <button
+            type="button"
+            class="pill-button"
+            disabled={busy || readonly}
+            onclick={() => workspace.selectCopy(copy)}
+          >
+            {serverText("restoreCopy")}
+          </button>
+          <TrashButton
+            label={`${t("workbench.deleteBackup")} · ${name}`}
+            disabled={busy || readonly}
+            onclick={() => workspace.askDeleteCopy(copy, name)}
+          />
         </div>
-      </aside>
+      {:else}
+        <p class="hint">{serverText("noCopies")}</p>
+      {/each}
     {/if}
-    {#if expanded || file || workspace.loadingFile}
-      <div class="editing-area">
-        {#if expanded}
-          <div class="tab-row">
-            <button
-              type="button"
-              class="action sidebar"
-              aria-expanded={workspace.showTree}
-              aria-label={t("workbench.title")}
-              title={`${t("workbench.title")} (Ctrl+B)`}
-              onclick={() => (workspace.showTree = !workspace.showTree)}
-            >
-              <EditorIcon name="tree" size={17} />
-            </button>
-            <nav class="file-tabs" aria-label={t("workbench.openFiles")}>
-              {#each session.tabs as item (item)}
-                {@const active = session.selected === item}
-                <div class={["file-tab", { active }]} {@attach active ? reveal : undefined}>
-                  <button
-                    type="button"
-                    class="select-tab"
-                    title={item}
-                    aria-current={active ? "page" : undefined}
-                    disabled={busy}
-                    onclick={() => workspace.openFile(item)}
-                  >
-                    <EditorIcon name={fileIcon(item)} size={15} />
-                    <span class="filename">{item.split("/").at(-1)}</span>
-                    {#if drafts.has(item)}
-                      <span class="dot"><span class="sr-only">{t("workbench.dirty")}</span></span>
-                    {/if}
-                  </button>
-                  <button
-                    type="button"
-                    class="action close-tab"
-                    aria-label={`${t("window.close")} ${item}`}
-                    title={t("window.close") + (active ? " (Ctrl+W)" : "")}
-                    disabled={busy || (readonly && drafts.has(item))}
-                    onclick={() => workspace.closeTab(item)}
-                  >
-                    <EditorIcon name="close" size={15} />
-                  </button>
-                </div>
-              {/each}
-            </nav>
-          </div>
-        {/if}
-
-        {#if file}
-          <div class="file-heading">
-            {#if workspace.dirty}
-              <span class="dot" title={t("workbench.dirty")}
-                ><span class="sr-only">{t("workbench.dirty")}</span></span
-              >
-            {/if}
-            <code title={file.path}>{file.path}</code>
-            {#if !expanded || !props.detached}
-              {@const open = t(expanded ? "workbench.openWindow" : "workbench.openEditor")}
-              <button
-                type="button"
-                class="action open"
-                aria-label={open}
-                title={open}
-                disabled={busy}
-                onclick={() => file && workspace.openEditor(file.path, expanded)}
-              >
-                <EditorIcon name={expanded ? "detach" : "editor"} />
-                <span>{open}</span>
-              </button>
-            {/if}
-            {#if workspace.dirty}
+  {:else}
+    {#if !expanded}
+      <div class="heading">
+        <h2>{t("workbench.title")}</h2>
+        {@render fileActions()}
+      </div>
+    {/if}
+    <div
+      class={[
+        "columns",
+        {
+          split: !expanded && (!!file || workspace.loadingFile),
+          hiddenTree: expanded && !workspace.showTree,
+        },
+      ]}
+    >
+      {#if !expanded || workspace.showTree}
+        <aside class="tree">
+          {#if expanded}
+            <div class="tree-heading">
+              <h2>{t("workbench.title")}</h2>
+              {@render fileActions()}
+            </div>
+          {:else if workspace.folder}
+            <div class="path">
               <button
                 type="button"
                 class="action"
-                disabled={busy || readonly}
-                aria-label={t("workbench.discard")}
-                title={t("workbench.discard")}
-                onclick={() => workspace.discard()}
+                disabled={busy}
+                title={t("workbench.up")}
+                aria-label={t("workbench.up")}
+                onclick={() => (workspace.folder = parentFolder(workspace.folder))}
               >
-                <EditorIcon name="discard" />
+                <EditorIcon name="up" />
               </button>
-            {/if}
-            <button
-              type="button"
-              class={["save", { saved }]}
-              aria-label={t("edit.save")}
-              title={`${t("edit.save")} (Ctrl+S)`}
-              disabled={!workspace.dirty || busy || readonly}
-              onclick={() => workspace.saveFile()}
-            >
-              <EditorIcon name={saved ? "saved" : "save"} size={15} />
-              <span>{t(saved ? "workbench.saved" : "edit.save")}</span>
-            </button>
-          </div>
-          {#key file.path}
-            <ServerCodeEditor
-              path={file.path}
-              value={file.text}
-              readonly={readonly || busy}
-              {tab}
-              {expanded}
-              eol={workspace.eol}
-              label={`${t("workbench.content")} — ${file.path}`}
-              onedit={(text) => workspace.edit(text)}
-              onsave={() => workspace.saveFile()}
+              <code title={workspace.folder}>/{workspace.folder}</code>
+            </div>
+          {/if}
+          <div class="branches">
+            <ServerFileTree
+              {workspace}
+              folder={expanded ? "" : workspace.folder}
+              flat={!expanded}
             />
-          {/key}
-        {:else if workspace.loadingFile}
-          <p class="empty-editor" role="status">{serverText("loading")}</p>
-        {:else if expanded}
-          <div class="empty-editor">
-            {#if workspace.error && session.selected}
+          </div>
+        </aside>
+      {/if}
+      {#if expanded || file || workspace.loadingFile}
+        <div class="editing-area">
+          {#if expanded}
+            <div class="tab-row">
               <button
                 type="button"
-                class="pill-button"
-                onclick={() => workspace.openFile(session.selected)}
+                class="action sidebar"
+                aria-expanded={workspace.showTree}
+                aria-label={t("workbench.title")}
+                title={`${t("workbench.title")} (Ctrl+B)`}
+                onclick={() => (workspace.showTree = !workspace.showTree)}
               >
-                {t("account.retry")}
+                <EditorIcon name="tree" size={17} />
               </button>
-            {:else}
-              <EditorIcon name="editor" size={30} />
-              {#if workspace.showTree}
-                <p>{t("workbench.pickFile")}</p>
-              {:else}
+              <nav class="file-tabs" aria-label={t("workbench.openFiles")}>
+                {#each session.tabs as item (item)}
+                  {@const active = session.selected === item}
+                  <div class={["file-tab", { active }]} {@attach active ? reveal : undefined}>
+                    <button
+                      type="button"
+                      class="select-tab"
+                      title={item}
+                      aria-current={active ? "page" : undefined}
+                      disabled={busy}
+                      onclick={() => workspace.openFile(item)}
+                    >
+                      <EditorIcon name={fileIcon(item)} size={15} />
+                      <span class="filename">{item.split("/").at(-1)}</span>
+                      {#if drafts.has(item)}
+                        <span class="dot"><span class="sr-only">{t("workbench.dirty")}</span></span>
+                      {/if}
+                    </button>
+                    <button
+                      type="button"
+                      class="action close-tab"
+                      aria-label={`${t("window.close")} ${item}`}
+                      title={t("window.close") + (active ? " (Ctrl+W)" : "")}
+                      disabled={busy || (readonly && drafts.has(item))}
+                      onclick={() => workspace.closeTab(item)}
+                    >
+                      <EditorIcon name="close" size={15} />
+                    </button>
+                  </div>
+                {/each}
+              </nav>
+              {@render quickOpen()}
+            </div>
+          {/if}
+
+          {#if file}
+            <div class="file-heading">
+              {#if workspace.dirty}
+                <span class="dot" title={t("workbench.dirty")}
+                  ><span class="sr-only">{t("workbench.dirty")}</span></span
+                >
+              {/if}
+              <code title={file.path}>
+                {#each file.path.split("/") as part, index (index)}
+                  {#if index}
+                    <EditorIcon name="chevron" size={12} />
+                  {/if}
+                  <span>{part}</span>
+                {/each}
+              </code>
+              {#if !expanded || !props.detached}
+                {@const open = t(expanded ? "workbench.openWindow" : "workbench.openEditor")}
                 <button
                   type="button"
-                  class="pill-button"
-                  onclick={() => (workspace.showTree = true)}
+                  class="action open"
+                  aria-label={open}
+                  title={open}
+                  disabled={busy}
+                  onclick={() => file && workspace.openEditor(file.path, expanded)}
                 >
-                  {t("workbench.title")}
+                  <EditorIcon name={expanded ? "detach" : "editor"} />
+                  <span>{open}</span>
+                </button>
+              {/if}
+              {#if workspace.dirty}
+                <button
+                  type="button"
+                  class="action"
+                  disabled={busy || readonly}
+                  aria-label={t("workbench.discard")}
+                  title={t("workbench.discard")}
+                  onclick={() => workspace.discard()}
+                >
+                  <EditorIcon name="discard" />
                 </button>
               {/if}
               <button
                 type="button"
-                class="action"
-                disabled={busy || readonly}
-                onclick={() => workspace.beginCreate()}
+                class={["save", { saved }]}
+                aria-label={t("edit.save")}
+                title={`${t("edit.save")} (Ctrl+S)`}
+                disabled={!workspace.dirty || busy || readonly}
+                onclick={() => workspace.saveFile()}
               >
-                <EditorIcon name="add" />{t("workbench.newFile")}
+                <EditorIcon name={saved ? "saved" : "save"} size={15} />
+                <span>{t(saved ? "workbench.saved" : "edit.save")}</span>
               </button>
-            {/if}
-          </div>
-        {/if}
-      </div>
-    {/if}
-  </div>
-
+            </div>
+            {#key file.path}
+              <ServerCodeEditor
+                path={file.path}
+                value={file.text}
+                readonly={readonly || busy}
+                {tab}
+                {expanded}
+                eol={workspace.eol}
+                label={`${t("workbench.content")} — ${file.path}`}
+                onedit={(text) => workspace.edit(text)}
+                onsave={() => workspace.saveFile()}
+              />
+            {/key}
+          {:else if workspace.loadingFile}
+            <p class="empty-editor" role="status">{serverText("loading")}</p>
+          {:else if expanded}
+            <div class="empty-editor">
+              {#if workspace.error && session.selected}
+                <button
+                  type="button"
+                  class="pill-button"
+                  onclick={() => workspace.openFile(session.selected)}
+                >
+                  {t("account.retry")}
+                </button>
+              {:else}
+                <EditorIcon name="editor" size={30} />
+                {#if workspace.showTree}
+                  <p>{t("workbench.pickFile")}</p>
+                {:else}
+                  <button
+                    type="button"
+                    class="pill-button"
+                    onclick={() => (workspace.showTree = true)}
+                  >
+                    {t("workbench.title")}
+                  </button>
+                {/if}
+                <button
+                  type="button"
+                  class="action"
+                  disabled={busy || readonly}
+                  onclick={() => workspace.beginCreate()}
+                >
+                  <EditorIcon name="add" />{t("workbench.newFile")}
+                </button>
+              {/if}
+            </div>
+          {/if}
+        </div>
+      {/if}
+    </div>
+  {/if}
   {#if props.running}
     <p class="hint">{t("workbench.stop")}</p>
   {/if}
@@ -259,29 +396,21 @@
     {busy ? serverText("busy") : workspace.status ? t(workspace.status) : ""}
   </p>
 
-  {#if !expanded}
-    <div class="archives">
-      <button type="button" disabled={busy || readonly} onclick={() => workspace.exportZip()}>
-        {t("workbench.exportZip")}
-      </button>
-      <button type="button" disabled={busy || readonly} onclick={() => workspace.importZip(false)}>
-        {t("workbench.importZip")}
-      </button>
-      <button type="button" disabled={busy || readonly} onclick={() => workspace.resetWorld()}>
-        {t("workbench.reset")}
-      </button>
-      <button type="button" disabled={busy || readonly} onclick={() => workspace.importZip(true)}>
-        {t("workbench.restore")}
-      </button>
-      <button type="button" disabled={busy} onclick={() => workspace.openBackups()}>
-        {t("workbench.backups")}
-      </button>
-    </div>
-    {#if drafts.size}
-      <p class="hint">{t("workbench.exportHint")}</p>
-    {/if}
+  {#if props.worlds && drafts.size}
+    <p class="hint">{t("workbench.exportHint")}</p>
   {/if}
 </section>
+
+{#if workspace.restoring}
+  {@const copy = workspace.restoring}
+  <ConfirmDialog
+    bind:open={workspace.restoreOpen}
+    title={serverText("restoreCopy")}
+    message={`${engines[copy.engine]} ${copy.version} · ${date.format(copy.timestamp * 1000)}. ${serverText("restoreAsk")}`}
+    confirmLabel={serverText("restoreCopy")}
+    onconfirm={() => workspace.restoreCopy()}
+  />
+{/if}
 
 <Dialog
   bind:open={workspace.creating}
@@ -327,6 +456,26 @@
 {/if}
 
 <style>
+  .world-actions {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .world-actions .reset {
+    color: var(--danger-text);
+    margin-inline-start: auto;
+  }
+  .history {
+    border-block-start: 1px solid var(--border);
+    margin-top: 4px;
+    padding-top: 14px;
+  }
+  .snapshot time {
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+    margin-inline-end: auto;
+  }
   .workspace {
     container: workspace / inline-size;
     grid-template-columns: minmax(0, 1fr);
@@ -338,8 +487,7 @@
   .tree-heading,
   .file-heading,
   .path,
-  .tab-row,
-  .archives {
+  .tab-row {
     display: flex;
     align-items: center;
     gap: 4px;
@@ -398,6 +546,16 @@
       monospace;
     color: var(--text-2);
   }
+  code span {
+    vertical-align: middle;
+  }
+  code span:last-child {
+    color: var(--text);
+  }
+  code :global(svg) {
+    margin-inline: 5px;
+    vertical-align: middle;
+  }
   .branches {
     min-height: 0;
     overflow: auto;
@@ -418,8 +576,7 @@
   .action,
   .save,
   .new,
-  .select-tab,
-  .archives button {
+  .select-tab {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -442,12 +599,6 @@
     color: var(--text);
     background: var(--field);
   }
-  .archives {
-    flex-wrap: wrap;
-    border-top: 1px solid var(--border);
-    padding-top: 9px;
-  }
-  .archives button,
   .new {
     padding: 5px 10px;
     background: var(--field);
@@ -456,7 +607,7 @@
   button:disabled {
     opacity: 0.55;
   }
-  .archives button:hover:enabled {
+  .new:hover:enabled {
     background: var(--surface-hover);
     color: var(--text);
   }
@@ -523,6 +674,13 @@
   }
   .tab-row {
     padding: 0 0 0 5px;
+  }
+  .quick-open kbd {
+    color: var(--text-2);
+    font: 650 11px var(--font-sans);
+  }
+  .tab-row .quick-open {
+    margin-inline-end: 6px;
   }
   .sidebar {
     color: var(--text-muted);
@@ -598,6 +756,9 @@
     }
   }
   @container editing (max-width: 340px) {
+    .quick-open kbd {
+      display: none;
+    }
     .save span {
       display: none;
     }
