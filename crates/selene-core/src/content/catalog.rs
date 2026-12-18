@@ -101,6 +101,69 @@ impl CatalogPage {
     }
 }
 
+pub async fn search_server_addons(
+    client: &reqwest::Client,
+    curseforge: Option<&curseforge::CurseForge>,
+    server: &crate::server::Server,
+    source: Source,
+    text: &str,
+    page: u32,
+) -> Result<CatalogPage> {
+    let target = server.addon_target()?;
+    let offset = offset(page)?;
+    let text = text.trim();
+    let sort = if text.is_empty() {
+        CatalogSort::Downloads
+    } else {
+        CatalogSort::Relevance
+    };
+    let kind = ContentKind::Mod;
+    match source {
+        Source::Modrinth => {
+            let results = modrinth::search_server(
+                client,
+                &SearchQuery {
+                    text,
+                    kind,
+                    target,
+                    categories: &[],
+                    sort,
+                    offset,
+                    limit: PAGE_SIZE,
+                },
+            )
+            .await?;
+            let section = if server.engine.plugins() {
+                "plugin"
+            } else {
+                "mod"
+            };
+            Ok(CatalogPage::modrinth(results, section, offset))
+        }
+        Source::Curseforge => {
+            let api =
+                curseforge.ok_or_else(|| Error::Server("curseforgeUnavailable".to_owned()))?;
+            let (class, loader) = server.curseforge_target()?;
+            let results = api
+                .search_server(
+                    &curseforge::SearchQuery {
+                        text,
+                        kind,
+                        game_version: &server.version,
+                        loader,
+                        categories: &[],
+                        sort,
+                        offset,
+                        limit: PAGE_SIZE,
+                    },
+                    class,
+                )
+                .await?;
+            Ok(CatalogPage::curseforge(results, offset))
+        }
+    }
+}
+
 impl Content<'_> {
     pub async fn search_catalog(
         &self,

@@ -1,10 +1,9 @@
 <script lang="ts">
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { tick } from "svelte";
-  import type { CatalogHit, CatalogSort, ContentKind, Instance, Source } from "#lib/api.ts";
+  import type { CatalogHit, CatalogSort, ContentKind, Instance } from "#lib/api.ts";
   import { categoryName } from "#lib/categories.ts";
   import { locale, t } from "#lib/i18n/index.svelte.ts";
-  import { nearEnd } from "#lib/near-end.ts";
   import { CatalogActions, IRIS } from "#lib/state/catalog-actions.svelte.ts";
   import {
     type CatalogPreviews,
@@ -12,7 +11,10 @@
     projectKey,
   } from "#lib/state/catalog-search.svelte.ts";
   import type { DataPackWorlds } from "#lib/state/data-pack-worlds.svelte.ts";
+  import CatalogPagination from "./CatalogPagination.svelte";
+  import CatalogPending from "./CatalogPending.svelte";
   import CatalogResult from "./CatalogResult.svelte";
+  import CatalogSearchBar from "./CatalogSearchBar.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import InstallPreviewDialog from "./InstallPreviewDialog.svelte";
   import ProjectDialog from "./ProjectDialog.svelte";
@@ -36,11 +38,6 @@
     oninstall: () => void;
   } = $props();
 
-  const SOURCE_NAMES: Record<Source, string> = { modrinth: "Modrinth", curseforge: "CurseForge" };
-  const SOURCES = (Object.keys(SOURCE_NAMES) as Source[]).map((value) => ({
-    value,
-    label: SOURCE_NAMES[value],
-  }));
   const SORTS: CatalogSort[] = ["relevance", "downloads", "newest", "updated"];
 
   const instanceId = $derived(instance.id);
@@ -104,22 +101,11 @@
   <WorldPicker {worlds} />
 {/if}
 
-<div class="search-bar">
-  <input
-    class="search"
-    type="search"
-    data-search
-    bind:value={search.query}
-    aria-label={t("catalog.search")}
-    placeholder={t("catalog.search")}
-  >
-  <Segmented
-    bind:value={search.source}
-    options={SOURCES}
-    name="catalog-source"
-    label={t("instance.source")}
-  />
-</div>
+<CatalogSearchBar
+  bind:query={search.query}
+  bind:source={search.source}
+  hint={t("catalog.search")}
+/>
 
 <div class="filters">
   <div class="filter" tabindex="-1" bind:this={categoryField}>
@@ -196,11 +182,7 @@
 {/if}
 
 {#if search.loading && search.hits.length === 0}
-  <div class="catalog-results catalog-pending" aria-hidden="true">
-    {#each [1, 2, 3] as row (row)}
-      <div class="placeholder"><span></span></div>
-    {/each}
-  </div>
+  <CatalogPending />
 {/if}
 
 {#key search.hits[0]}
@@ -237,15 +219,7 @@
   </ul>
 {/key}
 
-{#if search.hasMore && !search.error}
-  {#key search.hits.length}
-    <div class="more" {@attach nearEnd(() => void search.more())}>
-      {#if search.loading}
-        {t("instance.loadingMore")}
-      {/if}
-    </div>
-  {/key}
-{/if}
+<CatalogPagination {search} />
 
 {#if actions.removing}
   {@const hit = actions.removing}
@@ -278,13 +252,6 @@
 {/if}
 
 <style>
-  .search-bar {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 8px;
-  }
-
   .kinds {
     display: flex;
     margin-bottom: 10px;
@@ -320,63 +287,10 @@
     margin: 0;
   }
 
-  .search {
-    flex: 1;
-    min-width: 0;
-    height: 40px;
-    padding: 0 14px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--panel-bg);
-    color: var(--text);
-    font: inherit;
-  }
-
-  .search::placeholder {
-    color: var(--text-muted);
-  }
-
   .center {
     color: var(--text-muted);
     padding: 32px 0;
     text-align: center;
-  }
-
-  .catalog-pending {
-    animation: results-in 160ms 120ms var(--ease) backwards;
-  }
-
-  .placeholder {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    padding: 16px;
-  }
-
-  .placeholder::before,
-  .placeholder span,
-  .placeholder span::after {
-    content: "";
-    border-radius: 12px;
-    background: var(--field);
-  }
-
-  .placeholder::before {
-    width: 54px;
-    height: 54px;
-  }
-
-  .placeholder span {
-    width: min(30%, 14em);
-    height: 12px;
-    margin-bottom: 24px;
-  }
-
-  .placeholder span::after {
-    display: block;
-    width: 180%;
-    height: 9px;
-    transform: translateY(24px);
   }
 
   :global(:root[data-motion="on"]) .populated {
@@ -416,14 +330,6 @@
 
   .add.done:is(:hover, :focus-visible):enabled .remove-label {
     display: inline;
-  }
-
-  .more {
-    min-height: 32px;
-    padding-top: 12px;
-    color: var(--text-muted);
-    font-size: 13px;
-    text-align: center;
   }
 
   .error {

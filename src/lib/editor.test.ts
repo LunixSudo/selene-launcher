@@ -84,8 +84,7 @@ test("returning to a tab restores undo and selection unless its disk version cha
   state = state.update({ changes: { from: 1, insert: "\n\tx" }, selection: { anchor: 4 } }).state;
   const snapshot = {
     value: state.doc.toString(),
-    anchor: 4,
-    head: 4,
+    selection: state.selection,
     history: state.field(historyField),
     top: 0,
     left: 0,

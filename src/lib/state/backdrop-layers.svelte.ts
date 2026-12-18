@@ -1,10 +1,11 @@
 import { untrack } from "svelte";
+import type { sceneOf } from "#lib/appearance.ts";
 import type { Backdrop } from "./settings.svelte.ts";
 
 export interface BackdropLayer {
   kind: Backdrop | "cover";
   cover?: string | null;
-  scene?: { src: string; focus: string } | null;
+  scene?: ReturnType<typeof sceneOf>;
 }
 
 // Changing the key a second time mid-fade would discard the last opaque frame.

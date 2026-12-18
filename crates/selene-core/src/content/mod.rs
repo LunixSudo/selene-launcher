@@ -25,7 +25,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
 pub use crate::instance::PackSource as Source;
-pub use catalog::Search;
+pub use catalog::{Search, search_server_addons};
 pub use install::InstallRequest;
 pub use labels::ContentLabel;
 pub use modpacks::{PackDownload, PackVersion};

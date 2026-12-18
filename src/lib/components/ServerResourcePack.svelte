@@ -37,7 +37,7 @@
       <span>SHA-1</span>
       <input
         bind:value={pack.sha1}
-        pattern="[A-Fa-f0-9]{40}"
+        pattern={"[A-Fa-f0-9]{40}"}
         maxlength="40"
         spellcheck="false"
         disabled={!pack.url || pack.disabled}

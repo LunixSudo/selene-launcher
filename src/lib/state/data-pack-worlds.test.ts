@@ -29,6 +29,23 @@ test("identical names show the folder and only a listed folder can be selected",
   expect(picker.folder).toBe("two");
 });
 
+test("numbered save folders distinguish copies without repeating the world name", () => {
+  const saves = [world("Farm"), world("Farm (2)"), world("backup")];
+  expect(worldOptions(saves)).toEqual([
+    { value: "Farm", label: "Farm" },
+    { value: "Farm (2)", label: "Farm (2)" },
+    { value: "backup", label: "Farm (backup)" },
+  ]);
+  expect(worldOptions(saves, "Farm")[0].label).not.toBe("Farm");
+  expect(worldOptions(saves, "Farm (2)")[1].label).not.toBe("Farm (2)");
+  const other = { ...world("new"), name: "Farm (2)" };
+  const names = worldOptions([...saves, other]).map((option) => option.label);
+  expect(new Set(names).size).toBe(names.length);
+  const numeric = worldOptions([...saves, world("2")]);
+  expect(numeric[1].label).not.toBe(numeric[3].label);
+  expect(worldOptions([world("Farm (2)")])[0].label).toBe("Farm");
+});
+
 test("a failed refresh clears the destination and a retry preserves a valid choice", async () => {
   const picker = new DataPackWorlds("a");
   await picker.load();

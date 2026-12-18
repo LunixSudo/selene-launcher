@@ -2,6 +2,8 @@ import type { Messages } from "./index.svelte";
 
 export const uk: Messages = {
   workbench: {
+    deleteBackup: "Видалити копію",
+    trashBackup: "Перемістити «{name}» до кошика? Поточний світ залишиться.",
     readOnly: "Файл доступний лише для читання.",
     openEditor: "Відкрити в редакторі",
     openWindow: "В окремому вікні",
@@ -172,8 +174,7 @@ export const uk: Messages = {
   },
   instance: {
     backdrop: "Фон збірки",
-    backdropHint:
-      "Показується, поки відкрита ця збірка. Обкладинка повільно пливе по всьому вікну.",
+    backdropHint: "Це тло видно лише в цій збірці.",
     back: "Збірки",
     content: "Доповнення",
     catalog: "Каталог",
@@ -291,6 +292,26 @@ export const uk: Messages = {
     confirm: "Встановити ({count})",
   },
   edit: {
+    icons: {
+      cube: "Блок",
+      sword: "Меч",
+      pickaxe: "Кирка",
+      gem: "Кристал",
+      tree: "Ялина",
+      flame: "Полум’я",
+      moon: "Місяць",
+      mountain: "Гори",
+      star: "Зірка",
+      heart: "Серце",
+      shield: "Щит",
+      rocket: "Ракета",
+      castle: "Замок",
+      potion: "Зілля",
+      compass: "Компас",
+      bow: "Лук",
+      axe: "Сокира",
+      portal: "Портал",
+    },
     title: "Змінити збірку",
     name: "Назва",
     icon: "Значок",

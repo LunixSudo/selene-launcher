@@ -168,6 +168,53 @@ test("switching poses reuses the loaded cape and hidden windows stop drawing", (
   renderer.dispose();
 });
 
+test.each([60, 120, 240])("rotation follows a %i Hz screen up to 120 fps, then rests", (hz) => {
+  const renderer = new SkinRenderer(canvasStub(), 260, 340);
+  const rotate = viewer.controls.addEventListener.mock.calls.find(
+    ([event]) => event === "change",
+  )?.[1];
+  viewer.controls.update.mockReturnValue(false);
+  renderer.skin(texture, "classic", vi.fn());
+  renderer.play(true);
+  tick(0);
+  viewer.render.mockClear();
+  for (let i = 1; i <= hz; i++) {
+    rotate();
+    rotate();
+    tick((i * 1000) / hz);
+  }
+  expect(viewer.render).toHaveBeenCalledTimes(Math.min(hz, 120));
+  viewer.render.mockClear();
+  for (let i = 1; i <= hz; i++) tick(1000 + (i * 1000) / hz);
+  expect(viewer.render).toHaveBeenCalledTimes(30);
+  renderer.dispose();
+});
+
+test("damping keeps the faster cadence until the last turn and never runs in still mode", () => {
+  const renderer = new SkinRenderer(canvasStub(), 260, 340);
+  const change = viewer.controls.addEventListener.mock.calls.find(
+    ([event]) => event === "change",
+  )?.[1];
+  viewer.controls.update.mockReturnValueOnce(true).mockReturnValueOnce(false);
+  renderer.skin(texture, "slim", vi.fn());
+  renderer.play(true);
+  tick(0);
+  change();
+  tick(9);
+  tick(17);
+  tick(26);
+  expect(viewer.render).toHaveBeenCalledTimes(3);
+  renderer.play(false);
+  renderer.pose("idle", true);
+  change();
+  change();
+  tick(40);
+  expect(viewer.render).toHaveBeenCalledTimes(4);
+  expect(viewer.controls.update).toHaveBeenCalledTimes(2);
+  expect(frames.size).toBe(0);
+  renderer.dispose();
+});
+
 test("flight fits extended wings in a narrow preview and keeps a distinct pose without motion", () => {
   const renderer = new SkinRenderer(canvasStub(), 222, 360);
   renderer.skin(texture, "classic", vi.fn());
@@ -179,12 +226,16 @@ test("flight fits extended wings in a narrow preview and keeps a distinct pose w
   const narrowZoom = viewer.setZoom.mock.lastCall?.[0];
   expect(narrowZoom).toBeGreaterThan(0);
   expect(narrowZoom).toBeLessThan(0.5);
-  renderer.resize(260, 185);
+  renderer.cape(null);
+  expect(viewer.setZoom).toHaveBeenLastCalledWith(narrowZoom);
+  renderer.cape(texture);
+  expect(viewer.setZoom).toHaveBeenLastCalledWith(narrowZoom);
+  renderer.resize(320, 185);
   const wideZoom = viewer.setZoom.mock.lastCall?.[0];
   expect(wideZoom).toBeGreaterThan(narrowZoom);
-  expect(wideZoom).toBeLessThan(0.8);
+  expect(wideZoom).toBe(0.8);
   renderer.cape(null);
-  expect(viewer.setZoom).toHaveBeenLastCalledWith(0.8);
+  expect(viewer.setZoom).toHaveBeenLastCalledWith(wideZoom);
   renderer.cape(texture);
   renderer.pose("walk", true);
   expect(viewer.setZoom).toHaveBeenLastCalledWith(0.8);

@@ -2,6 +2,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use selene_core::content::{self, CatalogPage, Source};
 use selene_core::server::{self, Addon, Engine, Options, Server};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -249,6 +250,45 @@ pub async fn configure_local_server(
 }
 
 #[tauri::command]
+pub async fn server_change_choices(
+    launcher: State<'_, Launcher>,
+    id: String,
+    engine: Engine,
+) -> CommandResult<server::Choices> {
+    let server = server::get(&root(&launcher), &id).await?;
+    Ok(server::choices(
+        &launcher.client,
+        launcher.manifest().await?,
+        &server,
+        engine,
+    )
+    .await?)
+}
+
+#[tauri::command]
+pub async fn change_local_server(
+    app: AppHandle,
+    launcher: State<'_, Launcher>,
+    target: server::Change,
+) -> CommandResult<Server> {
+    let _guard = launcher.servers.edit()?;
+    launcher.servers.idle(&target.id)?;
+    let changed = server::change(
+        &launcher.client,
+        &root(&launcher),
+        &cache(&launcher),
+        launcher.manifest().await?,
+        target,
+        |stage| {
+            let _ = app.emit("local-server-install-stage", stage);
+        },
+    )
+    .await?;
+    launcher.servers.sessions().remove(&changed.id);
+    Ok(changed)
+}
+
+#[tauri::command]
 pub async fn create_local_server(
     app: AppHandle,
     launcher: State<'_, Launcher>,
@@ -434,28 +474,113 @@ pub async fn local_server_addons(
 }
 
 #[tauri::command]
-pub async fn install_server_addon(
+pub async fn inspect_server_addons(
     launcher: State<'_, Launcher>,
     id: String,
-    project: String,
+    files: Vec<Addon>,
+) -> CommandResult<server::Report> {
+    let server = server::get(&root(&launcher), &id).await?;
+    let content = launcher.content();
+    Ok(server::inspect_addons(content.client, content.curseforge, &server, &files).await?)
+}
+
+#[tauri::command]
+pub async fn update_server_addon(
+    launcher: State<'_, Launcher>,
+    id: String,
+    update: server::Update,
+) -> CommandResult<String> {
+    let _guard = launcher.servers.edit()?;
+    launcher.servers.idle(&id)?;
+    let root = root(&launcher);
+    let server = server::get(&root, &id).await?;
+    let content = launcher.content();
+    Ok(server::update_addon(
+        content.client,
+        content.curseforge,
+        &server,
+        &server::folder(&root, &id)?,
+        &update,
+    )
+    .await?)
+}
+
+#[tauri::command]
+pub async fn remove_server_addon(
+    launcher: State<'_, Launcher>,
+    id: String,
+    file: Addon,
 ) -> CommandResult<()> {
     let _guard = launcher.servers.edit()?;
     launcher.servers.idle(&id)?;
     let root = root(&launcher);
-    Ok(server::install_addon(
-        &launcher.client,
+    Ok(server::remove_addon(
         &server::get(&root, &id).await?,
         &server::folder(&root, &id)?,
-        &project,
+        &file,
     )
     .await?)
+}
+
+#[tauri::command]
+pub async fn search_server_addons(
+    launcher: State<'_, Launcher>,
+    id: String,
+    source: Source,
+    query: String,
+    page: u32,
+    preview: Option<Engine>,
+) -> CommandResult<CatalogPage> {
+    let mut server = server::get(&root(&launcher), &id).await?;
+    // A Vanilla server can browse a different engine. Installs always reload the real one.
+    if server.engine == Engine::Vanilla {
+        server.engine = preview.unwrap_or(Engine::Vanilla);
+    }
+    let content = launcher.content();
+    Ok(content::search_server_addons(
+        content.client,
+        content.curseforge,
+        &server,
+        source,
+        &query,
+        page,
+    )
+    .await?)
+}
+
+#[tauri::command]
+pub async fn install_server_addon(
+    launcher: State<'_, Launcher>,
+    id: String,
+    project: String,
+    source: Option<Source>,
+) -> CommandResult<String> {
+    let _guard = launcher.servers.edit()?;
+    launcher.servers.idle(&id)?;
+    let root = root(&launcher);
+    let server = server::get(&root, &id).await?;
+    let dir = server::folder(&root, &id)?;
+    let content = launcher.content();
+    Ok(match source.unwrap_or(Source::Modrinth) {
+        Source::Modrinth => server::install_addon(content.client, &server, &dir, &project).await?,
+        Source::Curseforge => {
+            server::install_curseforge_addon(
+                content.client,
+                content.curseforge,
+                &server,
+                &dir,
+                &project,
+            )
+            .await?
+        }
+    })
 }
 
 #[tauri::command]
 pub async fn enable_server_addon(
     launcher: State<'_, Launcher>,
     id: String,
-    name: String,
+    file: server::Addon,
     enabled: bool,
 ) -> CommandResult<()> {
     let _guard = launcher.servers.edit()?;
@@ -464,7 +589,7 @@ pub async fn enable_server_addon(
     Ok(server::set_addon_enabled(
         &server::get(&root, &id).await?,
         &server::folder(&root, &id)?,
-        &name,
+        &file,
         enabled,
     )
     .await?)

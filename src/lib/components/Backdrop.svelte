@@ -52,7 +52,9 @@
           {@attach mountCanvas}
         ></canvas>
       {:else if kind === "cover" && scene}
-        <img class="scene" src={scene.src} style:object-position={scene.focus} alt="">
+        <div class="landscape" style:--sky={scene.sky}>
+          <img class="scene" src={scene.src} alt="">
+        </div>
       {:else if kind === "cover" && cover}
         <span class="gradient" style:background-image={cover}></span>
       {/if}
@@ -92,27 +94,47 @@
     filter: var(--tint, none);
   }
 
-  .gradient,
-  .scene {
+  .gradient {
     position: absolute;
     top: 0;
     left: 0;
-    animation: drift 90s ease-in-out infinite alternate var(--loop-state);
-  }
-
-  .gradient {
     width: 130%;
     height: 130%;
     opacity: 0.3;
-    animation-duration: 24s;
+    animation: drift 24s ease-in-out infinite alternate var(--loop-state);
+  }
+
+  .landscape {
+    position: absolute;
+    inset: 0;
+    /* Shade the header here so switching folders doesn't repaint a full-window overlay. */
+    background: linear-gradient(
+      color-mix(in srgb, var(--sky) 4%, var(--background)),
+      color-mix(in srgb, var(--sky) 8%, var(--background)) 180px,
+      color-mix(in srgb, var(--sky) 30%, var(--background)) 78%,
+      var(--background)
+    );
   }
 
   .scene {
-    min-width: 100%;
-    height: 100%;
-    object-fit: cover;
+    position: absolute;
+    bottom: 0;
+    width: 100%;
+    height: auto;
     image-rendering: pixelated;
-    opacity: 0.19;
+    mask-image: linear-gradient(transparent, #0005 32%, #0007 60%, black 90%);
+    /* Keep bright features below the toolbar on short and wide windows. */
+    mask-size: 100% min(100%, 100vh - 340px);
+    mask-position: bottom;
+    mask-repeat: no-repeat;
+    opacity: 0.62;
+    animation: dusk 22s ease-in-out infinite alternate var(--loop-state);
+  }
+
+  @keyframes dusk {
+    to {
+      opacity: 0.5;
+    }
   }
 
   .backdrop:is(.still, :global([inert])) :is(.scene, .gradient) {

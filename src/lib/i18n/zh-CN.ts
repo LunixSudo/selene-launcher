@@ -2,6 +2,8 @@ import type { Messages } from "./index.svelte";
 
 export const zhCN: Messages = {
   workbench: {
+    deleteBackup: "删除备份",
+    trashBackup: "将“{name}”移到回收站？当前世界会保留。",
     readOnly: "此文件为只读。",
     openEditor: "在编辑器中打开",
     openWindow: "在独立窗口中打开",
@@ -162,7 +164,7 @@ export const zhCN: Messages = {
   },
   instance: {
     backdrop: "实例背景",
-    backdropHint: "打开此实例时显示。封面会在整个窗口中缓缓流动。",
+    backdropHint: "此背景仅在当前实例中显示。",
     back: "实例",
     content: "附加内容",
     catalog: "资源库",
@@ -274,6 +276,26 @@ export const zhCN: Messages = {
     confirm: "安装（{count}）",
   },
   edit: {
+    icons: {
+      cube: "方块",
+      sword: "剑",
+      pickaxe: "镐",
+      gem: "水晶",
+      tree: "云杉",
+      flame: "火焰",
+      moon: "月亮",
+      mountain: "山峰",
+      star: "星星",
+      heart: "爱心",
+      shield: "盾牌",
+      rocket: "火箭",
+      castle: "城堡",
+      potion: "药水",
+      compass: "指南针",
+      bow: "弓",
+      axe: "斧头",
+      portal: "传送门",
+    },
     title: "编辑实例",
     name: "名称",
     icon: "图标",

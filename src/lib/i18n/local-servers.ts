@@ -2,6 +2,34 @@ import { type Locale, locale } from "#lib/i18n/index.svelte.ts";
 
 const messages = {
   en: {
+    pluginCatalog: "Plugin catalog",
+    modCatalog: "Mod catalog",
+    findPlugin: "Find plugins",
+    findMod: "Find mods",
+    installId: "Install by Modrinth ID",
+    stopToInstall: "Stop the server to install add-ons.",
+    cleanWorld:
+      "Start a new world with default settings. The current server will only be available in backups.",
+    olderVersion: "This Minecraft version is older. Opening your world in it could corrupt it.",
+    backupStage: "Saving server files…",
+    findInstalled: "Search installed add-ons",
+    checkFailed: "Could not check for updates",
+    changeEngine: "Change software and version",
+    engineHint:
+      "Selene keeps the world and saves a full backup before switching. Downgrades require a backup.",
+    keepAddons:
+      "Reinstall compatible add-ons before starting. The old JARs stay in the backup. Modded blocks may be lost without their mods.",
+    loaderStage: "Installing the loader…",
+    worldPanel: "World & backups",
+    worldHint:
+      "Reset starts a fresh world, Nether and End. Server settings and add-ons stay in place.",
+    restoreCopy: "Restore server",
+    restoreAsk:
+      "Replace the world, server software, add-ons and settings? Selene will first back up the current server.",
+    noCopies: "Backups will appear after a reset, import or software change.",
+    copyAddress: "Copy address",
+    removeHint: "Only the JAR moves to backups. Configuration files stay on the server.",
+    vanillaHint: "Browse add-ons now. To install, change the software on this server.",
     deleteServer: "Delete server",
     trashHint:
       "The server folder, including its worlds and settings, moves to the Recycle Bin. Unsaved edits are discarded.",
@@ -42,6 +70,35 @@ const messages = {
     loading: "Loading…",
   },
   ru: {
+    pluginCatalog: "Каталог плагинов",
+    modCatalog: "Каталог модов",
+    findPlugin: "Найти плагин",
+    findMod: "Найти мод",
+    installId: "Установить по ID Modrinth",
+    stopToInstall: "Остановите сервер, чтобы установить дополнения.",
+    cleanWorld:
+      "Начать с чистого мира и стандартных настроек. Текущий сервер останется только в резервной копии.",
+    olderVersion: "Эта версия Minecraft старше текущей. Открывать в ней мир небезопасно.",
+    backupStage: "Сохранение файлов сервера…",
+    findInstalled: "Поиск по установленным",
+    checkFailed: "Не удалось проверить обновления",
+    changeEngine: "Сменить ядро и версию",
+    engineHint:
+      "Мир сохранится. Перед сменой Selene сделает полную копию. Вернуться на более раннюю версию можно из копии.",
+    keepAddons:
+      "До запуска установи совместимые дополнения. Старые JAR останутся в копии. Без модов их блоки могут исчезнуть из мира.",
+    loaderStage: "Установка загрузчика…",
+    worldPanel: "Мир и копии",
+    worldHint:
+      "Сброс создаст новый мир, Нижний мир и Энд при следующем запуске. Настройки сервера и дополнения сохранятся.",
+    restoreCopy: "Вернуть сервер из копии",
+    restoreAsk:
+      "Заменить мир, ядро, дополнения и настройки файлами из этой копии? Текущее состояние сервера сохранится отдельно.",
+    noCopies: "Здесь появятся копии после сброса, импорта или смены ядра.",
+    copyAddress: "Скопировать адрес",
+    removeHint:
+      "Только этот JAR переместится в резервные копии. Настройки дополнения останутся на сервере.",
+    vanillaHint: "Каталог доступен для просмотра. Для установки смени ядро этого сервера.",
     deleteServer: "Удалить сервер",
     trashHint:
       "Папка сервера вместе с мирами и настройками переместится в корзину. Несохранённые правки будут потеряны.",
@@ -82,6 +139,34 @@ const messages = {
     loading: "Загрузка…",
   },
   de: {
+    pluginCatalog: "Plugin-Katalog",
+    modCatalog: "Mod-Katalog",
+    findPlugin: "Plugins suchen",
+    findMod: "Mods suchen",
+    installId: "Mit Modrinth-ID installieren",
+    stopToInstall: "Stoppe den Server, um Erweiterungen zu installieren.",
+    cleanWorld:
+      "Mit neuer Welt und Standardeinstellungen beginnen. Der bisherige Server bleibt nur in der Sicherung.",
+    olderVersion: "Diese Minecraft-Version ist älter und kann die Welt beschädigen.",
+    backupStage: "Serverdateien werden gesichert…",
+    findInstalled: "Installierte durchsuchen",
+    checkFailed: "Suche nach Updates fehlgeschlagen",
+    changeEngine: "Software und Version ändern",
+    engineHint:
+      "Die Welt bleibt erhalten. Selene sichert den Server vorher. Ältere Versionen lassen sich per Sicherung wiederherstellen.",
+    keepAddons:
+      "Passende Erweiterungen vor dem Start neu installieren. Alte JARs bleiben in der Sicherung. Ohne Mods können Blöcke verloren gehen.",
+    loaderStage: "Loader wird installiert…",
+    worldPanel: "Welt und Sicherungen",
+    worldHint:
+      "Beim Zurücksetzen werden Welt, Nether und Ende neu erzeugt. Einstellungen und Erweiterungen bleiben erhalten.",
+    restoreCopy: "Server wiederherstellen",
+    restoreAsk:
+      "Welt, Software, Erweiterungen und Einstellungen ersetzen? Der aktuelle Server wird vorher gesichert.",
+    noCopies: "Nach dem Zurücksetzen, Import oder Softwarewechsel erscheinen hier Sicherungen.",
+    copyAddress: "Adresse kopieren",
+    removeHint: "Nur die JAR-Datei wird gesichert. Die Konfiguration bleibt auf dem Server.",
+    vanillaHint: "Durchsuche den Katalog. Zum Installieren wechsle die Serversoftware.",
     deleteServer: "Server löschen",
     trashHint:
       "Der Serverordner mit Welten und Einstellungen wird in den Papierkorb verschoben. Ungespeicherte Änderungen gehen verloren.",
@@ -122,6 +207,34 @@ const messages = {
     loading: "Lädt…",
   },
   uk: {
+    pluginCatalog: "Каталог плагінів",
+    modCatalog: "Каталог модів",
+    findPlugin: "Знайти плагін",
+    findMod: "Знайти мод",
+    installId: "Встановити за ID Modrinth",
+    stopToInstall: "Зупиніть сервер, щоб встановити доповнення.",
+    cleanWorld:
+      "Почати з чистого світу й типових налаштувань. Поточний сервер залишиться лише в копії.",
+    olderVersion: "Ця версія Minecraft старіша. Вона може пошкодити світ.",
+    backupStage: "Збереження файлів сервера…",
+    findInstalled: "Пошук серед встановлених",
+    checkFailed: "Не вдалося перевірити оновлення",
+    changeEngine: "Змінити ядро й версію",
+    engineHint:
+      "Світ збережеться. Selene створить повну копію. Попередню версію можна відновити з копії.",
+    keepAddons:
+      "До запуску встанови сумісні доповнення. Старі JAR залишаться в копії. Без модів їхні блоки можуть зникнути.",
+    loaderStage: "Встановлення завантажувача…",
+    worldPanel: "Світ і копії",
+    worldHint:
+      "Після скидання буде створено новий світ, Незер і Енд. Налаштування й доповнення залишаться.",
+    restoreCopy: "Відновити сервер",
+    restoreAsk:
+      "Замінити світ, ядро, доповнення та налаштування? Поточний сервер буде збережено окремо.",
+    noCopies: "Копії з’являться після скидання, імпорту або зміни ядра.",
+    copyAddress: "Скопіювати адресу",
+    removeHint: "Лише цей JAR буде перенесено в копії. Налаштування залишаться на сервері.",
+    vanillaHint: "Каталог можна переглядати. Для встановлення зміни ядро сервера.",
     deleteServer: "Видалити сервер",
     trashHint:
       "Тека сервера зі світами й налаштуваннями переміститься до кошика. Незбережені зміни буде втрачено.",
@@ -162,6 +275,34 @@ const messages = {
     loading: "Завантаження…",
   },
   es: {
+    pluginCatalog: "Catálogo de plugins",
+    modCatalog: "Catálogo de mods",
+    findPlugin: "Buscar plugins",
+    findMod: "Buscar mods",
+    installId: "Instalar por ID de Modrinth",
+    stopToInstall: "Detén el servidor para instalar complementos.",
+    cleanWorld:
+      "Empezar con un mundo nuevo y ajustes predeterminados. El servidor actual quedará solo en la copia.",
+    olderVersion: "Esta versión anterior de Minecraft puede dañar el mundo.",
+    backupStage: "Guardando archivos…",
+    findInstalled: "Buscar instalados",
+    checkFailed: "No se pudieron comprobar las actualizaciones",
+    changeEngine: "Cambiar software y versión",
+    engineHint:
+      "Se conserva el mundo y se crea una copia completa. Para volver a una versión anterior, restaura una copia.",
+    keepAddons:
+      "Instala complementos compatibles antes de iniciar. Los JAR se guardarán en la copia. Sin los mods se pueden perder sus bloques.",
+    loaderStage: "Instalando el cargador…",
+    worldPanel: "Mundo y copias",
+    worldHint:
+      "Se regenerarán el mundo, el Nether y el End. Se conservan los ajustes y complementos.",
+    restoreCopy: "Restaurar servidor",
+    restoreAsk:
+      "¿Reemplazar el mundo, el software, los complementos y los ajustes? Se guardará una copia del servidor actual.",
+    noCopies: "Aquí aparecerán las copias tras restablecer, importar o cambiar de software.",
+    copyAddress: "Copiar dirección",
+    removeHint: "Solo se moverá el JAR a las copias. Se conservarán los ajustes.",
+    vanillaHint: "Explora el catálogo. Para instalar cambia el software de este servidor.",
     deleteServer: "Eliminar servidor",
     trashHint:
       "La carpeta del servidor con sus mundos y ajustes se moverá a la papelera. Se perderán los cambios sin guardar.",
@@ -202,6 +343,34 @@ const messages = {
     loading: "Cargando…",
   },
   "pt-BR": {
+    pluginCatalog: "Catálogo de plugins",
+    modCatalog: "Catálogo de mods",
+    findPlugin: "Buscar plugins",
+    findMod: "Buscar mods",
+    installId: "Instalar por ID do Modrinth",
+    stopToInstall: "Pare o servidor para instalar complementos.",
+    cleanWorld:
+      "Começar com um novo mundo e os ajustes padrão. O servidor atual ficará apenas na cópia.",
+    olderVersion: "Esta versão anterior do Minecraft pode danificar o mundo.",
+    backupStage: "Salvando arquivos…",
+    findInstalled: "Buscar instalados",
+    checkFailed: "Falha ao verificar atualizações",
+    changeEngine: "Alterar software e versão",
+    engineHint:
+      "O mundo será mantido e uma cópia completa será criada. Restaure uma cópia para voltar a uma versão anterior.",
+    keepAddons:
+      "Instale complementos compatíveis antes de iniciar. Os JARs ficarão na cópia. Sem os mods, os blocos podem sumir.",
+    loaderStage: "Instalando o carregador…",
+    worldPanel: "Mundo e backups",
+    worldHint:
+      "O mundo, o Nether e o End serão recriados. As configurações e os complementos serão mantidos.",
+    restoreCopy: "Restaurar servidor",
+    restoreAsk:
+      "Substituir o mundo, o software, os complementos e ajustes? O servidor atual será salvo em outra cópia.",
+    noCopies: "As cópias aparecerão após redefinir, importar ou alterar o software.",
+    copyAddress: "Copiar endereço",
+    removeHint: "Apenas o JAR será movido para os backups. As configurações serão mantidas.",
+    vanillaHint: "Explore o catálogo. Para instalar, altere o software deste servidor.",
     deleteServer: "Excluir servidor",
     trashHint:
       "A pasta do servidor, incluindo mundos e configurações, será movida para a lixeira. As alterações não salvas serão perdidas.",
@@ -242,6 +411,33 @@ const messages = {
     loading: "Carregando…",
   },
   pl: {
+    pluginCatalog: "Katalog wtyczek",
+    modCatalog: "Katalog modów",
+    findPlugin: "Szukaj wtyczek",
+    findMod: "Szukaj modów",
+    installId: "Zainstaluj przez ID Modrinth",
+    stopToInstall: "Zatrzymaj serwer, aby zainstalować dodatki.",
+    cleanWorld:
+      "Zacznij z nowym światem i ustawieniami domyślnymi. Obecny serwer pozostanie tylko w kopii.",
+    olderVersion: "Ta starsza wersja Minecrafta może uszkodzić świat.",
+    backupStage: "Zapisywanie plików…",
+    findInstalled: "Wyszukaj w zainstalowanych",
+    checkFailed: "Nie udało się sprawdzić aktualizacji",
+    changeEngine: "Zmień silnik i wersję",
+    engineHint:
+      "Świat zostanie zachowany. Selene wykona pełną kopię. Starszą wersję można przywrócić z kopii.",
+    keepAddons:
+      "Zainstaluj zgodne dodatki przed startem. Stare pliki JAR zostaną w kopii. Bez modów ich bloki mogą zniknąć.",
+    loaderStage: "Instalowanie programu ładującego…",
+    worldPanel: "Świat i kopie",
+    worldHint: "Reset odtworzy świat, Nether i End. Ustawienia i dodatki zostaną zachowane.",
+    restoreCopy: "Przywróć serwer",
+    restoreAsk:
+      "Zastąpić świat, silnik, dodatki i ustawienia? Bieżący serwer zostanie zapisany osobno.",
+    noCopies: "Kopie pojawią się po resecie, imporcie lub zmianie silnika.",
+    copyAddress: "Kopiuj adres",
+    removeHint: "Tylko plik JAR trafi do kopii. Konfiguracja pozostanie na serwerze.",
+    vanillaHint: "Przeglądaj katalog. Aby instalować, zmień silnik tego serwera.",
     deleteServer: "Usuń serwer",
     trashHint:
       "Folder serwera wraz ze światami i ustawieniami trafi do kosza. Niezapisane zmiany zostaną utracone.",
@@ -282,6 +478,32 @@ const messages = {
     loading: "Wczytywanie…",
   },
   tr: {
+    pluginCatalog: "Eklenti kataloğu",
+    modCatalog: "Mod kataloğu",
+    findPlugin: "Eklenti ara",
+    findMod: "Mod ara",
+    installId: "Modrinth kimliği ile kur",
+    stopToInstall: "Eklenti kurmak için sunucuyu durdur.",
+    cleanWorld:
+      "Yeni bir dünya ve varsayılan ayarlarla başla. Mevcut sunucu yalnızca yedekte kalacak.",
+    olderVersion: "Minecraft’ın bu eski sürümü dünyaya zarar verebilir.",
+    backupStage: "Dosyalar kaydediliyor…",
+    findInstalled: "Yüklü eklentilerde ara",
+    checkFailed: "Güncellemeler denetlenemedi",
+    changeEngine: "Yazılımı ve sürümü değiştir",
+    engineHint: "Dünya korunur ve tam yedek alınır. Eski bir sürüm için yedeği geri yükleyin.",
+    keepAddons:
+      "Başlatmadan önce uyumlu eklentileri yükleyin. Eski JAR dosyaları yedekte kalır. Modsuz bloklar kaybolabilir.",
+    loaderStage: "Yükleyici kuruluyor…",
+    worldPanel: "Dünya ve yedekler",
+    worldHint: "Sıfırlama dünya, Nether ve End’i yeniler. Ayarlar ve eklentiler korunur.",
+    restoreCopy: "Sunucuyu geri yükle",
+    restoreAsk:
+      "Dünya, yazılım, eklentiler ve ayarlar değiştirilsin mi? Mevcut sunucu ayrıca yedeklenecek.",
+    noCopies: "Sıfırlama, içe aktarma veya yazılım değişiminden sonra yedekler burada görünür.",
+    copyAddress: "Adresi kopyala",
+    removeHint: "Yalnızca JAR yedeklere taşınır. Ayarlar sunucuda kalır.",
+    vanillaHint: "Kataloğa göz atın. Kurulum için sunucu yazılımını değiştirin.",
     deleteServer: "Sunucuyu sil",
     trashHint:
       "Dünyalar ve ayarlarla birlikte sunucu klasörü geri dönüşüm kutusuna taşınacak. Kaydedilmemiş değişiklikler kaybolacak.",
@@ -322,6 +544,29 @@ const messages = {
     loading: "Yükleniyor…",
   },
   "zh-CN": {
+    pluginCatalog: "插件目录",
+    modCatalog: "模组目录",
+    findPlugin: "搜索插件",
+    findMod: "搜索模组",
+    installId: "通过 Modrinth ID 安装",
+    stopToInstall: "请先停止服务器再安装扩展。",
+    cleanWorld: "使用新世界和默认设置，当前服务器将仅保留在备份中。",
+    olderVersion: "此 Minecraft 版本较旧，可能损坏世界。",
+    backupStage: "正在保存文件…",
+    findInstalled: "搜索已安装的扩展",
+    checkFailed: "无法检查更新",
+    changeEngine: "更换服务端和版本",
+    engineHint: "世界将保留，切换前会创建完整备份。请从备份恢复旧版。",
+    keepAddons: "启动前请重新安装兼容的扩展。旧 JAR 保留在备份中。缺少模组可能导致方块丢失。",
+    loaderStage: "正在安装加载器…",
+    worldPanel: "世界与备份",
+    worldHint: "重置会重新生成世界、下界和末地。服务器设置和扩展将保留。",
+    restoreCopy: "恢复服务器",
+    restoreAsk: "要替换世界、服务端、扩展和设置吗？将先备份当前服务器。",
+    noCopies: "重置、导入或更换服务端后的备份会显示在此处。",
+    copyAddress: "复制地址",
+    removeHint: "只有 JAR 将移至备份，配置文件将保留在服务器上。",
+    vanillaHint: "可浏览目录。请更换此服务器的软件以安装扩展。",
     deleteServer: "删除服务器",
     trashHint: "服务器文件夹及其中的世界和设置将移至回收站。未保存的更改将丢失。",
     typeName: "输入服务器名称以确认：",
@@ -367,6 +612,34 @@ export function serverText(key: keyof typeof messages.en): string {
 }
 
 const errors: Record<string, readonly [string, string]> = {
+  curseforgeUnavailable: [
+    "CurseForge is unavailable in this build. Try Modrinth.",
+    "В этой сборке CurseForge недоступен. Попробуйте Modrinth.",
+  ],
+  manualDownload: [
+    "The author only allows downloads from the CurseForge website.",
+    "Автор разрешает скачивание только с сайта CurseForge.",
+  ],
+  noDowngrade: [
+    "Restore a backup to go back to an older Minecraft version.",
+    "Для возврата на прежнюю версию Minecraft восстанови резервную копию.",
+  ],
+  serverChanged: [
+    "The server changed. Reopen it and try again.",
+    "Сервер изменился. Открой его заново и повтори действие.",
+  ],
+  worldConflict: [
+    "Conflicting world folders. The original server is unchanged.",
+    "Обнаружены две папки одного измерения. Сервер оставлен без изменений.",
+  ],
+  staleAddon: [
+    "The add-on changed. Check for updates again.",
+    "Файл изменился. Проверь обновления ещё раз.",
+  ],
+  invalidAddon: [
+    "The downloaded add-on could not be verified.",
+    "Не удалось проверить файл дополнения.",
+  ],
   editorOpen: [
     "Close the editor window for this server first.",
     "Сначала закройте окно редактора этого сервера.",
@@ -427,9 +700,9 @@ const errors: Record<string, readonly [string, string]> = {
   ],
 };
 
-export function serverError(err: unknown): string {
+export function serverError(err: unknown, fallback?: (error: unknown) => string): string {
   const message =
     typeof err === "object" && err !== null && "message" in err ? String(err.message) : String(err);
   const translated = errors[message.replace(/^local server: /, "")];
-  return translated?.[locale() === "ru" ? 1 : 0] ?? message;
+  return translated?.[locale() === "ru" ? 1 : 0] ?? fallback?.(err) ?? message;
 }

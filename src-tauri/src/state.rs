@@ -336,7 +336,7 @@ pub(crate) fn total_memory_mb() -> u64 {
 }
 
 /// Local Windows previews can use a developer credential without embedding it in the binary.
-#[cfg(all(windows, debug_assertions, not(test)))]
+#[cfg(all(windows, any(debug_assertions, feature = "local-preview"), not(test)))]
 fn development_key() -> Option<String> {
     let result = keyring::Entry::new("io.github.lunixsudo.selene.dev", "curseforge")
         .and_then(|entry| entry.get_password());
@@ -354,7 +354,7 @@ fn curseforge(client: &Client) -> Option<CurseForge> {
     let key = option_env!("CURSEFORGE_API_KEY")
         .filter(|value| !value.is_empty())
         .map(str::to_owned);
-    #[cfg(all(windows, debug_assertions, not(test)))]
+    #[cfg(all(windows, any(debug_assertions, feature = "local-preview"), not(test)))]
     let key = key.or_else(development_key);
 
     // Debug builds also work behind a proxy that adds the key itself.

@@ -1,29 +1,39 @@
 // Built-in icons and covers for instance cards. Icons are 24×24 stroke paths.
 
-export const ICONS: Record<string, string> = {
-  cube: "M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zM4 7.5l8 4.5 8-4.5M12 12v9",
-  sword: "M20 4l-1 4-8.5 8.5-3-3L16 5zM6 12l6 6M7.5 16.5L5 19M4 20h.01",
-  pickaxe: "M5 19L14 10M6.5 6.5c4-2.5 8.5-2 11.5 1M17.5 6.5l-2 2M18 7.5c1.5 2 2 4.5 1.5 6.5",
-  gem: "M7 4h10l4 5-9 11L3 9l4-5zM3 9h18M10 4l2 16M14 4l-2 16",
-  tree: "M12 3l6 8h-3l4 5H5l4-5H6l6-8zM12 16v5",
-  flame: "M12 3c1 4 6 6 6 11a6 6 0 0 1-12 0c0-3 2-4 3-6 1 2 2 2 3 2-1-3-1-5 0-7z",
-  moon: "M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z",
-  mountain: "M3 19l6-10 4 6 3-4 5 8H3z",
-  star: "M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9L12 3z",
-  heart: "M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z",
-  shield: "M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6l7-3z",
+export const ICONS = {
+  cube: "M12 2 21 7v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10M3 11l3 1.7v2.6l3 1.6v-2.6l3 1.7 4-2.2V11l2.5-1.4",
+  sword: "M8 13 17 4l4-1-1 5-9 8M5.5 11.5l7 7M4 13l2-2m5 9 2-2M8 16l-4.5 4.5M3 19l2 2",
+  pickaxe: "M13 8 3 18l3 3L16 11M5 4c9-2 17 6 15 15l-4-6-5-5zM15 5l2-2 4 4-2 2",
+  gem: "M3 9 7 4h10l4 5-9 12zM3 9h18M8 9l4 12 4-12-4-5z",
+  tree: "M12 2 6 9h3l-5 6h4l-3 3h14l-3-3h4l-5-6h3zM12 18v4",
+  flame:
+    "M11 2c1 4-1 6-3 8L6 8c-3 5-2 13 6 13 7 0 10-8 5-14 0 2-1 3-2 4 1-4-1-7-4-9ZM9 20c-1-3 2-5 3-6 2 2 4 4 3 6",
+  moon: "M20.5 14.5A9 9 0 0 1 9.5 3.5a8 8 0 0 0 11 11ZM17 2.5l.9 3.1L21 6.5l-3.1.9-.9 3.1-.9-3.1-3.1-.9 3.1-.9z",
+  mountain: "M2 19 10 5l8 14zM14 12l2-3 6 10h-4M7 11l2 1 2-2 2 1M18 3v2m-1-1h2",
+  star: "M12 2.5 15 9l7 .8-5.2 4.8 1.4 6.7L12 18l-6.2 3.3 1.4-6.7L2 9.8 9 9z",
+  heart: "M3 7h3V4h4v3h4V4h4v3h3v6h-3v3h-3v3h-2v2h-2v-2H9v-3H6v-3H3zM7 9v2",
+  shield: "M12 2 4 5v6c0 5 4 8 8 11 4-3 8-6 8-11V5zM4 9h16M12 9v12",
   rocket:
-    "M12 3c3 2 5 6 4 11l-1.5 3h-5L8 14c-1-5 1-9 4-11zM12 8.5v2M8 13l-3 3.5 3.5.5M16 13l3 3.5-3.5.5M10.5 20h3",
+    "M7 12C9 6 14 3 21 3c0 7-3 12-9 14zM8 10H5l-3 4 5-1M14 16v3l-4 3 1-5M6 18l-3 3M17 9a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+  castle: "M3 4h3v3h3V4h6v3h3V4h3v7l-2 2v8H5v-8l-2-2zM10 21v-4a2 2 0 0 1 4 0v4M9 10v1m6-1v1",
+  potion: "M8 3h8v3H8zM10 6v4a6 6 0 1 0 4 0V6M6.5 15c4-3 7 3 11 0M18 8h3m-1.5-1.5v3",
+  compass: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM16 8l-2.5 5.5L8 16l2.5-5.5zM10.5 10.5l3 3",
+  bow: "M3 4c9 0 17 8 17 17L3 4ZM4 20 21 3m-5 0h5v5M4 16v4h4",
+  axe: "M12 9 3 18l3 3 9-9M9 6l4-4 5 5 3-1c1 4-1 8-5 10l-2-5z",
+  portal: "M4 21V3h16v18zM7.5 21V6.5h9V21M11 11h2m-1-1v2m1 4h.1",
 };
 
-/** Pixel scenes drawn for Selene, with the point that stays in view when one is cropped. */
-const SCENES: Record<string, string> = {
-  moonlit: "50% 78%",
-  plains: "30% 60%",
-  nether: "50% 85%",
-  dusk: "30% 60%",
-  island: "50% 55%",
-  snowfall: "50% 70%",
+type InstanceIcon = keyof typeof ICONS;
+export const ICON_KEYS = Object.keys(ICONS) as InstanceIcon[];
+
+/** Small tiles crop around the focus. The sky extends the scene above the horizon. */
+const SCENES: Record<string, { focus: string; sky: string }> = {
+  moonlit: { focus: "50% 78%", sky: "#7761d4" },
+  plains: { focus: "30% 60%", sky: "#5397ed" },
+  nether: { focus: "50% 85%", sky: "#c64639" },
+  dusk: { focus: "30% 60%", sky: "#f0834d" },
+  island: { focus: "50% 55%", sky: "#3673cb" },
+  snowfall: { focus: "50% 70%", sky: "#859fe0" },
 };
 
 const GRADIENTS: Record<string, string> = {
@@ -40,7 +50,7 @@ const GRADIENTS: Record<string, string> = {
 /** Every cover as a CSS `background` value. */
 export const COVERS: Record<string, string> = {
   ...Object.fromEntries(
-    Object.entries(SCENES).map(([key, focus]) => [
+    Object.entries(SCENES).map(([key, { focus }]) => [
       key,
       `url("/covers/${key}.png") ${focus} / cover no-repeat`,
     ]),
@@ -63,14 +73,13 @@ export function coverOf(id: string, cover: string | null): string {
   return COVERS[coverKey(id, cover)];
 }
 
-/** The picture behind a scene cover and its point of interest, or null for a gradient. */
-export function sceneOf(id: string, cover: string | null): { src: string; focus: string } | null {
+export function sceneOf(id: string, cover: string | null) {
   const key = coverKey(id, cover);
-  return key in SCENES ? { src: `/covers/${key}.png`, focus: SCENES[key] } : null;
+  return key in SCENES ? { src: `/covers/${key}.png`, ...SCENES[key] } : null;
 }
 
 export function iconOf(icon: string | null): string {
-  return ICONS[icon && icon in ICONS ? icon : DEFAULT_ICON];
+  return icon && Object.hasOwn(ICONS, icon) ? ICONS[icon as InstanceIcon] : ICONS[DEFAULT_ICON];
 }
 
 function hash(text: string): number {

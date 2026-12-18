@@ -1,7 +1,9 @@
 <script lang="ts">
   import { t } from "#lib/i18n/index.svelte.ts";
   import { backupFormatter, type WorldListState } from "#lib/state/world-list.svelte.ts";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import Dialog from "./Dialog.svelte";
+  import TrashButton from "./TrashButton.svelte";
 
   let { list }: { list: WorldListState } = $props();
   const backupDetails = $derived(backupFormatter());
@@ -23,19 +25,26 @@
     <p>{t("worlds.restoreHint")}</p>
     <fieldset disabled={list.working} aria-label={t("workbench.backups")}>
       {#each list.backups as backup (backup.file)}
-        <label>
-          <input
-            type="radio"
-            name="backup"
-            bind:group={list.file}
-            value={backup.file}
-            onchange={() => (list.restoreError = "")}
-          >
-          <span>
-            <strong>{backup.file}</strong>
-            <small>{backupDetails(backup)}</small>
-          </span>
-        </label>
+        <div class="archive">
+          <label>
+            <input
+              type="radio"
+              name="backup"
+              bind:group={list.file}
+              value={backup.file}
+              onchange={() => (list.restoreError = "")}
+            >
+            <span>
+              <strong>{backup.file}</strong>
+              <small>{backupDetails(backup)}</small>
+            </span>
+          </label>
+          <TrashButton
+            label={`${t("workbench.deleteBackup")} · ${backup.file}`}
+            disabled={list.working || list.busy}
+            onclick={() => list.askDeleteBackup(backup)}
+          />
+        </div>
       {/each}
     </fieldset>
     {#if list.restoreError}
@@ -57,7 +66,23 @@
   {/snippet}
 </Dialog>
 
+{#if list.deletingBackup}
+  <ConfirmDialog
+    bind:open={list.deleteBackupOpen}
+    title={t("workbench.deleteBackup")}
+    message={t("workbench.trashBackup", { name: list.deletingBackup.file })}
+    confirmLabel={t("workbench.deleteBackup")}
+    onconfirm={() => list.removeBackup()}
+  />
+{/if}
+
 <style>
+  .archive {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px;
+  }
   p,
   small {
     margin: 0;

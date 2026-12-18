@@ -1,5 +1,8 @@
 //! Portable server data and the text files shown in the launcher.
 
+mod snapshots;
+pub use snapshots::{Snapshot, restore_snapshot, snapshot_path, snapshots};
+
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -204,7 +207,7 @@ struct Manifest {
 }
 
 // These belong to the local installation or contain machine-specific state.
-fn managed(name: &str) -> bool {
+pub(super) fn managed(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.starts_with('.')
         || matches!(
@@ -215,6 +218,11 @@ fn managed(name: &str) -> bool {
                 | "server.jar"
                 | "fabric-server-launch.jar"
                 | "fabric-server-launcher.properties"
+                | "quilt-server-launch.jar"
+                | "quilt-server-launcher.properties"
+                | "run.bat"
+                | "run.sh"
+                | "user_jvm_args.txt"
                 | "libraries"
                 | "versions"
                 | "cache"
@@ -254,6 +262,11 @@ pub fn text_path(name: &str) -> Result<&Path> {
 }
 
 pub fn files(dir: &Path, name: &str) -> Result<Vec<Entry>> {
+    let mut remaining = usize::MAX;
+    read_folder(dir, name, &mut remaining)
+}
+
+fn read_folder(dir: &Path, name: &str, remaining: &mut usize) -> Result<Vec<Entry>> {
     let folder = if name.is_empty() {
         dir.to_owned()
     } else {
@@ -263,6 +276,10 @@ pub fn files(dir: &Path, name: &str) -> Result<Vec<Entry>> {
     };
     let mut entries = Vec::new();
     for item in fs::read_dir(&folder).map_err(|e| Error::io(&folder, e))? {
+        if *remaining == 0 {
+            break;
+        }
+        *remaining -= 1;
         let item = item.map_err(|e| Error::io(&folder, e))?;
         let Ok(child) = item.file_name().into_string() else {
             continue;
@@ -270,11 +287,10 @@ pub fn files(dir: &Path, name: &str) -> Result<Vec<Entry>> {
         if !portable_name(&child) || (name.is_empty() && managed(&child)) {
             continue;
         }
-        let path = item.path();
-        let meta = path.symlink_metadata().map_err(|e| Error::io(&path, e))?;
+        let meta = item.metadata().map_err(|e| Error::io(item.path(), e))?;
         if !crate::fs::is_link(&meta) && (meta.is_dir() || meta.is_file()) {
             entries.push(Entry {
-                editable: meta.is_file() && supported_text(&path),
+                editable: meta.is_file() && supported_text(Path::new(&child)),
                 name: child,
                 directory: meta.is_dir(),
             });
@@ -286,6 +302,46 @@ pub fn files(dir: &Path, name: &str) -> Result<Vec<Entry>> {
             .then_with(|| a.name.cmp(&b.name))
     });
     Ok(entries)
+}
+
+#[derive(Serialize)]
+pub struct FileIndex {
+    paths: Vec<String>,
+    truncated: bool,
+}
+
+pub fn file_index(dir: &Path) -> Result<FileIndex> {
+    // Visit shallow configuration folders before world data. Only names are needed for quick open.
+    let mut folders = std::collections::VecDeque::from([String::new()]);
+    let mut remaining = 20_000;
+    let mut paths = Vec::new();
+    while let Some(folder) = folders.pop_front() {
+        for item in read_folder(dir, &folder, &mut remaining)? {
+            if !item.directory && !item.editable {
+                continue;
+            }
+            let path = if folder.is_empty() {
+                item.name
+            } else {
+                format!("{folder}/{}", item.name)
+            };
+            if project_path(&path).is_err() {
+                continue;
+            }
+            if item.directory {
+                folders.push_back(path);
+            } else {
+                paths.push(path);
+            }
+        }
+        if remaining == 0 {
+            break;
+        }
+    }
+    Ok(FileIndex {
+        paths,
+        truncated: remaining == 0,
+    })
 }
 
 fn checked_text_path(dir: &Path, name: &str) -> Result<PathBuf> {
@@ -428,11 +484,15 @@ fn archive_error(error: Error) -> Error {
     }
 }
 
-pub fn history(dir: &Path) -> Result<PathBuf> {
+fn history_path(dir: &Path) -> Result<PathBuf> {
     let root = dir.parent().ok_or_else(|| invalid("invalidPath"))?;
     let rel = Path::new(".history").join(dir.file_name().ok_or_else(|| invalid("invalidPath"))?);
     crate::fs::check_unlinked(root, &rel)?;
-    let path = root.join(rel);
+    Ok(root.join(rel))
+}
+
+pub fn history(dir: &Path) -> Result<PathBuf> {
+    let path = history_path(dir)?;
     fs::create_dir_all(&path).map_err(|e| Error::io(&path, e))?;
     Ok(path)
 }
@@ -478,7 +538,7 @@ pub fn recover(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn replace_project(dir: &Path, stage: &tempfile::TempDir) -> Result<()> {
+pub(super) fn replace_project(dir: &Path, stage: &tempfile::TempDir) -> Result<()> {
     let id = dir
         .file_name()
         .and_then(|s| s.to_str())
@@ -496,7 +556,7 @@ fn replace_project(dir: &Path, stage: &tempfile::TempDir) -> Result<()> {
     retire_previous(dir, &previous)
 }
 
-fn stage_except(dir: &Path, keep: impl Fn(&str) -> bool) -> Result<tempfile::TempDir> {
+pub(super) fn stage_except(dir: &Path, keep: impl Fn(&str) -> bool) -> Result<tempfile::TempDir> {
     let root = dir.parent().ok_or_else(|| invalid("invalidPath"))?;
     let stage = tempfile::Builder::new()
         .prefix(".stage-")
@@ -561,7 +621,7 @@ pub fn import_zip(dir: &Path, server: &Server, path: &Path) -> Result<()> {
     replace_project(dir, &stage)
 }
 
-fn level_folder(dir: &Path) -> Result<String> {
+pub(super) fn level_folder(dir: &Path) -> Result<String> {
     let text = read_text(dir, "server.properties")?;
     let mut name = "world";
     for line in text.lines() {
@@ -606,10 +666,10 @@ pub fn reset_world(dir: &Path, template: Option<&Path>) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn fixture(root: &Path) -> (Server, PathBuf) {
+    pub(in crate::server) fn fixture(root: &Path) -> (Server, PathBuf) {
         let id = "server-0123456789abcdef";
         let dir = root.join(id);
         fs::create_dir(&dir).unwrap();
@@ -626,6 +686,30 @@ mod tests {
             runtime: "java-runtime-delta".into(),
         };
         (server, dir)
+    }
+
+    #[test]
+    fn quick_open_only_indexes_visible_text_files() {
+        let base = tempfile::tempdir().unwrap();
+        let (_, dir) = fixture(base.path());
+        for name in ["plugins/a", "plugins/b", "libraries", ".history"] {
+            fs::create_dir_all(dir.join(name)).unwrap();
+            fs::write(dir.join(name).join("config.yml"), b"").unwrap();
+        }
+        fs::write(dir.join("eula.txt"), b"").unwrap();
+        fs::write(dir.join("plugins/mod.jar"), b"").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&dir, dir.join("plugins/back")).unwrap();
+        let index = file_index(&dir).unwrap();
+        assert!(!index.truncated);
+        assert_eq!(
+            index.paths,
+            [
+                "server.properties",
+                "plugins/a/config.yml",
+                "plugins/b/config.yml"
+            ]
+        );
     }
 
     #[test]

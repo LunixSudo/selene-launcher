@@ -13,7 +13,7 @@
 
   let { instanceId }: { instanceId: string } = $props();
 
-  const MODE_ICONS: Record<NonNullable<World["gameMode"]>, string> = {
+  const MODE_ICONS: Record<NonNullable<World["gameMode"]>, keyof typeof ICONS> = {
     survival: "sword",
     creative: "cube",
     adventure: "mountain",

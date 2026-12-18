@@ -2,6 +2,8 @@ import type { Messages } from "./index.svelte";
 
 export const pl: Messages = {
   workbench: {
+    deleteBackup: "Usuń kopię",
+    trashBackup: "Przenieść „{name}” do kosza? Bieżący świat zostanie zachowany.",
     readOnly: "Plik jest tylko do odczytu.",
     openEditor: "Otwórz w edytorze",
     openWindow: "Otwórz w osobnym oknie",
@@ -172,8 +174,7 @@ export const pl: Messages = {
   },
   instance: {
     backdrop: "Tło instancji",
-    backdropHint:
-      "Widoczne, gdy ta instancja jest otwarta. Okładka powoli przepływa przez całe okno.",
+    backdropHint: "To tło jest widoczne tylko w tej instancji.",
     back: "Instancje",
     content: "Dodatki",
     catalog: "Katalog",
@@ -294,6 +295,26 @@ export const pl: Messages = {
     confirm: "Zainstaluj ({count})",
   },
   edit: {
+    icons: {
+      cube: "Blok",
+      sword: "Miecz",
+      pickaxe: "Kilof",
+      gem: "Kryształ",
+      tree: "Świerk",
+      flame: "Płomień",
+      moon: "Księżyc",
+      mountain: "Góry",
+      star: "Gwiazda",
+      heart: "Serce",
+      shield: "Tarcza",
+      rocket: "Rakieta",
+      castle: "Zamek",
+      potion: "Mikstura",
+      compass: "Kompas",
+      bow: "Łuk",
+      axe: "Topór",
+      portal: "Portal",
+    },
     title: "Edytuj instancję",
     name: "Nazwa",
     icon: "Ikona",

@@ -2,25 +2,43 @@
   import { onMount, untrack } from "svelte";
   import { coverOf } from "#lib/appearance.ts";
   import BackLink from "#lib/components/BackLink.svelte";
+  import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
   import ContextMenu, { closedJustNowBy } from "#lib/components/ContextMenu.svelte";
+  import DetailHeader from "#lib/components/DetailHeader.svelte";
+  import DetailTabs from "#lib/components/DetailTabs.svelte";
   import Dialog from "#lib/components/Dialog.svelte";
+  import LaunchControl from "#lib/components/LaunchControl.svelte";
   import Select from "#lib/components/Select.svelte";
+  import ServerAddons from "#lib/components/ServerAddons.svelte";
+  import ServerCatalog from "#lib/components/ServerCatalog.svelte";
   import ServerResourcePack from "#lib/components/ServerResourcePack.svelte";
   import ServerWorkspace from "#lib/components/ServerWorkspace.svelte";
   import { externalLinks } from "#lib/external-links.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { serverText as s } from "#lib/i18n/local-servers.ts";
+  import { UI_ICONS } from "#lib/icons.ts";
   import { engines, type LocalServer } from "#lib/local-servers.ts";
+  import { scrollFade } from "#lib/scroll-fade.ts";
   import { serverLibrary } from "#lib/state/server-library.svelte.ts";
   import { engineOptions } from "#lib/state/servers-form.svelte.ts";
   import { ServersPage } from "#lib/state/servers-page.svelte.ts";
+  import { tooltip } from "#lib/tooltip.ts";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
 
   const screen = new ServersPage();
   const { form } = screen;
   const details = $derived(screen.details);
-  const busy = $derived(screen.busy);
+  const busy = $derived(screen.busy || !!serverLibrary.installing);
+  const panelId = $props.id();
+  const tabs = $derived([
+    { id: "console", label: s("console") },
+    { id: "addons", label: s("addons") },
+    { id: "catalog", label: t("instance.catalog") },
+    { id: "worlds", label: s("worldPanel") },
+    { id: "files", label: t("workbench.title") },
+    { id: "pack", label: s("pack") },
+  ] as const);
   const running = $derived(details.running);
   const servers = $derived(serverLibrary.servers);
   const requested = $derived(page.url.searchParams.get("server"));
@@ -39,7 +57,8 @@
     const target = requested;
     const id = selectedId;
     const engine = selectedEngine;
-    untrack(() => void screen.select(target, id, engine));
+    const version = selected?.version;
+    untrack(() => void screen.select(target, id, engine, version));
   });
 
   function actionsFor(item: LocalServer, trigger: HTMLButtonElement) {
@@ -50,29 +69,96 @@
   }
 </script>
 
-<section class="page server-page">
-  <header>
-    {#if requested}
-      <a class="back-link" href="/servers"
-        ><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M10 3L5 8l5 5" /></svg>{s("title")}</a
+<section class="page server-page" class:library={!selected}>
+  {#if selected}
+    <DetailHeader
+      href="/servers"
+      back={s("title")}
+      itemId={selected.id}
+      name={selected.name}
+      engine={engines[selected.engine]}
+      version={selected.version}
+    >
+      {#snippet facts()}
+        <span class="status" role="status" data-phase={details.phase}>{s(details.phase)}</span>
+      {/snippet}
+      <button
+        type="button"
+        class="round"
+        disabled={busy || running}
+        aria-label={t("instances.edit")}
+        {@attach tooltip(t("instances.edit"))}
+        onclick={() => selected && form.show(selected)}
       >
-    {:else}
-      <BackLink />
-    {/if}
-    <div class="heading">
-      <h1 class="page-title">{selected?.name ?? s("title")}</h1>
-      {#if servers.length && !selected}
-        <button
-          class="pill-button primary"
-          type="button"
-          disabled={busy || !!serverLibrary.installing}
-          onclick={() => form.show()}
-        >
-          {s("create")}
-        </button>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.edit} /></svg>
+      </button>
+      <button
+        type="button"
+        class="round"
+        aria-label={s("open")}
+        {@attach tooltip(s("open"))}
+        onclick={() => selected && details.openFolder(selected.id)}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.folder} /></svg>
+      </button>
+      <button
+        type="button"
+        class="round more"
+        aria-label={t("instances.actions")}
+        {@attach tooltip(t("instances.actions"))}
+        disabled={busy}
+        aria-haspopup="menu"
+        onclick={(e) => selected && actionsFor(selected, e.currentTarget)}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.more} /></svg>
+      </button>
+      <LaunchControl
+        variant="detail"
+        {running}
+        disabled={busy || details.phase === "stopping"}
+        label={running
+          ? t(details.phase === "stopping" ? "instances.stopping" : "instances.stop")
+          : s("start")}
+        onclick={() => (running ? details.stop() : details.start())}
+      />
+      <button
+        class="change-engine"
+        type="button"
+        disabled={busy || running}
+        aria-haspopup="dialog"
+        onclick={() => selected && form.change(selected)}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 8h17l-4-4M21 16H4l4 4" />
+        </svg>
+        <span>{s("changeEngine")}</span>
+      </button>
+    </DetailHeader>
+  {:else}
+    <header>
+      {#if requested}
+        <a class="back-link" href="/servers">
+          <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M10 3L5 8l5 5" /></svg>
+          {s("title")}
+        </a>
+      {:else}
+        <BackLink />
       {/if}
-    </div>
-  </header>
+      <div class="heading">
+        <h1 class="page-title">{s("title")}</h1>
+        {#if servers.length}
+          <button
+            class="pill-button primary"
+            type="button"
+            disabled={busy}
+            onclick={() => form.show()}
+          >
+            {s("create")}
+          </button>
+        {/if}
+      </div>
+    </header>
+  {/if}
   {#if screen.libraryError}
     <div class="library-error" role="alert">
       <p class="error">{screen.libraryError}</p>
@@ -104,169 +190,130 @@
       </button>
     </div>
   {:else if selected}
-    <article class="panel detail">
-      <div class="heading">
-        <div class="identity">
-          <span
-            class="server-art"
-            style:background={coverOf(selected.id, null)}
-            aria-hidden="true"
-          ></span>
-          <div>
-            <strong>{engines[selected.engine]} {selected.version}</strong>
-            <p>
-              <code>127.0.0.1:{selected.port}</code>
-              · {selected.memoryMb} MiB
-              {#if selected.engine !== "vanilla"}
-                · #{selected.build}
-              {/if}
-            </p>
-          </div>
-        </div>
-        <span class="status" role="status" data-phase={details.phase}>
-          {s(details.phase)}
-        </span>
-      </div>
-      <div class="actions">
-        {#if running}
-          <button
-            class="pill-button primary stop"
-            disabled={busy || details.phase === "stopping"}
-            type="button"
-            onclick={() => details.stop()}
-          >
-            {t("instances.stop")}
-          </button>
-        {:else}
-          <button
-            class="pill-button primary"
-            disabled={busy}
-            type="button"
-            onclick={() => details.start()}
-          >
-            {s("start")}
-          </button>
-        {/if}
-        <button
-          class="pill-button"
-          type="button"
-          onclick={() => selected && details.openFolder(selected.id)}
-        >
-          {s("open")}
-        </button>
-        <button
-          class="pill-button"
-          type="button"
-          disabled={busy || running}
-          onclick={() => selected && form.show(selected)}
-        >
-          {t("instances.edit")}
-        </button>
-        <button
-          type="button"
-          class="icon-button more"
-          aria-label={t("instances.actions")}
-          disabled={busy}
-          aria-haspopup="menu"
-          onclick={(e) => selected && actionsFor(selected, e.currentTarget)}
-        >
-          {@render dots()}
-        </button>
-      </div>
-    </article>
-    <section class="panel detail">
-      <h2>{s("console")}</h2>
-      {#if running || details.lines.length}
-        <textarea
-          class="console-output"
-          bind:this={details.output}
-          aria-label={s("console")}
-          readonly
-          rows="8"
-          value={details.lines.join("\n")}
-        ></textarea>
-        <form
-          class="command-row"
-          onsubmit={(event) => {
-            event.preventDefault();
-            void details.sendCommand();
-          }}
-        >
-          <input
-            bind:value={details.command}
-            onkeydown={(event) => details.complete(event)}
-            aria-label={s("command")}
-            placeholder={s("command")}
-            maxlength="2048"
-            disabled={!running || details.phase === "stopping"}
-            spellcheck="false"
-          >
-          <button
-            class="pill-button"
-            disabled={busy || !running || !details.command.trim() || details.phase === "stopping"}
-            type="submit"
-          >
-            {t("report.send")}
-          </button>
-        </form>
-      {:else}
-        <p>{s("consoleIdle")}</p>
+    <DetailTabs
+      {tabs}
+      value={details.tab}
+      {panelId}
+      label={selected.name}
+      onselect={(tab) => (details.tab = tab)}
+    />
+    {#key selected.id + selected.engine + selected.version}
+      {#if details.removing}
+        <ConfirmDialog
+          bind:open={details.removeOpen}
+          title={t("instance.remove")}
+          message={`${details.removing.name} · ${s("removeHint")}`}
+          confirmLabel={t("instance.remove")}
+          onconfirm={() => details.removeAddon()}
+        />
       {/if}
-    </section>
-    {#if selected.engine !== "vanilla"}
-      <section class="panel detail">
-        <h2>{s("addons")}</h2>
-        <p>{s("addonHint")}</p>
-        <form
-          class="command-row"
-          onsubmit={(event) => {
-            event.preventDefault();
-            void details.installAddon();
-          }}
-        >
-          <input
-            aria-label={s("project")}
-            bind:value={details.project}
-            placeholder={s("project")}
-            pattern="[A-Za-z0-9_\-]+"
-            required
-            disabled={busy || running}
-            spellcheck="false"
+      {#if details.tab !== "catalog"}
+        {#key details.tab}
+          <div
+            id={panelId}
+            class="server-content"
+            role="tabpanel"
+            aria-labelledby={`${panelId}-${details.tab}`}
+            {@attach scrollFade}
           >
-          <button
-            class="pill-button"
-            type="submit"
-            disabled={busy || running || !details.project.trim()}
-          >
-            {t("project.install")}
-          </button>
-        </form>
-        {#if details.addons.length}
-          <ul>
-            {#each details.addons as item (item.name + item.enabled)}
-              <li>
-                <label class="toggle">
-                  <input
-                    type="checkbox"
-                    checked={item.enabled}
-                    disabled={busy || running}
-                    onchange={(e) => {
-                      e.currentTarget.checked = item.enabled;
-                      void details.toggleAddon(item);
+            {#if details.tab === "console"}
+              <section class="panel detail">
+                <div class="heading">
+                  <button
+                    type="button"
+                    class="address"
+                    aria-label={s("copyAddress")}
+                    title={s("copyAddress")}
+                    onclick={() => selected && details.copyAddress(selected.port)}
+                  >
+                    <code>127.0.0.1:{selected.port}</code>
+                    <svg viewBox="0 0 20 20" aria-hidden="true">
+                      {#if details.copied}
+                        <path d="M4 10l4 4 8-9" />
+                      {:else}
+                        <rect x="7" y="7" width="10" height="10" rx="2" />
+                        <path d="M4 13H3V5a2 2 0 012-2h8v1" />
+                      {/if}
+                    </svg>
+                  </button>
+                  <span class="spec">
+                    {selected.memoryMb} MiB
+                    {#if selected.engine !== "vanilla"}
+                      · {engines[selected.engine]} #{selected.build}
+                    {/if}
+                  </span>
+                </div>
+                {#if running || details.lines.length}
+                  <textarea
+                    class="console-output"
+                    bind:this={details.output}
+                    aria-label={s("console")}
+                    readonly
+                    rows="8"
+                    value={details.lines.join("\n")}
+                  ></textarea>
+                  <form
+                    class="command-row"
+                    onsubmit={(event) => {
+                      event.preventDefault();
+                      void details.sendCommand();
                     }}
-                  >{item.name}
-                </label>
-              </li>
-            {/each}
-          </ul>
-        {:else}
-          <p>{s("noAddons")}</p>
-        {/if}
-      </section>
-    {/if}
-    {#key selected.id}
-      <ServerResourcePack id={selected.id} version={selected.version} {running} />
-      <ServerWorkspace id={selected.id} {running} />
+                  >
+                    <input
+                      bind:value={details.command}
+                      onkeydown={(event) => details.complete(event)}
+                      aria-label={s("command")}
+                      placeholder={s("command")}
+                      maxlength="2048"
+                      disabled={!running || details.phase === "stopping"}
+                      spellcheck="false"
+                    >
+                    <button
+                      class="pill-button"
+                      disabled={busy ||
+                        !running ||
+                        !details.command.trim() ||
+                        details.phase === "stopping"}
+                      type="submit"
+                    >
+                      {t("report.send")}
+                    </button>
+                  </form>
+                {:else}
+                  <p>{s("consoleIdle")}</p>
+                {/if}
+              </section>
+            {:else if details.tab === "addons"}
+              <ServerAddons server={selected} {details} {form} {busy} />
+            {:else if details.tab === "pack"}
+              <ServerResourcePack
+                id={selected.id}
+                version={selected.version}
+                running={running || busy}
+              />
+            {:else}
+              <ServerWorkspace
+                id={selected.id}
+                running={running || busy}
+                worlds={details.tab === "worlds"}
+                onchanged={() => details.refreshAddons()}
+              />
+            {/if}
+          </div>
+        {/key}
+      {/if}
+      {#if details.catalog.opened}
+        <div
+          id={details.tab === "catalog" ? panelId : undefined}
+          class="server-content"
+          role="tabpanel"
+          aria-labelledby={`${panelId}-catalog`}
+          hidden={details.tab !== "catalog"}
+          {@attach scrollFade}
+        >
+          <ServerCatalog server={selected} {details} {form} {busy} />
+        </div>
+      {/if}
     {/key}
   {:else if servers.length}
     <ul class="library-list" aria-label={s("title")}>
@@ -315,16 +362,26 @@
   <ContextMenu
     bind:position={menuPosition}
     items={[
-      {
-        label: t("instances.open"),
-        icon: "M5 5h14v14H5zM9 10l3 3 3-3",
-        action: () => void goto(`/servers?server=${encodeURIComponent(target.id)}`),
-      },
-      {
-        label: s("open"),
-        icon: "M3 7h7l2 2h9v10H3z",
-        action: () => void details.openFolder(target.id),
-      },
+      ...(selected?.id === target.id
+        ? [
+            {
+              label: s("copyAddress"),
+              icon: "M9 9h11v11H9zM5 15H4V4h11v1",
+              action: () => void details.copyAddress(target.port),
+            },
+          ]
+        : [
+            {
+              label: t("instances.open"),
+              icon: UI_ICONS.open,
+              action: () => void goto(`/servers?server=${encodeURIComponent(target.id)}`),
+            },
+            {
+              label: s("open"),
+              icon: UI_ICONS.folder,
+              action: () => void details.openFolder(target.id),
+            },
+          ]),
       {
         label: s("deleteServer"),
         icon: "M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14M10 10v7m4-7v7",
@@ -369,19 +426,26 @@
 
 <Dialog
   bind:open={form.open}
-  title={form.editing ? t("instances.edit") : s("create")}
+  title={form.changing ? s("changeEngine") : form.editing ? t("instances.edit") : s("create")}
   width={460}
   onsubmit={() => form.submit()}
 >
-  <label class="form-field">
-    <span>{t("create.name")}</span>
-    <input
-      bind:value={form.name}
-      placeholder={form.editing ? "" : form.defaultName || t("create.namePlaceholder")}
-      required={!!form.editing}
-      maxlength="64"
-    >
-  </label>
+  {#if form.changing}
+    <p class="current-engine">
+      <strong>{form.changing.name}</strong> {engines[form.changing.engine]} ·
+      {form.changing.version}
+    </p>
+  {:else}
+    <label class="form-field">
+      <span>{t("create.name")}</span>
+      <input
+        bind:value={form.name}
+        placeholder={form.editing ? "" : form.defaultName || t("create.namePlaceholder")}
+        required={!!form.editing}
+        maxlength="64"
+      >
+    </label>
+  {/if}
   {#if !form.editing}
     <div class="form-pair">
       <div class="form-field">
@@ -395,7 +459,11 @@
       <div class="form-field">
         <label for={form.versions.length ? "server-version" : undefined}>Minecraft</label>
         {#if form.versions.length}
-          <Select id="server-version" bind:value={form.version} options={form.versionOptions} />
+          <Select
+            id="server-version"
+            bind:value={() => form.version, (value) => form.chooseVersion(value)}
+            options={form.versionOptions}
+          />
         {:else if form.versionsLoading}
           <span class="loading-version" role="status">{s("loading")}</span>
         {:else}
@@ -413,23 +481,37 @@
       <p class="error" role="alert">{form.versionError || t("modpacks.noVersions")}</p>
     {/if}
   {/if}
-  <div class="form-pair">
-    <label class="form-field"
-      ><span>{s("port")}</span>
-      <input type="number" bind:value={form.port} min="1" max="65535" required>
-    </label>
-    <label class="form-field"
-      ><span>{s("memory")}</span>
-      <input type="number" bind:value={form.memoryMb} min="512" max={form.maxMemory} required>
-    </label>
-  </div>
-  {#if !form.editing}
-    <div class="agreement">
+  {#if form.changing}
+    {#if form.downgrade}
+      <p class="error">{s("olderVersion")}</p>
       <label class="toggle"
-        ><input type="checkbox" bind:checked={form.consent} required>{s("eula")}</label
+        ><input type="checkbox" required bind:checked={form.consent}>{s("cleanWorld")}</label
       >
-      <a href="https://www.minecraft.net/eula" {@attach externalLinks}>EULA ↗</a>
+    {:else}
+      <p class="switch-note">{s("engineHint")}</p>
+      {#if form.replacesAddons}
+        <p class="switch-note">{s("keepAddons")}</p>
+      {/if}
+    {/if}
+  {:else}
+    <div class="form-pair">
+      <label class="form-field"
+        ><span>{s("port")}</span>
+        <input type="number" bind:value={form.port} min="1" max="65535" required>
+      </label>
+      <label class="form-field"
+        ><span>{s("memory")}</span>
+        <input type="number" bind:value={form.memoryMb} min="512" max={form.maxMemory} required>
+      </label>
     </div>
+    {#if !form.editing}
+      <div class="agreement">
+        <label class="toggle"
+          ><input type="checkbox" bind:checked={form.consent} required>{s("eula")}</label
+        >
+        <a href="https://www.minecraft.net/eula" {@attach externalLinks}>EULA ↗</a>
+      </div>
+    {/if}
   {/if}
   {#if form.error}
     <p class="error" role="alert">{form.error}</p>
@@ -439,15 +521,22 @@
       {t("create.cancel")}
     </button>
     <button class="primary" type="submit" disabled={busy || !form.canSubmit}>
-      {form.editing ? t("servers.save") : s("install")}
+      {form.changing ? t("changeVersion.apply") : form.editing ? t("servers.save") : s("install")}
     </button>
   {/snippet}
 </Dialog>
 
 <style>
   .server-page {
-    --glass: none;
     container: servers / inline-size;
+    min-height: 0;
+  }
+  @media (max-height: 660px) {
+    .server-page {
+      gap: 10px;
+    }
+  }
+  .server-page.library {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-auto-rows: max-content;
@@ -471,7 +560,6 @@
     border-radius: var(--radius-lg);
   }
   .server-row,
-  .identity,
   .server-link,
   .library-error {
     display: flex;
@@ -492,9 +580,6 @@
   .server-link:hover,
   .server-link:focus-visible {
     background: var(--field);
-  }
-  .identity code {
-    user-select: all;
   }
   .server-art {
     flex: none;
@@ -529,8 +614,8 @@
     width: 18px;
     height: 18px;
   }
-  .actions .more {
-    margin-left: auto;
+  .round.more path {
+    stroke-width: 3;
   }
   @container servers (width < 690px) {
     .server-link {
@@ -555,7 +640,6 @@
     padding: 18px 20px;
   }
   .heading,
-  .actions,
   .agreement,
   .command-row {
     display: flex;
@@ -566,30 +650,125 @@
   .heading {
     justify-content: space-between;
   }
+  .empty-state button {
+    min-height: 40px;
+    margin-top: 8px;
+    padding-inline: 20px;
+  }
+  .change-engine {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: var(--target-height);
+    min-width: var(--target-width);
+    max-width: 100%;
+    padding: 0 16px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--target-fill);
+    color: var(--text);
+    font-size: 13.5px;
+    font-weight: 750;
+    transition:
+      background 150ms var(--ease),
+      transform 260ms var(--spring);
+  }
+  .change-engine span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .change-engine svg {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .change-engine:hover:enabled {
+    background: var(--surface-hover);
+  }
+  .change-engine:active:enabled {
+    transform: scale(0.97);
+  }
+  .spec {
+    font-size: 13px;
+    color: var(--text-2);
+  }
+  .address {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+  }
+  .address svg {
+    width: 14px;
+    height: 14px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.55;
+  }
+  .address:hover {
+    color: var(--accent-fg);
+  }
+  .server-content {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding-bottom: 8px;
+  }
+  .current-engine {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+  .current-engine strong {
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+  .switch-note {
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text-muted);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :global(:root[data-motion="on"]) .server-content {
+      animation: pane-in 160ms var(--ease);
+    }
+    @keyframes pane-in {
+      from {
+        opacity: 0.68;
+        transform: translateY(3px);
+      }
+    }
+  }
   h2,
   p {
     margin: 0;
   }
   h2 {
-    font-size: 18px;
     overflow-wrap: anywhere;
   }
-  p,
-  .status {
+  p {
     color: var(--text-muted);
   }
   .status {
-    font-size: 13px;
-    font-weight: 750;
+    color: var(--text-2);
   }
   .status[data-phase="running"] {
     color: var(--ok);
-  }
-  .actions .stop,
-  .actions .stop:hover:enabled {
-    background: var(--danger);
-    color: white;
-    box-shadow: none;
   }
   .agreement a {
     color: var(--accent-fg);
@@ -637,11 +816,6 @@
     font-size: 15px;
     line-height: 1.5;
     text-wrap: pretty;
-  }
-  .empty-state button {
-    min-height: 40px;
-    margin-top: 8px;
-    padding-inline: 20px;
   }
   .form-pair {
     display: grid;

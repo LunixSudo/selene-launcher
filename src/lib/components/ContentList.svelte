@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { addonIcon } from "#lib/addon-icon.ts";
   import type { InstalledFile, ProjectRef } from "#lib/api.ts";
   import { describeError } from "#lib/errors.ts";
   import { locale, t } from "#lib/i18n/index.svelte.ts";
@@ -10,10 +9,12 @@
     contentGroups,
     groupNames,
     hasWarning,
+    ROW_STEP,
   } from "#lib/state/content-row.svelte.ts";
   import type { InstalledContent } from "#lib/state/installed-content.svelte.ts";
   import { library } from "#lib/state/instances.svelte.ts";
   import { Optifine } from "#lib/state/optifine.svelte.ts";
+  import AddonIcon from "./AddonIcon.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import ContextMenu, { closedJustNowBy, type MenuItem } from "./ContextMenu.svelte";
   import ProjectDialog from "./ProjectDialog.svelte";
@@ -22,6 +23,7 @@
 
   const { instanceId, kind, world } = $derived(list);
   const rows = new ContentRows();
+  const viewportHeight = window.innerHeight;
   const files = $derived(list.visibleFiles);
   const checkingFiles = $derived(!list.canEdit && !list.readFailed);
   const sizes = $derived(
@@ -90,25 +92,6 @@
     }
     return [...projects.values()];
   });
-  /** Calm colours for the first letter of add-ons that bring no icon. */
-  const LETTER_COLORS = [
-    "#3f7d5a",
-    "#4a6fb5",
-    "#6b4fc4",
-    "#a8813c",
-    "#b5503e",
-    "#4f5368",
-    "#b8475e",
-    "#2f8a8a",
-  ];
-
-  function letterColor(name: string): string {
-    let value = 0;
-    for (const char of name) {
-      value = (value * 31 + char.charCodeAt(0)) >>> 0;
-    }
-    return LETTER_COLORS[value % LETTER_COLORS.length];
-  }
 
   function openMenu(file: InstalledFile, event: MouseEvent) {
     const trigger = event.currentTarget as HTMLElement;
@@ -240,8 +223,13 @@
     <p>{t("content.emptyHint")}</p>
   </div>
 {:else if files}
-  <ul class="rows" aria-busy={checkingFiles} onfocusin={rows.prepareNeighbours}>
-    {#each contentGroups(files) as group, groupIndex (groupIndex)}
+  <ul
+    class="rows"
+    style:--row-step={`${ROW_STEP}px`}
+    aria-busy={checkingFiles}
+    onfocusin={rows.prepareNeighbours}
+  >
+    {#each contentGroups(files, viewportHeight) as group, groupIndex (groupIndex)}
       {@const deferred = rows.defer(groupIndex)}
       {#if deferred && !deferred.ready && !group.some(hasWarning)}
         <li class="deferred" style:--count={group.length} {@attach deferred.observe}>
@@ -255,26 +243,12 @@
           {@const update = list.updateVersion(file.fileName)}
           {@const iconUrl = file.iconUrl}
           <li class={["row-item", { disabled: !file.enabled, compact: !hasIssues }]}>
-            <span
-              class={[
-                "row-icon letter",
-                {
-                  waiting: !iconUrl && (checkingFiles || (file.project && !list.allowIconRequests)),
-                },
-              ]}
-              style:--tint={name ? letterColor(name) : "var(--field)"}
-              aria-hidden="true"
-            >
-              {name.charAt(0).toUpperCase()}
-              {#if iconUrl}
-                <img
-                  alt=""
-                  referrerpolicy="no-referrer"
-                  onerror={(event) => event.currentTarget.setAttribute("hidden", "")}
-                  {@attach addonIcon(iconUrl, list.allowIconRequests)}
-                >
-              {/if}
-            </span>
+            <AddonIcon
+              {name}
+              {iconUrl}
+              waiting={checkingFiles || (!!file.project && !list.allowIconRequests)}
+              allowRequests={list.allowIconRequests}
+            />
             <div class="row-info">
               {#if !name}
                 <span class="row-title" aria-hidden="true"
@@ -407,13 +381,12 @@
   }
 
   .deferred {
-    /* Each pending line takes the same space as a 56px row and its 2px gap. */
-    height: calc(var(--count) * 58px - 2px);
+    height: calc(var(--count) * var(--row-step) - 2px);
     padding-inline-start: 66px;
     overflow: hidden;
     font-weight: 650;
     white-space: pre;
-    line-height: 58px;
+    line-height: var(--row-step);
   }
 
   .row-item {
@@ -456,44 +429,6 @@
 
   .placeholder.name {
     width: 10em;
-  }
-
-  .letter {
-    position: relative;
-    display: grid;
-    place-items: center;
-    background: var(--tint);
-    color: white;
-    font-size: 16px;
-    font-weight: 800;
-    transition:
-      background-color 160ms var(--ease),
-      color 160ms var(--ease);
-  }
-
-  .letter.waiting,
-  .letter:has(> img:not([hidden])) {
-    background: var(--field);
-    color: transparent;
-  }
-
-  .letter:has(> :global(img[src]:not([hidden]))) {
-    background: transparent;
-  }
-
-  .letter img {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    border-radius: inherit;
-    object-fit: cover;
-    opacity: 0;
-    transition: opacity 180ms var(--ease);
-  }
-
-  .letter > :global(img[src]) {
-    opacity: 1;
   }
 
   @keyframes reveal {

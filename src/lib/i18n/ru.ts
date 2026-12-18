@@ -1,5 +1,7 @@
 export const ru = {
   workbench: {
+    deleteBackup: "Удалить копию",
+    trashBackup: "Переместить «{name}» в корзину? Текущий мир сохранится.",
     readOnly: "Файл доступен только для чтения.",
     openEditor: "Открыть в редакторе",
     openWindow: "В отдельном окне",
@@ -170,7 +172,7 @@ export const ru = {
   },
   instance: {
     backdrop: "Фон сборки",
-    backdropHint: "Виден, пока открыта эта сборка. Обложка медленно переливается на всё окно.",
+    backdropHint: "Этот фон виден только внутри этой сборки.",
     back: "Сборки",
     content: "Дополнения",
     catalog: "Каталог",
@@ -289,6 +291,26 @@ export const ru = {
     confirm: "Установить ({count})",
   },
   edit: {
+    icons: {
+      cube: "Блок",
+      sword: "Меч",
+      pickaxe: "Кирка",
+      gem: "Кристалл",
+      tree: "Ель",
+      flame: "Пламя",
+      moon: "Луна",
+      mountain: "Горы",
+      star: "Звезда",
+      heart: "Сердце",
+      shield: "Щит",
+      rocket: "Ракета",
+      castle: "Замок",
+      potion: "Зелье",
+      compass: "Компас",
+      bow: "Лук",
+      axe: "Топор",
+      portal: "Портал",
+    },
     title: "Изменить сборку",
     name: "Название",
     icon: "Иконка",

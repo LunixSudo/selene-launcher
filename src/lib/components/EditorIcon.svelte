@@ -1,6 +1,8 @@
 <script module lang="ts">
   const shapes = {
     add: "M4 10h12M10 4v12",
+    find: "M14.5 8.5a6 6 0 1 1-12 0 6 6 0 1 1 12 0Zm-1.6 4.4 4.6 4.6",
+    commands: "m3 5 5 5-5 5M10 15h7",
     back: "M16.5 10h-13m5.5-5.5L3.5 10 9 15.5",
     up: "M10 17V3m-6 6 6-6 6 6",
     folder:

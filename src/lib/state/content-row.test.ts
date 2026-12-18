@@ -33,6 +33,20 @@ test("the first screen stays together and checking files does not move group bou
   expect(contentGroups([])).toEqual([]);
 });
 
+test("short windows keep cached names without mounting all their controls", () => {
+  const files = Array.from({ length: 60 }, (_, i) => addon(i));
+  const cached = files.slice(0, PREVIEW_ROWS);
+  for (const height of [0, 580, 720, 900, 1080, 2160]) {
+    const groups = contentGroups(files, height);
+    expect(groups.flat()).toEqual(files);
+    expect(groups[0]).toEqual(contentGroups(cached, height)[0]);
+    expect(groups[0].length).toBeGreaterThan(0);
+    expect(groups[0].length).toBeLessThanOrEqual(PREVIEW_ROWS);
+  }
+  expect(contentGroups(files, 720)[0]).toHaveLength(13);
+  expect(contentGroups(files, 2160)[0]).toHaveLength(PREVIEW_ROWS);
+});
+
 test("pending groups keep each name searchable on one line and hide unknown names while checking", () => {
   const first = addon(1);
   first.title = "My\nMod";

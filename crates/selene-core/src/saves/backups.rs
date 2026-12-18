@@ -13,11 +13,27 @@ use crate::{Error, Result, archive};
 
 const BACKUPS_DIR: &str = "backups";
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, serde::Deserialize)]
 pub struct WorldBackup {
     pub file: String,
     pub size: u64,
     pub modified: Option<Timestamp>,
+}
+
+impl WorldBackup {
+    fn from_metadata(file: String, meta: &fs::Metadata) -> Self {
+        Self {
+            file,
+            size: meta.len(),
+            modified: modified_at(meta),
+        }
+    }
+}
+
+fn modified_at(meta: &fs::Metadata) -> Option<Timestamp> {
+    meta.modified()
+        .ok()
+        .and_then(|time| Timestamp::try_from(time).ok())
 }
 
 fn is_backup(name: &str) -> bool {
@@ -48,14 +64,7 @@ pub fn world_backups(game_dir: &Path) -> Result<Vec<WorldBackup>> {
             .metadata()
             .map_err(|err| Error::io(entry.path(), err))?;
         if meta.is_file() && !is_link(&meta) {
-            backups.push(WorldBackup {
-                file,
-                size: meta.len(),
-                modified: meta
-                    .modified()
-                    .ok()
-                    .and_then(|time| Timestamp::try_from(time).ok()),
-            });
+            backups.push(WorldBackup::from_metadata(file, &meta));
         }
     }
     backups.sort_by_key(|backup| Reverse(backup.modified));
@@ -150,17 +159,35 @@ pub(crate) fn unpack_world(path: &Path, stage: &Path) -> Result<PathBuf> {
     Ok(world)
 }
 
-pub fn restore_world(game_dir: &Path, file: &str) -> Result<String> {
+fn archive_path(game_dir: &Path, file: &str) -> Result<PathBuf> {
     if !is_backup(file) {
         return Err(Error::InvalidArchive);
     }
     let relative = Path::new(BACKUPS_DIR).join(file);
     check_unlinked(game_dir, &relative)?;
-    check_unlinked(game_dir, Path::new(SAVES_DIR))?;
-    let archive = game_dir.join(relative);
-    if !archive.is_file() {
+    let path = game_dir.join(relative);
+    if !path.is_file() {
         return Err(Error::InvalidArchive);
     }
+    Ok(path)
+}
+
+pub fn world_backup_path(game_dir: &Path, backup: &WorldBackup) -> Result<PathBuf> {
+    let path = archive_path(game_dir, &backup.file)?;
+    let meta = path.symlink_metadata().map_err(|e| Error::io(&path, e))?;
+    if !meta.is_file()
+        || is_link(&meta)
+        || meta.len() != backup.size
+        || modified_at(&meta) != backup.modified
+    {
+        return Err(Error::InvalidArchive);
+    }
+    Ok(path)
+}
+
+pub fn restore_world(game_dir: &Path, file: &str) -> Result<String> {
+    let archive = archive_path(game_dir, file)?;
+    check_unlinked(game_dir, Path::new(SAVES_DIR))?;
 
     // Keep partial worlds outside saves, even if the launcher exits mid-copy.
     let stage = tempfile::tempdir_in(game_dir).map_err(|err| Error::io(game_dir, err))?;

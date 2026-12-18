@@ -1,8 +1,7 @@
-import { prefersReducedMotion } from "svelte/motion";
 import type { SkinVariant } from "#lib/api.ts";
 import type { SkinRenderer } from "#lib/skin-renderer.ts";
 import { watchTexture } from "#lib/skin-texture.ts";
-import type { SkinAnimation } from "./settings.svelte.ts";
+import { motionEnabled, type SkinAnimation } from "./settings.svelte.ts";
 
 export interface SkinView {
   skin: string;
@@ -113,8 +112,8 @@ export function createSkinPreview(read: () => SkinView) {
     );
   });
 
-  $effect(() => renderer?.pose(read().animation, prefersReducedMotion.current));
-  $effect(() => renderer?.play(shown && visible && foreground && !prefersReducedMotion.current));
+  $effect(() => renderer?.pose(read().animation, !motionEnabled()));
+  $effect(() => renderer?.play(shown && visible && foreground && motionEnabled()));
 
   return {
     mount,

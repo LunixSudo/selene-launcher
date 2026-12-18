@@ -27,7 +27,9 @@ export class ServersPage {
   private removalRequest = 0;
   private disposed = false;
 
-  select(requested: string | null, id?: string, engine?: Engine) {
+  select(requested: string | null, id?: string, engine?: Engine, version?: string) {
+    const sameServer = this.requested === requested;
+    const tab = this.details.tab;
     if (this.requested !== requested) {
       this.requested = requested;
       this.form.close();
@@ -37,7 +39,8 @@ export class ServersPage {
     }
     // Reopening the same server must not reuse responses from its previous view.
     this.details.dispose();
-    this.details = new ServerDetails(id, engine);
+    this.details = new ServerDetails(id, engine, version);
+    if (sameServer) this.details.tab = tab;
     return this.details.load();
   }
 

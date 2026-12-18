@@ -32,6 +32,8 @@ export class WorldListState {
   backupError = $state("");
   file = $state("");
   restoreError = $state("");
+  deletingBackup = $state.raw<WorldBackup>();
+  deleteBackupOpen = $state(false);
   private revision = 0;
   private backupRevision = 0;
   private active = true;
@@ -143,6 +145,8 @@ export class WorldListState {
   async showBackups() {
     if (!this.active || this.busy || this.working) return;
     const revision = ++this.backupRevision;
+    this.deletingBackup = undefined;
+    this.deleteBackupOpen = false;
     this.backupsOpen = true;
     this.backups = null;
     this.backupError = "";
@@ -160,12 +164,55 @@ export class WorldListState {
     }
   }
 
+  askDeleteBackup(backup: WorldBackup) {
+    if (
+      !this.active ||
+      this.busy ||
+      this.working ||
+      !this.backupsOpen ||
+      !this.backups?.includes(backup)
+    )
+      return;
+    this.deletingBackup = backup;
+    this.deleteBackupOpen = true;
+  }
+
+  async removeBackup() {
+    const backup = this.deletingBackup;
+    if (
+      !this.active ||
+      this.busy ||
+      this.working ||
+      !this.backupsOpen ||
+      !this.deleteBackupOpen ||
+      !backup ||
+      !this.backups?.includes(backup)
+    )
+      return;
+    this.working = true;
+    this.restoreError = "";
+    try {
+      await api.deleteWorldBackup(this.instanceId, backup);
+      if (!this.active) return;
+      const index = this.backups.indexOf(backup);
+      this.backups = this.backups.filter((current) => current !== backup);
+      if (this.file === backup.file)
+        this.file = this.backups[Math.min(index, this.backups.length - 1)]?.file ?? "";
+      this.deleteBackupOpen = false;
+    } catch (error) {
+      this.restoreError = describeError(error);
+    } finally {
+      this.working = false;
+    }
+  }
+
   async restore() {
     if (
       !this.active ||
       this.busy ||
       this.working ||
       !this.backupsOpen ||
+      this.deleteBackupOpen ||
       !this.backups?.some((backup) => backup.file === this.file)
     ) {
       return;

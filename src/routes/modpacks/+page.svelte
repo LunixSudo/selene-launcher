@@ -2,12 +2,12 @@
   import { onMount } from "svelte";
   import type { CatalogHit, CatalogSort, Instance, Source } from "#lib/api.ts";
   import BackLink from "#lib/components/BackLink.svelte";
+  import CatalogPagination from "#lib/components/CatalogPagination.svelte";
   import CatalogResult from "#lib/components/CatalogResult.svelte";
   import ModpackDialog from "#lib/components/ModpackDialog.svelte";
   import Segmented from "#lib/components/Segmented.svelte";
   import Select from "#lib/components/Select.svelte";
   import { locale, t } from "#lib/i18n/index.svelte.ts";
-  import { nearEnd } from "#lib/near-end.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
   import { projectKey } from "#lib/state/catalog-search.svelte.ts";
   import { library } from "#lib/state/instances.svelte.ts";
@@ -158,15 +158,8 @@
           {t("account.retry")}
         </button>
       </div>
-    {:else if search.hasMore}
-      {#key search.hits.length}
-        <div class="more" {@attach nearEnd(() => void search.more())}>
-          {#if search.loading}
-            {t("instance.loadingMore")}
-          {/if}
-        </div>
-      {/key}
     {/if}
+    <CatalogPagination {search} />
   </div>
 </section>
 
@@ -251,14 +244,6 @@
   .install.ghost {
     background: var(--field);
     color: var(--text);
-  }
-
-  .more {
-    min-height: 32px;
-    padding-top: 12px;
-    color: var(--text-muted);
-    font-size: 13px;
-    text-align: center;
   }
 
   .error {

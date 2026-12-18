@@ -5,6 +5,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { SvelteSet } from "svelte/reactivity";
 import { editorContents, editorDocument } from "#lib/editor-document.ts";
 import { type MessageKey, t } from "#lib/i18n/index.svelte.ts";
+import { local, type ServerBackup } from "#lib/local-servers.ts";
 import type { EditorTab } from "#lib/server-code-editor.ts";
 import {
   childPath,
@@ -15,12 +16,17 @@ import {
   validateNewServerFile,
   writeServerText,
 } from "#lib/server-files.ts";
+import { shortcutCode } from "#lib/shortcut-code.ts";
 import { type FileBuffer, serverEditor } from "#lib/state/server-editor.svelte.ts";
 import { goto } from "$app/navigation";
+import { FilePicker } from "./editor-picker.svelte.ts";
+import { rememberServer } from "./server-library.svelte.ts";
 
 export interface WorkspaceOptions {
   id: string;
   running: boolean;
+  worlds?: boolean;
+  onchanged?: () => void;
   expanded?: boolean;
   detached?: boolean;
   initialPath?: string;
@@ -38,6 +44,7 @@ export class ServerWorkspace {
   readonly session;
   readonly drafts;
   readonly openedFolders = new SvelteSet<string>();
+  readonly picker: FilePicker;
   private readonly tabViews = new Map<string, EditorTab>();
   readOnly = $derived.by(
     () => this.options().running || !this.session.writable || this.loadingFile,
@@ -63,10 +70,20 @@ export class ServerWorkspace {
   nameError = $state("");
   confirming = $state(false);
   pending = $state.raw<Confirmation | null>(null);
+  copies = $state.raw<ServerBackup[]>([]);
+  readingCopies = $state(false);
+  copyError = $state("");
+  restoring = $state.raw<ServerBackup>();
+  restoreOpen = $state(false);
+  private copiesRequest = 0;
 
   constructor(private readonly options: () => WorkspaceOptions) {
     this.session = serverEditor(options().id);
     this.drafts = this.session.drafts;
+    this.picker = new FilePicker(this.session.id, () => [
+      ...this.session.tabs.toReversed(),
+      ...this.drafts.keys(),
+    ]);
   }
 
   mount() {
@@ -131,6 +148,7 @@ export class ServerWorkspace {
       : null;
     return () => {
       this.alive = false;
+      this.picker.close();
       detach();
       void requests?.then((stop) => stop?.());
       void closing?.then((stop) => stop?.());
@@ -189,6 +207,27 @@ export class ServerWorkspace {
     }
   }
 
+  openPicked = (path: string) => {
+    this.picker.close();
+    if (this.alive && !this.busy) void this.openFile(path);
+  };
+
+  quickOpen = (event: KeyboardEvent) => {
+    if (
+      this.options().worlds ||
+      event.shiftKey ||
+      event.altKey ||
+      !(event.ctrlKey || event.metaKey) ||
+      event.isComposing ||
+      event.defaultPrevented ||
+      shortcutCode(event) !== "KeyP"
+    )
+      return;
+    event.preventDefault();
+    if (this.busy || document.querySelector("dialog[open]")) return;
+    void this.picker.open();
+  };
+
   shortcut = (event: KeyboardEvent) => {
     if (
       !this.options().expanded ||
@@ -197,23 +236,26 @@ export class ServerWorkspace {
       event.isComposing ||
       event.altKey ||
       this.creating ||
-      this.confirming
+      this.confirming ||
+      this.picker.visible ||
+      document.querySelector("dialog[open]")
     )
       return;
     const { selected, tabs } = this.session;
-    if (event.code === "KeyB") {
+    const code = shortcutCode(event);
+    if (code === "KeyB") {
       event.preventDefault();
       this.showTree = !this.showTree;
-    } else if (event.code === "KeyN") {
+    } else if (code === "KeyN") {
       event.preventDefault();
       this.beginCreate();
-    } else if (event.code === "KeyW" && selected) {
+    } else if (code === "KeyW" && selected) {
       event.preventDefault();
       if (!this.busy) this.closeTab(selected);
-    } else if (["Tab", "PageUp", "PageDown"].includes(event.code) && tabs.length) {
+    } else if (["Tab", "PageUp", "PageDown"].includes(code) && tabs.length) {
       event.preventDefault();
       if (this.busy) return;
-      const step = event.shiftKey || event.code === "PageUp" ? -1 : 1;
+      const step = event.shiftKey || code === "PageUp" ? -1 : 1;
       const index = (tabs.indexOf(selected) + step + tabs.length) % tabs.length;
       void this.openFile(tabs[index]);
     }
@@ -409,6 +451,52 @@ export class ServerWorkspace {
     if (this.disk && !this.drafts.has(this.disk.path)) this.disk = null;
     this.folder = "";
     this.revision++;
+    this.options().onchanged?.();
+    if (this.options().worlds) void this.loadCopies();
+  }
+
+  async loadCopies() {
+    const request = ++this.copiesRequest;
+    this.readingCopies = true;
+    this.copyError = "";
+    try {
+      const copies = await local.backups(this.session.id);
+      if (request === this.copiesRequest) this.copies = copies;
+    } catch (error) {
+      if (request === this.copiesRequest) this.copyError = serverFileError(error);
+    } finally {
+      if (request === this.copiesRequest) this.readingCopies = false;
+    }
+  }
+
+  askDeleteCopy(copy: ServerBackup, name: string) {
+    if (this.busy || this.readOnly || this.readingCopies || !this.copies.includes(copy)) return;
+    this.ask("workbench.deleteBackup", t("workbench.trashBackup", { name }), async () => {
+      if (!this.alive || !this.confirming || this.readingCopies || !this.copies.includes(copy))
+        return;
+      this.writable();
+      await local.deleteBackup(this.session.id, copy.id);
+      this.copiesRequest++;
+      this.readingCopies = false;
+      this.copies = this.copies.filter((item) => item.id !== copy.id);
+    });
+  }
+
+  selectCopy(copy: ServerBackup) {
+    this.restoring = copy;
+    this.restoreOpen = true;
+  }
+
+  async restoreCopy() {
+    const copy = this.restoring;
+    if (!copy || !this.restoreOpen || !this.copies.includes(copy)) return;
+    await this.confirm(async () => {
+      this.writable();
+      const restored = await local.restore(this.session.id, copy.id);
+      rememberServer(restored);
+      this.refreshAfterArchive();
+      this.status = "workbench.restored";
+    });
   }
 
   exportZip() {
