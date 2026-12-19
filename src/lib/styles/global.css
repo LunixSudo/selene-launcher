@@ -580,6 +580,19 @@ option {
   background-color: color-mix(in srgb, var(--text-muted) 75%, transparent);
 }
 
+/* Only the mask uses these offsets. Inheriting them restyles every row on scroll. */
+@property --fade-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-bottom {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 .scroll-fade {
   mask-image: linear-gradient(
     to bottom,
