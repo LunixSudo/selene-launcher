@@ -66,6 +66,9 @@
     gap: 16px;
     padding: 14px 16px;
     overflow-wrap: anywhere;
+    content-visibility: auto;
+    /* Estimate one line of description until the browser has measured this row. */
+    contain-intrinsic-block-size: auto 64px;
   }
 
   li:not(:first-child) {
