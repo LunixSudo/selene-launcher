@@ -44,7 +44,7 @@ pub struct Content<'a> {
 pub struct ContentCache {
     labels: labels::Labels,
     preview: Mutex<Option<install::Previewed>>,
-    optifine_page: tokio::sync::Mutex<Option<(std::time::Instant, String)>>,
+    optifine_page: tokio::sync::Mutex<Option<optifine::Builds>>,
 }
 
 const FABRIC_API: &str = "P7dR8mSH";

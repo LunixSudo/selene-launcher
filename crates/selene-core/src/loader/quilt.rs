@@ -160,10 +160,12 @@ pub(super) async fn prefer_meta<T>(
         }
     };
     match response {
-        Err(Error::Http(err)) if err.status().is_none_or(|s| s.is_server_error()) => {
-            alternate.await
-        }
-        Err(Error::NoLoader | Error::Json(_) | Error::NotTheFile { .. }) => alternate.await,
+        Err(Error::NoLoader) => alternate.await,
+        Err(err) if http::can_try_alternate_metadata(&err) => match alternate.await {
+            // A missing alternate alone cannot rule out a supported version.
+            Err(Error::NoLoader) => Err(err),
+            result => result,
+        },
         result => result,
     }
 }
@@ -261,6 +263,17 @@ mod tests {
         assert_eq!(response.unwrap(), 1);
         let response = prefer_meta(std::future::pending(), async { Ok(2) }, Duration::ZERO).await;
         assert_eq!(response.unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_missing_alternate_does_not_turn_an_outage_into_an_unsupported_game() {
+        let response = prefer_meta::<u8>(
+            async { Err(Error::SourceStalled) },
+            async { Err(Error::NoLoader) },
+            Duration::from_secs(1),
+        )
+        .await;
+        assert!(matches!(response, Err(Error::SourceStalled)));
     }
 
     #[tokio::test]

@@ -2,11 +2,11 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
-use reqwest::{Client, StatusCode};
+use reqwest::Client;
 use serde::Deserialize;
 
 use super::{InstallProgress, InstallStage, invalid};
-use crate::{Error, Result, download, http, loader};
+use crate::{Result, download, http, loader};
 
 const API: &str = "https://api.purpurmc.org/v2/purpur";
 
@@ -64,14 +64,7 @@ async fn latest(client: &Client, base: &str, version: &str) -> Result<BuildInfo>
     .await;
     let build = match direct {
         Ok(Ok(build)) => build,
-        Ok(Err(err @ Error::RetryAfter(_))) => return Err(err),
-        Ok(Err(Error::Http(err)))
-            if err
-                .status()
-                .is_some_and(|s| s.is_client_error() && s != StatusCode::NOT_FOUND) =>
-        {
-            return Err(err.into());
-        }
+        Ok(Err(err)) if !http::can_try_alternate_metadata(&err) => return Err(err),
         _ => {
             // The version index supplies the build number independently of /latest.
             let release: Release = http::index_json(client, base).await?;
@@ -148,6 +141,7 @@ fn minimum_java(version: &str) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Error;
 
     #[test]
     fn use_the_game_runtime_on_1_17_before_raising_the_minimum() {
@@ -161,6 +155,32 @@ mod tests {
         ] {
             assert_eq!(minimum_java(version), minimum, "{version}");
         }
+    }
+
+    #[tokio::test]
+    async fn tries_the_numbered_build_after_a_blocked_latest_but_not_a_rate_limit() {
+        let version = br#"{"project":"purpur","version":"1.21.4","builds":{"latest":"2416"}}"#;
+        let build = br#"{"project":"purpur","version":"1.21.4","build":"2416","result":"SUCCESS","md5":"e3832b46efa4a2a56d31bc7ce26df6f0"}"#;
+        let base = crate::test_http::serve_responses(&[
+            ("/game", "200 OK", version),
+            ("/game/latest", "403 Forbidden", b""),
+            ("/game/2416", "200 OK", build),
+            ("/busy", "200 OK", version),
+            (
+                "/busy/latest",
+                "429 Too Many Requests\r\nRetry-After: 120",
+                b"",
+            ),
+            ("/busy/2416", "200 OK", build),
+        ])
+        .await;
+        let client = Client::builder().no_proxy().build().unwrap();
+        let info = latest(&client, &format!("{base}/game"), "1.21.4")
+            .await
+            .unwrap();
+        assert_eq!(info.build, "2416");
+        let busy = latest(&client, &format!("{base}/busy"), "1.21.4").await;
+        assert!(matches!(busy, Err(Error::RetryAfter(d)) if d.as_secs() == 120));
     }
 
     #[tokio::test]

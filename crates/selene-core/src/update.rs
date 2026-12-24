@@ -44,17 +44,24 @@ pub async fn check(client: &Client, current: &str) -> Result<Option<Update>> {
     if !cfg!(windows) {
         return Ok(None);
     }
-    let response = client
-        .get(LATEST_RELEASE_URL)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await?;
-    // GitHub answers this way while the repository has no release yet.
-    if response.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(None);
+    Ok(latest_release(client, LATEST_RELEASE_URL)
+        .await?
+        .and_then(|release| select_update(release, current)))
+}
+
+async fn latest_release(client: &Client, url: &str) -> Result<Option<Release>> {
+    let request = client
+        .get(url)
+        .header("Accept", "application/vnd.github+json");
+    match crate::http::catalog_json(client, request).await {
+        // GitHub answers this way while the repository has no release yet.
+        Err(crate::Error::Http(error))
+            if error.status() == Some(reqwest::StatusCode::NOT_FOUND) =>
+        {
+            Ok(None)
+        }
+        result => result.map(Some),
     }
-    let release = serde_json::from_slice(&crate::http::read_metadata(client, response).await?)?;
-    Ok(select_update(release, current))
 }
 
 fn select_update(release: Release, current: &str) -> Option<Update> {
@@ -112,6 +119,26 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn a_broken_encoding_on_the_release_index_is_retried_but_a_404_is_normal() {
+        let client = Client::builder().no_proxy().build().unwrap();
+        let url = crate::test_http::retry_identity(
+            "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 3\r\n\r\nbad",
+            br#"{"tag_name":"v1.0.0","assets":[]}"#,
+        )
+        .await;
+        assert_eq!(
+            latest_release(&client, &url)
+                .await
+                .unwrap()
+                .unwrap()
+                .tag_name,
+            "v1.0.0"
+        );
+        let missing = crate::test_http::serve(&[]).await;
+        assert!(latest_release(&client, &missing).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
     async fn a_broken_download_keeps_the_previous_installer() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let dir = tempfile::tempdir().unwrap();
@@ -135,6 +162,27 @@ mod tests {
         });
         let client = Client::builder().no_proxy().build().unwrap();
         assert!(download(&client, &update, dir.path()).await.is_err());
+        assert_eq!(std::fs::read(path).unwrap(), b"previous");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_uncompressed_retry_cannot_replace_the_installer_with_a_wrong_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(format!("{INSTALLER_PREFIX}1.0.0.exe"));
+        std::fs::write(&path, b"previous").unwrap();
+        let mut update = select_update(release_with_installer(), "0.9.0").unwrap();
+        update.url = crate::test_http::retry_identity(
+            "HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: 3\r\n\r\nbad",
+            b"abc",
+        )
+        .await;
+        update.size = 3;
+        let client = Client::builder().no_proxy().build().unwrap();
+        assert!(matches!(
+            download(&client, &update, dir.path()).await,
+            Err(crate::Error::ChecksumMismatch { .. })
+        ));
         assert_eq!(std::fs::read(path).unwrap(), b"previous");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }

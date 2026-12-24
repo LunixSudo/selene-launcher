@@ -69,21 +69,29 @@ impl Content<'_> {
 
     async fn optifine_build(&self, version: &str) -> Result<Option<String>> {
         let mut kept = self.cache.optifine_page.lock().await;
-        if let Some((fetched, page)) = kept.as_ref()
-            && fetched.elapsed() < PAGE_KEPT
+        if let Some(page) = kept.as_ref()
+            && page.fetched.elapsed() < PAGE_KEPT
+            && let Ok(build) = page.lookup(version)
         {
-            return Ok(newest_build(page, version));
+            return Ok(build);
         }
-        let page = self
-            .client
-            .get(DOWNLOADS)
-            .send()
-            .await?
-            .error_for_status()?
-            .text()
-            .await?;
-        let build = newest_build(&page, version);
-        *kept = Some((Instant::now(), page));
+        let page = crate::http::checked_get_with_retry(
+            self.client,
+            vec![DOWNLOADS.to_owned()],
+            Some(Duration::from_secs(15)),
+            |response| async {
+                if !allows_navigation(response.url()) {
+                    return Err(Error::NotTheFile {
+                        url: DOWNLOADS.to_owned(),
+                        reason: "unexpected OptiFine site",
+                    });
+                }
+                Builds::read(response).await
+            },
+        )
+        .await?;
+        let build = page.lookup(version)?;
+        *kept = Some(page);
         Ok(build)
     }
 
@@ -207,27 +215,101 @@ fn is_site(host: &str) -> bool {
             .is_some_and(|sub| sub.ends_with('.'))
 }
 
+// A slow listing may stop after the desired Minecraft section. Only names
+// from finished sections can be used to open the official site. The actual
+// download still requires a user action there and a separate archive check.
+pub(super) struct Builds {
+    fetched: Instant,
+    files: std::collections::HashMap<String, String>,
+    complete: bool,
+}
+
+impl Builds {
+    async fn read(mut response: reqwest::Response) -> Result<Self> {
+        const LIMIT: usize = 2 * 1024 * 1024;
+        const IDLE: Duration = Duration::from_secs(2);
+        let invalid = || Error::NotTheFile {
+            url: DOWNLOADS.to_owned(),
+            reason: "invalid OptiFine version list",
+        };
+        response.error_for_status_ref()?;
+        if response.status() != reqwest::StatusCode::OK
+            || response
+                .content_length()
+                .is_some_and(|size| size > LIMIT as u64)
+        {
+            return Err(invalid());
+        }
+        let mut bytes = Vec::new();
+        let finished = loop {
+            match tokio::time::timeout(IDLE, response.chunk()).await {
+                Ok(Ok(Some(chunk))) => {
+                    if chunk.len() > LIMIT - bytes.len() {
+                        return Err(invalid());
+                    }
+                    bytes.extend_from_slice(&chunk);
+                }
+                Ok(Ok(None)) => break true,
+                Ok(Err(err)) if !err.is_timeout() => return Err(err.into()),
+                Ok(Err(_)) | Err(_) => break false,
+            }
+        };
+        Self::parse(&String::from_utf8_lossy(&bytes), finished)
+    }
+
+    fn parse(html: &str, finished: bool) -> Result<Self> {
+        let complete = finished && html.contains("</html>");
+        let mut files = std::collections::HashMap::new();
+        let mut sections = html.split("<h2>Minecraft ").skip(1).peekable();
+        while let Some(section) = sections.next() {
+            if !complete && sections.peek().is_none() {
+                break;
+            }
+            if let Some((game, links)) = section.split_once("</h2>")
+                && let Some(file) = preferred_jar(links)
+            {
+                files
+                    .entry(game.to_owned())
+                    .or_insert_with(|| file.to_owned());
+            }
+        }
+        if files.is_empty() {
+            return Err(Error::SourceStalled);
+        }
+        Ok(Self {
+            fetched: Instant::now(),
+            files,
+            complete,
+        })
+    }
+
+    fn lookup(&self, game: &str) -> Result<Option<String>> {
+        let file = self.files.get(game);
+        if file.is_none() && !self.complete {
+            return Err(Error::SourceStalled);
+        }
+        Ok(file.cloned())
+    }
+}
+
 /// Prefer a stable release to a preview from the same Minecraft section.
-fn newest_build(page: &str, version: &str) -> Option<String> {
-    let heading = format!("{version}</h2>");
-    let section = page
-        .split("<h2>Minecraft ")
-        .find(|s| s.starts_with(&heading))?;
+fn preferred_jar(section: &str) -> Option<&str> {
     let mut preview = None;
     for link in section.split("optifine.net/adloadx?f=").skip(1) {
-        let name = link.split(['&', '"', '\'']).next()?;
+        let Some((name, _)) = link.split_once(['&', '"', '\'']) else {
+            continue;
+        };
         if !is_optifine_jar(name) {
             continue;
         }
         if !name.starts_with("preview_") {
-            return Some(name.to_owned());
+            return Some(name);
         }
         preview.get_or_insert(name);
     }
-    preview.map(str::to_owned)
+    preview
 }
 
-/// Only `OptiFine` jars are let through, under the name the site gives them.
 fn jar_name(url: &Url, suggested: &Path) -> Option<PathBuf> {
     let name = suggested
         .file_name()
@@ -285,8 +367,8 @@ mod tests {
             .create("Forge", "1.21.4", Some(forge()))
             .await
             .unwrap();
-        let html = r#"<h2>Minecraft 1.21.4</h2><a href="https://optifine.net/adloadx?f=preview_OptiFine_1.21.4.jar">"#;
-        *content.cache.optifine_page.lock().await = Some((Instant::now(), html.into()));
+        let html = r#"<h2>Minecraft 1.21.4</h2><a href="https://optifine.net/adloadx?f=preview_OptiFine_1.21.4.jar"></html>"#;
+        *content.cache.optifine_page.lock().await = Some(Builds::parse(html, true).unwrap());
         assert_eq!(
             content.optifine_state(&instance.id).await.unwrap(),
             OptifineState::Available
@@ -390,16 +472,55 @@ mod tests {
 <a href="http://adfoc.us/serve/sitelinks/?id=1&url=http://optifine.net/adloadx?f=preview_OptiFine_1.8.9_HD_U_M6_pre2.jar&x=e">x</a>
 <a href="http://optifine.net/adloadx?f=preview_OptiFine_1.8.9_HD_U_M6_pre2.jar">(Mirror)</a>
 <a href="http://optifine.net/adloadx?f=OptiFine_1.8.9_HD_U_M5.jar">(Mirror)</a>
-<h2>Minecraft 1.8</h2><a href="http://optifine.net/adloadx?f=OptiFine_1.8.0_HD_U_I7.jar">"#;
+<h2>Minecraft 1.8</h2><a href="http://optifine.net/adloadx?f=OptiFine_1.8.0_HD_U_I7.jar"></html>"#;
+        let page = Builds::parse(page, true).unwrap();
         assert_eq!(
-            newest_build(page, "1.8.9").as_deref(),
+            page.lookup("1.8.9").unwrap().as_deref(),
             Some("OptiFine_1.8.9_HD_U_M5.jar")
         );
         assert_eq!(
-            newest_build(page, "1.8").as_deref(),
+            page.lookup("1.8").unwrap().as_deref(),
             Some("OptiFine_1.8.0_HD_U_I7.jar")
         );
-        assert_eq!(newest_build(page, "1.12.2"), None);
+        assert_eq!(page.lookup("1.12.2").unwrap(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn uses_complete_sections_before_a_stall_without_caching_a_negative_result() {
+        use futures_util::{StreamExt, stream};
+
+        let head = r#"<h2>Minecraft 1.21.4</h2><a href="https://optifine.net/adloadx?f=OptiFine_1.21.4.jar">
+<h2>Minecraft 1.20.1</h2><a href="https://optifine.net/adloadx?f=preview_OptiFine_1.20.1.jar">"#;
+        let body = stream::iter([Ok::<_, std::io::Error>(head)]).chain(stream::pending());
+        let response = http::Response::builder()
+            .body(reqwest::Body::wrap_stream(body))
+            .unwrap()
+            .into();
+        let start = tokio::time::Instant::now();
+        let page = Builds::read(response).await.unwrap();
+        assert_eq!(start.elapsed(), Duration::from_secs(2));
+        assert_eq!(
+            page.lookup("1.21.4").unwrap().as_deref(),
+            Some("OptiFine_1.21.4.jar")
+        );
+        for game in ["1.20.1", "1.8.9"] {
+            assert!(matches!(page.lookup(game), Err(Error::SourceStalled)));
+        }
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_or_incomplete_listings() {
+        for (status, body) in [
+            (206, "partial".to_owned()),
+            (200, "<html>gateway error</html>".to_owned()),
+            (200, r#"<h2>Minecraft 1.21</h2><a href="https://optifine.net/adloadx?f=OptiFine_1.21.jar"#.to_owned()),
+            (200, " ".repeat(2 * 1024 * 1024 + 1)),
+        ] {
+            let response = http::Response::builder()
+                .status(status)
+                .body(body).unwrap().into();
+            assert!(Builds::read(response).await.is_err());
+        }
     }
 
     #[test]

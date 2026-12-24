@@ -46,3 +46,32 @@ pub(crate) async fn serve_responses(files: &[(&str, &'static str, &[u8])]) -> St
     });
     format!("http://{address}")
 }
+
+/// Serve one broken response, then the expected payload only if the caller
+/// retries on a new connection without negotiating compression.
+pub(crate) async fn retry_identity(first: &'static str, ok: &'static [u8]) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        for retry in [false, true] {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(&mut socket);
+            let mut request = String::new();
+            while !request.ends_with("\r\n\r\n") {
+                assert_ne!(reader.read_line(&mut request).await.unwrap(), 0);
+            }
+            assert!(request.starts_with("GET /test "));
+            let headers = request.to_ascii_lowercase();
+            assert_eq!(headers.contains("\r\naccept-encoding: identity\r\n"), retry);
+            if retry {
+                let header = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", ok.len());
+                socket.write_all(header.as_bytes()).await.unwrap();
+                socket.write_all(ok).await.unwrap();
+            } else {
+                socket.write_all(first.as_bytes()).await.unwrap();
+            }
+            socket.shutdown().await.unwrap();
+        }
+    });
+    format!("http://{address}/test")
+}

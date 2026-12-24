@@ -99,7 +99,7 @@ async fn available(
             .ok_or(Error::NoLoader)
     };
     let from_profile = async {
-        let fresh = http::fresh_client()?;
+        let fresh = http::retry_client()?;
         let bytes = probe(&fresh, &format!("{record}/profile/json")).await?;
         let patch: VersionPatch = serde_json::from_slice(&bytes)?;
         (patch.inherits_from == game
@@ -145,6 +145,14 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(builds, [profile_release("0.30.2".into())]);
+    }
+
+    #[tokio::test]
+    async fn a_blocked_record_does_not_hide_the_generated_profile() {
+        check_profile(Some(
+            b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        ))
+        .await;
     }
 
     #[tokio::test]

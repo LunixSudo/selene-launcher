@@ -8,9 +8,18 @@ the local cache. Test the file transfer before marking a new source as working.
 
 - [HTTP metadata](../crates/selene-core/src/http.rs) can try another source while
   the first one is still responding. The first valid document wins. A transient
-  failure may trigger one uncompressed request so a broken gzip stream does not
-  block the next attempt. Minecraft, Java and loader lists can reuse a saved
-  index when all providers are unavailable or ask for a long retry delay.
+  failure can trigger one retry over a fresh connection. Minecraft, Java and
+  loader lists can reuse a saved index when all providers are unavailable or
+  ask for a long retry delay.
+- Ordinary requests negotiate gzip or Brotli. After a broken compressed
+  response, eligible GET retries request `Accept-Encoding: identity`. Range
+  requests also ask for the original bytes so offsets stay meaningful.
+  The original size limits, checksums and publisher checks still apply.
+  This retry never replays a profile change or a sign-in request.
+- [OptiFine](../crates/selene-core/src/content/optifine.rs) reads up to 2 MiB
+  of the official listing. If the connection stalls, a following Minecraft
+  heading can confirm the end of a section. Only a complete page can confirm
+  that a version is missing. The player still initiates the download on the site.
 - [File transfers](../crates/selene-core/src/download/transfer.rs) give the
   preferred source a 650 ms head start. For a file with a known digest, a
   second source can begin if the first has yet to deliver the smaller of
@@ -27,7 +36,8 @@ the local cache. Test the file transfer before marking a new source as working.
 - The Quilt release list starts with the smaller Maven index. If the index
   or the profile check takes more than 1.5 seconds, Selene asks Quilt Meta
   for the game-specific list as well. A failed copy cannot cancel a valid
-  response that is still in flight.
+  response that is still in flight. If a version record returns 403, Selene
+  can verify the generated profile for the same game and loader version.
 - The client fetches its asset index alongside the loader profile. Quilt's
   version record includes the loader and mappings digests missing from the
   generated profile. Shared release libraries at the official Quilt and Fabric
@@ -100,7 +110,9 @@ installed as stable. The server JAR must match Paper's size and SHA-256.
 ## Purpur
 
 For each build, [the official API](https://api.purpurmc.org/v2/purpur/1.21.4/latest)
-supplies the build number, status and MD5. Selene also requires an independent
+supplies the build number, status and MD5. If the latest-build endpoint is
+unavailable, Selene reads the build number from the version index and checks
+the corresponding numbered record. Selene also requires an independent
 SHA-256 before fetching a JAR from Polars or ReviveNode. An unknown build stays
 on the official host. The launcher never substitutes an older build.
 

@@ -538,15 +538,24 @@ async fn fetch_with_retry(
         };
         match result {
             Err(err) if attempt < MAX_ATTEMPTS && is_retryable(&err) => {
-                if recovery.is_none()
-                    && !download.sha1.is_empty()
-                    && crate::http::quilt_library(&download.url)
-                    && matches!(
-                        err,
-                        Error::Http(_) | Error::SourceStalled | Error::DownloadInterrupted { .. }
-                    )
-                {
-                    recovery = Some(crate::http::recovery_client()?);
+                if recovery.is_none() {
+                    let pinned_quilt =
+                        !download.sha1.is_empty() && crate::http::quilt_library(&download.url);
+                    match &err {
+                        Error::Http(_)
+                        | Error::SourceStalled
+                        | Error::DownloadInterrupted { .. }
+                            if pinned_quilt =>
+                        {
+                            recovery = Some(crate::http::recovery_client()?);
+                        }
+                        Error::Http(source) | Error::DownloadInterrupted { source, .. }
+                            if source.is_decode() || source.is_body() || source.is_timeout() =>
+                        {
+                            recovery = Some(crate::http::retry_client()?);
+                        }
+                        _ => {}
+                    }
                 }
                 let delay = match err {
                     Error::RetryAfter(delay) => delay,
@@ -645,6 +654,57 @@ mod tests {
             }
         });
         format!("http://{address}/file.jar")
+    }
+
+    #[tokio::test]
+    async fn a_broken_encoding_gets_one_uncompressed_file_retry() {
+        let client = Client::builder().no_proxy().build().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file.jar");
+        for (encoding, queued) in [
+            (
+                "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 3\r\n\r\nbad",
+                false,
+            ),
+            (
+                "HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: 5\r\n\r\nbad",
+                true,
+            ),
+        ] {
+            let url = crate::test_http::retry_identity(encoding, b"abc").await;
+            if queued {
+                let download = Download {
+                    url,
+                    path: path.clone(),
+                    sha1: ABC_SHA1.to_owned(),
+                    size: 3,
+                };
+                fetch_with_retry(&client, &download, |_| {}).await.unwrap();
+            } else {
+                Artifact::exact(&path, 3, ABC_SHA1)
+                    .fetch::<Sha1>(&client, &[url], |_| {})
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(fs::read(&path).await.unwrap(), b"abc");
+            fs::remove_file(&path).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_broken_encoding_on_a_pinned_single_origin_download() {
+        let client = Client::builder().no_proxy().build().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("verified");
+        let url = crate::test_http::retry_identity(
+            "HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: 3\r\n\r\nbad",
+            b"abc",
+        )
+        .await;
+        verified::<Sha1>(&client, &url, ABC_SHA1, 3, &path, |_| {})
+            .await
+            .unwrap();
+        assert_eq!(fs::read(path).await.unwrap(), b"abc");
     }
 
     #[tokio::test]
