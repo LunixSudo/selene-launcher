@@ -3,9 +3,17 @@ use tokio::net::TcpListener;
 
 /// Local test files. Requests for unknown paths always get a 404.
 pub(crate) async fn serve(files: &[(&str, &[u8])]) -> String {
+    let replies: Vec<_> = files
+        .iter()
+        .map(|&(name, body)| (name, "200 OK", body))
+        .collect();
+    serve_responses(&replies).await
+}
+
+pub(crate) async fn serve_responses(files: &[(&str, &'static str, &[u8])]) -> String {
     let files: Vec<_> = files
         .iter()
-        .map(|(name, body)| (name.to_string(), body.to_vec()))
+        .map(|(name, status, body)| (name.to_string(), *status, body.to_vec()))
         .collect();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -17,8 +25,8 @@ pub(crate) async fn serve(files: &[(&str, &[u8])]) -> String {
                 continue;
             }
             let path = line.split_ascii_whitespace().nth(1).unwrap_or_default();
-            let (status, body) = match files.iter().find(|(name, _)| path == name) {
-                Some((_, body)) => ("200 OK", body.as_slice()),
+            let (status, body) = match files.iter().find(|(name, ..)| path == name) {
+                Some((_, status, body)) => (*status, body.as_slice()),
                 None => ("404 Not Found", &[][..]),
             };
             let mut header = String::new();
