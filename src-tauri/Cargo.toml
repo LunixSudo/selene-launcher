@@ -42,7 +42,7 @@ tauri-plugin-notification = "2.8.1"
 tauri-plugin-opener = "2.7.3"
 tauri-plugin-single-instance = "2.5.5"
 tempfile = "3.27.0"
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 tokio = { version = "1.55.0", features = ["fs", "io-util", "macros", "process", "sync", "time"] }
 # Keep the system trash on Windows and Linux without the optional chrono support.
 trash = { version = "5.4.2", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop"] }

@@ -536,7 +536,10 @@
                       current.speedLimitKib === null
                         ? "unlimited"
                         : String(current.speedLimitKib / 1024),
-                    (value) => launcher.save({ speedLimitKib: value === "unlimited" ? null : Number(value) * 1024 })
+                    (value) =>
+                      launcher.save({
+                        speedLimitKib: value === "unlimited" ? null : Number(value) * 1024,
+                      })
                   }
                   options={speedOptions}
                 />

@@ -80,8 +80,8 @@
   bind:open={
     () => !!editor.confirm,
     (open) => {
-    if (!open) editor.confirm = null;
-  }
+      if (!open) editor.confirm = null;
+    }
   }
   title={t("workbench.dirty")}
   message={t("workbench.discardAsk", { path: title })}
