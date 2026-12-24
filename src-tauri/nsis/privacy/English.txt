@@ -1,6 +1,6 @@
 ﻿Selene Launcher Privacy Policy
 
-December 23, 2026, revision 3.
+December 24, 2026.
 
 Selene Launcher is a free, open-source launcher for Minecraft: Java Edition. It has no servers of its own. If you publish a report on GitHub, the developers and anyone else can read it.
 

@@ -27,6 +27,12 @@ pub(super) async fn check_suggestions(listener: completions::Listener) {
         .expect("Plugin did not connect")
         .flatten()
         .expect("Plugin disconnected");
+    // A supplementary character must not close the channel for subsequent requests.
+    let matches = client
+        .suggest(format!("say {DRAFT}\u{1f319}"))
+        .await
+        .unwrap();
+    assert_eq!(matches, Vec::<String>::new());
     for (line, expected) in [
         ("lp v", "verbose"),
         ("luckperms verbose ", "record"),
@@ -41,8 +47,6 @@ pub(super) async fn check_suggestions(listener: completions::Listener) {
             "{line}: {options:?}"
         );
     }
-    let matches = client.suggest(format!("say {DRAFT}")).await.unwrap();
-    assert_eq!(matches, Vec::<String>::new());
     drop(client);
     connection.await.unwrap();
     assert!(events.recv().await.unwrap().is_none());

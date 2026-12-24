@@ -87,7 +87,7 @@ public final class SeleneCompletions extends JavaPlugin {
                 byte[] request = new byte[length];
                 input.readFully(request);
                 String line = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(request)).toString();
-                if (line.chars().anyMatch(SeleneCompletions::invalidCharacter)) return;
+                if (line.codePoints().anyMatch(SeleneCompletions::invalidCharacter)) return;
                 respond(line, output);
                 output.flush();
             }
