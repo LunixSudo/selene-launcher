@@ -163,14 +163,23 @@ completion results and logs.
 
 ## Paper console
 
-The [optional plugin](integrations/paper/) targets Paper 1.21.4. Build it with
-Python 3.11 or later and JDK 21 against an original Paper 1.21.4 build 232 server
-JAR. The build script checks the JAR, uses its bundled API and writes
-`target/SeleneCompletions.jar`. No Paper classes are included in the plugin.
+The [optional plugin](integrations/paper/) targets Java 8 bytecode. Build with
+Python 3.10 or later and JDK 21. The script checks the SHA-256 of the original
+Paper 1.21.4 build 232 server JAR before reading its API. It writes
+`target/SeleneCompletions.jar` without redistributing Paper classes.
 
 ```sh
 python -B scripts/paper-completions.py /path/to/paper-1.21.4-232.jar
+pnpm tauri build --features bundled-paper
 ```
+
+Use `--download` instead of a JAR path to fetch the pinned server. The Build
+workflow uses this option. Without the `bundled-paper` feature, the launcher
+still connects to a manually installed plugin. To add a build to
+[`TESTED`](crates/selene-core/src/server/completions/bundle.rs), verify startup,
+plugin suggestions, no command dispatch and shutdown on that exact Paper or Purpur
+build. Use `MANUAL_ONLY` for tested experimental builds. Never infer support from
+the Minecraft version alone.
 
 IDEs and CodeQL use [the Maven project](integrations/paper/pom.xml) to resolve
 the Paper 1.21.4 API and its dependencies. Check the source with
@@ -178,19 +187,21 @@ the Paper 1.21.4 API and its dependencies. Check the source with
 command above to build against the exact API in build 232 even if the Maven
 snapshot changes.
 
-To include the plugin in the existing `live_paper_1_21_4` test, set
-`SELENE_TEST_PAPER_COMPLETIONS=yes` for that test only. The test downloads Java,
-Paper and LuckPerms, starts a temporary server on loopback and writes `eula=true`.
+To include the plugin in `live_paper_1_21_4` or `live_purpur_1_21_4`, set
+`SELENE_TEST_PAPER_COMPLETIONS=yes` for that test only. Each test downloads Java,
+the server and LuckPerms, starts a temporary server on loopback and writes `eula=true`.
 Only run it if you have accepted the [Minecraft EULA](https://www.minecraft.net/eula).
 The test also requires `SELENE_TEST_ACCEPT_EULA_1_21_4=yes`.
 
 ```sh
-cargo test --locked -p selene-core live_paper_1_21_4 -- --ignored --nocapture
+cargo test --locked -p selene-core --features bundled-paper live_paper_1_21_4 -- --ignored --nocapture
 ```
 
-Keep the wire limits consistent in `server/completions.rs` and `SeleneCompletions.java`.
-Only an explicit request may send a draft. Test cancellation, reconnection and
-edits while waiting for a response.
+Keep the input and result limits consistent in `server/completions.rs` and
+`SeleneCompletions.java`. The launcher gives the child process a fresh loopback
+endpoint and a one-time ticket. Never log the process environment or command drafts.
+Only a manual request or a per-server opt-in may send a draft. Test cancellation,
+reconnection and edits while waiting for a response.
 
 ## Live backgrounds
 

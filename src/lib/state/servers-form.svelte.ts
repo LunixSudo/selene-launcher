@@ -15,6 +15,7 @@ import {
   rememberServer,
   serverLibrary,
 } from "./server-library.svelte.ts";
+import { settings } from "./settings.svelte.ts";
 
 export const engineOptions = (Object.keys(engines) as Engine[]).map((value) => ({
   value,
@@ -52,6 +53,15 @@ export class ServerForm {
   memoryMb = $state(2048);
   maxMemory = $state(65536);
   consent = $state(false);
+  includePaper = $state(false);
+  private paperVersions = $state.raw<string[]>([]);
+  supportsPaper = $derived(
+    !this.changing &&
+      !this.editing &&
+      !this.archive &&
+      supportsPlugins(this.engine) &&
+      this.paperVersions.includes(this.version),
+  );
 
   defaultName = $derived(
     this.version
@@ -155,6 +165,10 @@ export class ServerForm {
     this.readMemoryLimit();
     this.editing = server && "id" in server ? server.id : undefined;
     this.archive = server && "archive" in server ? server.archive : archive;
+    this.includePaper =
+      server && "paperCompletions" in server
+        ? !!server.paperCompletions
+        : settings.installPaperCompletions;
     this.keepVersion = (!!server && !this.editing) || !!this.archive;
     this.name = server?.name ?? archive?.name ?? "";
     this.port = server?.port ?? 25565;
@@ -187,14 +201,26 @@ export class ServerForm {
     }
     this.engine = chosen;
     this.versions = [];
+    this.paperVersions = [];
     this.versionsLoading = true;
     this.versionError = "";
     try {
-      const { versions: result, older } = server
-        ? await local.changeChoices(server.id, chosen)
-        : { versions: await local.versions(chosen), older: [] };
+      const [{ versions: result, older }, paperVersions] = await Promise.all([
+        server
+          ? local.changeChoices(server.id, chosen)
+          : local.versions(chosen).then((versions) => ({ versions, older: [] })),
+        supportsPlugins(chosen) && !server && !this.archive
+          ? local
+              .paperBuilds()
+              .then((items) =>
+                items.filter(([engine]) => engine === chosen).map(([, version]) => version),
+              )
+              .catch(() => [])
+          : [],
+      ]);
       if (request !== this.request || !this.open) return;
       this.versions = result;
+      this.paperVersions = paperVersions;
       this.older = older;
       if (!this.keepVersion && !result.includes(this.version))
         this.version =
@@ -226,6 +252,7 @@ export class ServerForm {
         port: this.port,
         memoryMb: this.memoryMb,
         acceptEula: this.consent,
+        ...(this.supportsPaper && { paperCompletions: this.includePaper }),
         ...(this.archive && { archive: this.archive }),
       });
       return;

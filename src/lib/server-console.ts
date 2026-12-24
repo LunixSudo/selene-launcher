@@ -19,10 +19,15 @@ export function commandText(input: string) {
   return input.trim().replace(/^\//, "").trimStart();
 }
 
+export function invalidCommandCharacters(input: string) {
+  // Check before trimming. Never silently join lines or replace a partial UTF-16 pair.
+  return /[\p{Cc}\p{Cs}\u2028\u2029]/u.test(input);
+}
+
 export function invalidCommand(input: string) {
   const text = commandText(input);
   return (
-    /\p{Cc}/u.test(text) ||
+    invalidCommandCharacters(input) ||
     (text.length * 3 > MAX_COMMAND_BYTES && encoder.encode(text).length > MAX_COMMAND_BYTES)
   );
 }

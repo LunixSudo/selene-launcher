@@ -116,9 +116,12 @@ and there is no cracked mode.
   names or `execute run ` to see commands, including those declared by plugins.
   Running `help` or `lp help` can add more suggestions for this session. Some
   commands registered at runtime only appear when the server provides them.
-- The [optional Paper plugin](integrations/paper/) can ask a running Paper 1.21.4
-  server for suggestions. Choose **Paper** or press Ctrl+Shift+Space to share the
-  text up to the cursor with the server and its plugins. Tab alone stays local.
+- Selene installs SeleneCompletions by default on new servers running a
+  [tested Paper or Purpur build](integrations/paper/), except experimental builds.
+  Choose **Server suggestions** or press Ctrl+Shift+Space to share the
+  text before the cursor with this server and its plugins. Enable **Auto-suggest**
+  separately in each console to share while typing. Tab alone sends nothing.
+  If the plugin is missing, Selene offers to install the bundled copy.
 - Zoom in on screenshots, move between them with the arrow keys and copy them.
 - Switch tabs in an instance and return to the same catalog search, categories and
   sort order. Selene checks the installed files again when you return.

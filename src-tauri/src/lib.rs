@@ -104,6 +104,8 @@ pub fn run() {
             local_servers::take_server_editor_files,
             local_servers::local_server_versions,
             local_servers::create_local_server,
+            local_servers::paper_completion_builds,
+            local_servers::install_paper_completions,
             local_servers::server_change_choices,
             local_servers::change_local_server,
             local_servers::configure_local_server,

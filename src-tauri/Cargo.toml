@@ -10,6 +10,7 @@ homepage.workspace = true
 publish = false
 
 [features]
+bundled-paper = ["selene-core/bundled-paper"]
 local-preview = []
 
 [lib]

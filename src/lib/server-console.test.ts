@@ -30,6 +30,8 @@ test("validates the bytes that will reach the server after stripping the slash",
   expect(invalidCommand("say hello\rstop")).toBe(true);
   expect(invalidCommand("say hello\nlist")).toBe(true);
   expect(invalidCommand("say hello\u0000world")).toBe(true);
+  for (const draft of ["\nhelp", "list\u2029", "say\u2028stop", "/\tlist", "say \udfff"])
+    expect(invalidCommand(draft)).toBe(true);
 });
 
 test("history restores the unfinished command and retains only recent successful entries", () => {

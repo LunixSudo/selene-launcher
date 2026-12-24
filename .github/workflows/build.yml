@@ -60,9 +60,15 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 # zizmor: ignore[cache-poisoning]
         if: github.ref_type != 'tag'
       - run: pnpm install --frozen-lockfile
+      - name: Compile the bundled Paper console plugin
+        shell: pwsh
+        run: |
+          $python = if ($IsWindows) { "python" } else { "python3" }
+          $javac = Join-Path $env:JAVA_HOME_21_X64 "bin/javac"
+          & $python -B scripts/paper-completions.py --download --javac $javac
       - name: Build the launcher
         shell: pwsh
-        run: pnpm tauri build --bundles "$env:SELENE_BUNDLES"
+        run: pnpm tauri build --features bundled-paper --bundles "$env:SELENE_BUNDLES"
         env:
           SELENE_BUNDLES: ${{ matrix.bundles }}
           CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}

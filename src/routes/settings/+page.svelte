@@ -17,6 +17,8 @@
   import StylePresets from "#lib/components/StylePresets.svelte";
   import { openExternal } from "#lib/external-links.svelte.ts";
   import { CHECKED_LOCALES, locale, t } from "#lib/i18n/index.svelte.ts";
+  import { serverText as s } from "#lib/i18n/local-servers.ts";
+  import { local } from "#lib/local-servers.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
   import { backdropPreview } from "#lib/state/backdrop-preview.svelte.ts";
   import { uninstallLauncher } from "#lib/state/exit.ts";
@@ -61,6 +63,14 @@
     positions[section] ??= { top: 0 };
     return scrollFade(node, positions[section]);
   }
+
+  let paperAvailable = $state(false);
+  onMount(() => {
+    void local.paperBuilds().then(
+      (versions) => (paperAvailable = versions.length > 0),
+      () => (paperAvailable = false),
+    );
+  });
 
   async function checkUpdates(button: HTMLButtonElement) {
     const row = button.closest(".row");
@@ -621,6 +631,15 @@
             </div>
             <input class="switch" type="checkbox" bind:checked={settings.discordStatus}>
           </label>
+          {#if paperAvailable}
+            <label class="row switch-row">
+              <div>
+                <h3>{s("paperInstall")}</h3>
+                <p>{s("paperInstallHint")}</p>
+              </div>
+              <input class="switch" type="checkbox" bind:checked={settings.installPaperCompletions}>
+            </label>
+          {/if}
           <div class="row">
             <div>
               <h3>{t("settings.language")}</h3>

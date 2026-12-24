@@ -8,6 +8,7 @@ import { ServerCatalog } from "./server-catalog.svelte.ts";
 import { clearServerEditorState } from "./server-editor.svelte.ts";
 import { removeServer, serverLibrary } from "./server-library.svelte.ts";
 import { ServersPage } from "./servers-page.svelte.ts";
+import { settings } from "./settings.svelte.ts";
 
 vi.mock("$app/navigation", () => ({ goto: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
@@ -57,6 +58,7 @@ afterEach(() => {
   page.dispose();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 
@@ -982,7 +984,60 @@ test("server catalog reuse depends on the server, engine and game version", asyn
   await vi.runAllTimersAsync();
 });
 
+test("only a fresh compatible Paper server offers the plugin and remembers an opt-out on retry", async () => {
+  vi.spyOn(local, "versions").mockResolvedValue(["1.21.4", "1.21.4-pre1"]);
+  vi.spyOn(local, "paperBuilds").mockResolvedValue([["paper", "1.21.4", "232"]]);
+  const create = vi.spyOn(local, "create").mockRejectedValue("interrupted");
+  const { form } = page;
+  await form.show();
+  expect(form.supportsPaper).toBe(false);
+  await form.loadVersions("paper");
+  expect(form.supportsPaper).toBe(true);
+  expect(form.includePaper).toBe(true);
+  form.chooseVersion("1.21.4-pre1");
+  expect(form.supportsPaper).toBe(false);
+  form.chooseVersion("1.21.4");
+  form.includePaper = false;
+  form.consent = true;
+  await form.submit();
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ paperCompletions: false }));
+  await form.retryInstallation();
+  expect(form.includePaper).toBe(false);
+  expect(form.supportsPaper).toBe(true);
+  form.includePaper = true;
+  form.consent = true;
+  await form.submit();
+  expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ paperCompletions: true }));
+});
+
+test("global opt-out, unsupported engines and unavailable bundles keep normal setup", async () => {
+  vi.spyOn(local, "versions").mockResolvedValue(["1.21.4"]);
+  vi.spyOn(local, "paperBuilds")
+    .mockResolvedValueOnce([["paper", "1.21.4", "232"]])
+    .mockRejectedValue("missing");
+  const { form } = page;
+  const previous = settings.installPaperCompletions;
+  try {
+    settings.installPaperCompletions = false;
+    await form.show();
+    await form.loadVersions("paper");
+    expect(form.includePaper).toBe(false);
+    expect(form.supportsPaper).toBe(true);
+    await form.loadVersions("purpur");
+    expect(form.supportsPaper).toBe(false);
+    await form.loadVersions("paper");
+    expect(form.supportsPaper).toBe(false);
+    form.consent = true;
+    expect(form.canSubmit).toBe(true);
+  } finally {
+    settings.installPaperCompletions = previous;
+  }
+});
+
 test("import creates an independent server, preserving the original after a failed retry", async () => {
+  const support = vi
+    .spyOn(local, "paperBuilds")
+    .mockResolvedValue([[server.engine, server.version, server.build]]);
   const archive = {
     path: "C:/exports/first.zip",
     name: "First",
@@ -999,6 +1054,8 @@ test("import creates an independent server, preserving the original after a fail
     .mockResolvedValueOnce({ ...server, id: "new", name: "First (2)", port: 25566 });
   const form = page.form;
   await form.importArchive(archive);
+  expect(support).not.toHaveBeenCalled();
+  expect(form.supportsPaper).toBe(false);
   expect(form).toMatchObject({
     archive,
     editing: undefined,
@@ -1073,4 +1130,205 @@ test("import never falls back to another release when the requested server is un
   form.consent = true;
   expect(form.version).toBe("1.20.1");
   expect(form.canSubmit).toBe(false);
+});
+
+function setupPlugin() {
+  const values = new Map<string, string>();
+  vi.stubGlobal("window", {
+    localStorage: {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    },
+  });
+  const targets = vi.spyOn(local, "paperBuilds").mockResolvedValue([
+    ["paper", "1.21.4", "232"],
+    ["purpur", "1.21.4", "2416"],
+  ]);
+  const install = vi.spyOn(local, "installPaper").mockResolvedValue(undefined);
+  const start = vi.spyOn(local, "start").mockResolvedValue(undefined);
+  const plugin = { ...addon, name: "SeleneCompletions.jar" };
+  const select = (id = "A") => page.select(id, id, "paper", "1.21.4", "232");
+  return { values, targets, install, start, plugin, select };
+}
+
+test("setup is offered only on the exact server builds shipped by the launcher", async () => {
+  const { targets, install, select } = setupPlugin();
+  await page.select("A", "A", "fabric", "1.21.4", "232");
+  expect(targets).not.toHaveBeenCalled();
+  expect(page.details.paperReady).toBe(false);
+  await page.select("A", "A", "purpur", "1.21.4", "232");
+  expect(page.details.paperReady).toBe(false);
+  await page.select("A", "A", "purpur", "1.21.4", "2416");
+  expect(page.details.paperReady).toBe(true);
+  await select();
+  expect(page.details.paperReady).toBe(true);
+  expect(page.details.paperAction).toBe("install");
+  page.details.setPaperAutomatic(true);
+  expect(page.details.paper.automatic).toBe(false);
+  expect(install).not.toHaveBeenCalled();
+});
+
+test("setup runs on confirmation and grants suggestions only to that server", async () => {
+  const { select, install, plugin, start } = setupPlugin();
+  await select();
+  await page.details.confirmPaper("enable", false);
+  expect(install).not.toHaveBeenCalled();
+  vi.mocked(local.addons).mockResolvedValue([plugin]);
+  await page.details.confirmPaper("install", false);
+  expect(install).toHaveBeenCalledWith("A", ["paper", "1.21.4", "232"], "install");
+  expect(start).not.toHaveBeenCalled();
+  expect(page.details.paperAction).toBeUndefined();
+  expect(page.details.paper.automatic).toBe(true);
+  await select("B");
+  expect(page.details.paper.automatic).toBe(false);
+  await select();
+  expect(page.details.paper.automatic).toBe(true);
+  vi.spyOn(local, "enable").mockResolvedValue(undefined);
+  await page.details.toggleAddon(plugin);
+  expect(page.details.paperAction).toBe("enable");
+  expect(page.details.paper.automatic).toBe(false);
+  await page.details.confirmPaper("enable", false);
+  expect(install).toHaveBeenLastCalledWith("A", ["paper", "1.21.4", "232"], "enable");
+  expect(page.details.paper.automatic).toBe(true);
+});
+
+test("a running server is never interrupted and a queued setup can be cancelled", async () => {
+  const { select, install, start } = setupPlugin();
+  vi.mocked(local.console).mockResolvedValue(running);
+  await select();
+  await page.details.confirmPaper("install", false);
+  expect(page.details.paperScheduled).toBeUndefined();
+  await page.details.confirmPaper("install", true);
+  expect(page.details.paperScheduled).toBe("install");
+  expect(page.details.paper.automatic).toBe(false);
+  expect(install).not.toHaveBeenCalled();
+  expect(start).not.toHaveBeenCalled();
+  await select();
+  expect(page.details.paperScheduled).toBe("install");
+  page.details.setPaperAutomatic(false);
+  vi.mocked(local.console).mockResolvedValue(stopped);
+  await select();
+  await page.details.start();
+  expect(install).not.toHaveBeenCalled();
+  expect(start).toHaveBeenCalledWith("A");
+});
+
+test("a queued setup is consumed before start, never repeated after failure and never blocks start", async () => {
+  const { select, install, start } = setupPlugin();
+  vi.mocked(local.console).mockResolvedValue(running);
+  await select();
+  await page.details.confirmPaper("install", true);
+  vi.mocked(local.console).mockResolvedValue(stopped);
+  await page.select("A", "A", "paper", "1.21.4", "233");
+  expect(page.details.paperScheduled).toBeUndefined();
+  await select();
+  install.mockRejectedValueOnce("conflict");
+  await page.details.start();
+  expect(install).toHaveBeenCalledExactlyOnceWith("A", ["paper", "1.21.4", "232"], "install");
+  expect(install).toHaveBeenCalledBefore(start);
+  expect(start).toHaveBeenCalledOnce();
+  expect(page.details.paperIssue).toBe("paperSetupFailed");
+  expect(page.details.paper.automatic).toBe(false);
+  await select();
+  await page.details.start();
+  expect(install).toHaveBeenCalledTimes(1);
+  expect(start).toHaveBeenCalledTimes(2);
+});
+
+test("confirmed setup for a live server survives navigation and enables sharing only on success", async () => {
+  const { select, install, start, plugin } = setupPlugin();
+  vi.mocked(local.console).mockResolvedValue(running);
+  await select();
+  await page.details.confirmPaper("install", true);
+  vi.mocked(local.console).mockResolvedValue(stopped);
+  await select("B");
+  expect(page.details.paperScheduled).toBeUndefined();
+  await select();
+  vi.mocked(local.addons).mockResolvedValue([plugin]);
+  await page.details.start();
+  expect(install).toHaveBeenCalledBefore(start);
+  expect(page.details.paper.automatic).toBe(true);
+  expect(page.details.paperScheduled).toBeUndefined();
+  expect(page.details.paperIssue).toBeUndefined();
+  expect(page.details.paperAction).toBeUndefined();
+});
+
+test("failure to read or persist an installation choice cannot authorize a future action", async () => {
+  const { select, install } = setupPlugin();
+  vi.mocked(local.console).mockResolvedValue(running);
+  await select();
+  vi.stubGlobal("window", {
+    get localStorage() {
+      throw new Error("not available");
+    },
+  });
+  await page.details.confirmPaper("install", true);
+  expect(page.details.paperIssue).toBe("paperSaveFailed");
+  expect(page.details.paperScheduled).toBeUndefined();
+  vi.mocked(local.console).mockResolvedValue(stopped);
+  await select();
+  await page.details.start();
+  expect(install).not.toHaveBeenCalled();
+  expect(page.details.paper.automatic).toBe(false);
+});
+
+test("a failed opt-out write cannot silently restore automatic drafts on navigation", async () => {
+  const { select, plugin } = setupPlugin();
+  vi.mocked(local.addons).mockResolvedValue([plugin]);
+  await select("permission");
+  page.details.setPaperAutomatic(true);
+  expect(page.details.paper.automatic).toBe(true);
+  const remove = vi.spyOn(window.localStorage, "removeItem").mockImplementation(() => {
+    throw new Error("storage unavailable");
+  });
+  page.details.setPaperAutomatic(false);
+  expect(page.details.paperIssue).toBe("paperSaveFailed");
+  expect(page.details.paper.automatic).toBe(false);
+  await select("B");
+  await select("permission");
+  expect(page.details.paper.automatic).toBe(false);
+  remove.mockRestore();
+  page.details.setPaperAutomatic(true);
+  expect(page.details.paper.automatic).toBe(true);
+  page.details.setPaperAutomatic(false);
+});
+
+test("cancelled setup is not retried if the local store refused to clear it", async () => {
+  const { select, start, install } = setupPlugin();
+  vi.mocked(local.console).mockResolvedValue(running);
+  await select("cancelled");
+  await page.details.confirmPaper("install", true);
+  expect(page.details.paperScheduled).toBe("install");
+  const remove = vi.spyOn(window.localStorage, "removeItem").mockImplementation(() => {
+    throw new Error("storage unavailable");
+  });
+  page.details.setPaperAutomatic(false);
+  expect(page.details.paperIssue).toBe("paperSaveFailed");
+  remove.mockRestore();
+  vi.mocked(local.console).mockResolvedValue(stopped);
+  await select("cancelled");
+  await page.details.start();
+  expect(install).not.toHaveBeenCalled();
+  expect(start).toHaveBeenCalledOnce();
+  expect(page.details.paper.automatic).toBe(false);
+});
+
+test("a queued setup does not wait for unrelated plugins to finish re-indexing", async () => {
+  const { select, plugin, install, start } = setupPlugin();
+  vi.mocked(local.console).mockResolvedValue(running);
+  await select("reindex");
+  await page.details.confirmPaper("install", true);
+  vi.mocked(local.console).mockResolvedValue(stopped);
+  await select("reindex");
+  const files = Promise.withResolvers<(typeof plugin)[]>();
+  vi.mocked(local.addons).mockReturnValueOnce(files.promise);
+  const launch = page.details.start();
+  try {
+    await vi.waitFor(() => expect(start).toHaveBeenCalledOnce(), { timeout: 500 });
+    expect(install).toHaveBeenCalledBefore(start);
+  } finally {
+    files.resolve([plugin]);
+    await launch;
+  }
 });

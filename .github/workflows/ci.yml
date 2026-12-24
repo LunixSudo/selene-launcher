@@ -70,10 +70,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Prepare frontend dist
         run: mkdir build
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - name: Compile the bundled console plugin
+        run: python3 -B scripts/paper-completions.py --download --javac "$JAVA_HOME_21_X64/bin/javac"
+      - run: cargo clippy --workspace --features bundled-paper --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --features bundled-paper --locked
       - name: Check Minecraft world locks against Java
-        run: cargo test --workspace --locked --lib java_world_lock -- --ignored
+        run: cargo test --workspace --features bundled-paper --locked --lib java_world_lock -- --ignored
 
   dependencies:
     runs-on: ubuntu-24.04

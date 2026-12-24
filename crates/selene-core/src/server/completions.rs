@@ -13,6 +13,10 @@ use tokio::time::timeout;
 
 use super::Engine;
 
+mod bundle;
+pub(super) use bundle::install_for_new_server;
+pub use bundle::{Setup, bundled_builds, install_requested};
+
 #[cfg(test)]
 mod tests;
 
@@ -39,7 +43,7 @@ struct Request {
 
 pub(super) async fn prepare(dir: &Path, engine: Engine, java: &mut Command) -> Option<Listener> {
     java.env_remove(ENV);
-    if engine != Engine::Paper {
+    if !engine.plugins() {
         return None;
     }
     crate::fs::check_unlinked(dir, Path::new(PLUGIN)).ok()?;
@@ -78,10 +82,22 @@ impl Listener {
         }
     }
 
-    pub async fn serve(self, notify: impl Fn(Option<Client>)) {
-        let Ok(Some(mut stream)) = timeout(Duration::from_secs(180), self.accept()).await else {
-            return;
+    pub async fn serve(
+        self,
+        server_ready: impl Future<Output = ()>,
+        notify: impl Fn(Option<Client>),
+    ) {
+        // A first start can spend several minutes fetching libraries before enabling plugins.
+        // The caller drops this future on process exit, even if the server never reports ready.
+        let deadline = async {
+            server_ready.await;
+            tokio::time::sleep(Duration::from_secs(30)).await;
         };
+        let connected = tokio::select! {
+            stream = self.accept() => stream,
+            () = deadline => return,
+        };
+        let Some(mut stream) = connected else { return };
         let (sender, mut requests) = mpsc::channel(1);
         notify(Some(Client(sender)));
         let mut idle = [0];
@@ -108,9 +124,13 @@ impl Listener {
     }
 }
 
+fn invalid_character(ch: char) -> bool {
+    ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')
+}
+
 impl Client {
     pub async fn suggest(&self, prefix: String) -> Option<Vec<String>> {
-        if prefix.len() > MAX_INPUT || prefix.chars().any(char::is_control) {
+        if prefix.len() > MAX_INPUT || prefix.chars().any(invalid_character) {
             return None;
         }
         let (reply, result) = oneshot::channel();
@@ -142,7 +162,11 @@ async fn exchange(stream: &mut TcpStream, prefix: &str) -> io::Result<Option<Vec
         let mut data = vec![0; len];
         stream.read_exact(&mut data).await?;
         let label = String::from_utf8(data).map_err(|_| io::ErrorKind::InvalidData)?;
-        if label.trim().is_empty() || label.chars().any(char::is_control) {
+        if label
+            .chars()
+            .all(|ch| ch.is_whitespace() || ch == '\u{feff}')
+            || label.chars().any(invalid_character)
+        {
             return Err(io::ErrorKind::InvalidData.into());
         }
         labels.push(label);

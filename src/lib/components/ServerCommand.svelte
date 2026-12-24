@@ -1,12 +1,15 @@
 <script lang="ts">
+  import { slide } from "svelte/transition";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { serverText as s } from "#lib/i18n/local-servers.ts";
   import { popup } from "#lib/popup.ts";
   import { MAX_COMMAND_BYTES } from "#lib/server-console.ts";
   import { CommandInput } from "#lib/state/command-input.svelte.ts";
   import type { ServerDetails } from "#lib/state/servers-details.svelte.ts";
+  import { motionEnabled } from "#lib/state/settings.svelte.ts";
   import { overflowTooltip } from "#lib/tooltip.ts";
-  import Dialog from "./Dialog.svelte";
+
+  import ServerSuggestions from "./ServerSuggestions.svelte";
 
   let { details, busy }: { details: ServerDetails; busy: boolean } = $props();
   const id = $props.id();
@@ -18,13 +21,14 @@
       return detail;
     return undefined;
   });
-  const paper = input.paper;
-  const paperLabel = $derived(`${s("paperSuggest")} · Ctrl+Shift+Space`);
+  const paper = $derived(details.paper);
+  const reveal = $derived({ duration: motionEnabled() ? 190 : 0 });
+  const paperLabel = $derived(`${s("paperNotice")} · Ctrl+Shift+Space`);
   const hint = $derived(
     paper.status
       ? s(paper.status)
       : paper.help
-        ? "Paper"
+        ? s("paperSuggest")
         : [input.help?.usage, sharedDetail].filter(Boolean).join(" "),
   );
   const available = $derived(input.count > 0);
@@ -41,188 +45,171 @@
   });
 </script>
 
-<form class="command-row" onsubmit={input.submit}>
-  <div class="field" bind:clientWidth={width}>
-    <input
-      bind:this={input.element}
-      value={details.command}
-      role="combobox"
-      aria-label={s("command")}
-      aria-controls={available ? id : undefined}
-      aria-haspopup="listbox"
-      aria-expanded={available}
-      aria-activedescendant={available ? `${id}-${input.active}` : undefined}
-      aria-autocomplete="list"
-      aria-invalid={input.invalid}
-      aria-describedby={input.invalid ? `${id}-error` : hint ? `${id}-hint` : undefined}
-      aria-keyshortcuts={paper.session === undefined
-        ? "Control+Space"
-        : "Control+Space Control+Shift+Space"}
-      aria-busy={paper.pending}
-      placeholder={s("command")}
-      maxlength={2 * MAX_COMMAND_BYTES}
-      {disabled}
-      autocomplete="off"
-      autocapitalize="off"
-      spellcheck="false"
-      onbeforeinput={input.beforeInput}
-      oninput={input.input}
-      onpaste={input.paste}
-      onkeydown={input.keydown}
-      onkeyup={input.keyup}
-      onscroll={(event) => (scroll = event.currentTarget.scrollLeft)}
-      onpointerup={input.select}
-      oncompositionstart={input.composition}
-      oncompositionend={input.composition}
-      onblur={input.hide}
-    >
-    <div class="mirror" aria-hidden="true">
-      <div style:translate={`${-scroll}px 0`}>
-        <span bind:offsetWidth={prefixWidth}>{details.command.slice(0, input.help?.from ?? 0)}</span
-        ><span>{input.help?.prefix ?? ""}</span>{ghost}
-      </div>
-      <span class="measure" bind:offsetWidth={hintWidth}>{available ? "" : hint}</span>
-    </div>
-    {#if available || hint}
-      <div
-        class="suggestions"
-        style:--offset={`${offset}px`}
-        style:--width={`${width}px`}
-        style:--rows={input.visible.length}
-        style:--row-height={`${input.menu.rowHeight}px`}
-        style:--footer-height={`${input.menu.footerHeight}px`}
-        style:max-height={`${input.menu.maxHeight}px`}
-        style:--hint-width={`${hintWidth}px`}
-        transition:popup={5}
+{#if details.running || details.output.lines.length}
+  <form class="command-row" onsubmit={input.submit}>
+    <div class="field" bind:clientWidth={width}>
+      <input
+        bind:this={input.element}
+        value={details.command}
+        role="combobox"
+        aria-label={s("command")}
+        aria-controls={available ? id : undefined}
+        aria-haspopup="listbox"
+        aria-expanded={available}
+        aria-activedescendant={available ? `${id}-${input.active}` : undefined}
+        aria-autocomplete="list"
+        aria-invalid={input.invalid}
+        aria-describedby={input.invalid ? `${id}-error` : hint ? `${id}-hint` : undefined}
+        aria-keyshortcuts={paper.session === undefined
+          ? "Control+Space"
+          : "Control+Space Control+Shift+Space"}
+        aria-busy={paper.pending}
+        placeholder={s("command")}
+        maxlength={2 * MAX_COMMAND_BYTES}
+        {disabled}
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+        onbeforeinput={input.beforeInput}
+        oninput={input.input}
+        onpaste={input.paste}
+        onkeydown={input.keydown}
+        onkeyup={input.keyup}
+        onscroll={(event) => (scroll = event.currentTarget.scrollLeft)}
+        onpointerup={input.select}
+        oncompositionstart={input.composition}
+        oncompositionend={input.composition}
+        onblur={input.hide}
       >
-        {#if available}
-          <div
-            class="choices"
-            style:--active={input.active - input.first}
-            {id}
-            role="listbox"
-            aria-label={s("command")}
-            {@attach input.wheel}
-          >
-            {#each input.visible as candidate, i (candidate.label)}
-              {const index = $derived(input.first + i)}
-              <div
-                id={`${id}-${index}`}
-                role="option"
-                tabindex="-1"
-                aria-selected={input.active === index}
-                aria-posinset={index + 1}
-                aria-setsize={input.count}
-                {@attach overflowTooltip(candidate.label)}
-                onpointerdown={(event) => event.preventDefault()}
-                onclick={() => input.choose(candidate)}
-                onkeydown={input.keydown}
-              >
-                {#if candidate.swatch}
-                  <i
-                    class="command-swatch"
-                    aria-hidden="true"
-                    style:background-color={candidate.swatch}
-                  ></i>
-                {/if}
-                <span>{candidate.label}</span>
-                {#if candidate.detail && !sharedDetail}
-                  <small>{candidate.detail}</small>
-                {/if}
-              </div>
-            {/each}
-          </div>
-        {/if}
-        <div class="help">
-          {#if hint}
-            <code id={`${id}-hint`} role="status" {@attach overflowTooltip(hint)}>{hint}</code>
-          {/if}
-          {#if available}
-            <span>{input.active + 1} / {input.count}</span>
-            <kbd>↑↓</kbd>
-            <kbd>Tab</kbd>
-          {/if}
+      <div class="mirror" aria-hidden="true">
+        <div style:translate={`${-scroll}px 0`}>
+          <span bind:offsetWidth={prefixWidth}
+            >{details.command.slice(0, input.help?.from ?? 0)}</span
+          ><span>{input.help?.prefix ?? ""}</span>{ghost}
         </div>
+        <span class="measure" bind:offsetWidth={hintWidth}>{available ? "" : hint}</span>
       </div>
-    {/if}
-  </div>
-  {#if paper.session !== undefined}
-    <button
-      type="button"
-      class="pill-button paper"
-      disabled={disabled || input.invalid || paper.pending}
-      title={paperLabel}
-      aria-label={paperLabel}
-      aria-keyshortcuts="Control+Shift+Space"
-      onpointerdown={(event) => event.preventDefault()}
-      onclick={input.requestPaper}
-    >
-      <svg
-        width="16"
-        height="16"
-        viewBox="0 0 16 16"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.5"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
+      {#if available || hint}
+        <div
+          class="suggestions"
+          style:--offset={`${offset}px`}
+          style:--width={`${width}px`}
+          style:--rows={input.visible.length}
+          style:--row-height={`${input.menu.rowHeight}px`}
+          style:--footer-height={`${input.menu.footerHeight}px`}
+          style:max-height={`${input.menu.maxHeight}px`}
+          style:--hint-width={`${hintWidth}px`}
+          transition:popup={5}
+        >
+          {#if available}
+            <div
+              class="choices"
+              style:--active={input.active - input.first}
+              {id}
+              role="listbox"
+              aria-label={s("command")}
+              {@attach input.wheel}
+            >
+              {#each input.visible as candidate, i (candidate.label)}
+                {const index = $derived(input.first + i)}
+                <div
+                  id={`${id}-${index}`}
+                  role="option"
+                  tabindex="-1"
+                  aria-selected={input.active === index}
+                  aria-posinset={index + 1}
+                  aria-setsize={input.count}
+                  {@attach overflowTooltip(candidate.label)}
+                  onpointerdown={(event) => event.preventDefault()}
+                  onclick={() => input.choose(candidate)}
+                  onkeydown={input.keydown}
+                >
+                  {#if candidate.swatch}
+                    <i
+                      class="command-swatch"
+                      aria-hidden="true"
+                      style:background-color={candidate.swatch}
+                    ></i>
+                  {/if}
+                  <span>{candidate.label}</span>
+                  {#if candidate.detail && !sharedDetail}
+                    <small>{candidate.detail}</small>
+                  {/if}
+                </div>
+              {/each}
+            </div>
+          {/if}
+          <div class="help">
+            {#if hint}
+              <code id={`${id}-hint`} role="status" {@attach overflowTooltip(hint)}>{hint}</code>
+            {/if}
+            {#if available}
+              <span>{input.active + 1} / {input.count}</span>
+              <kbd>↑↓</kbd>
+              <kbd>Tab</kbd>
+            {/if}
+          </div>
+        </div>
+      {/if}
+    </div>
+    {#if paper.session !== undefined && !paper.automatic}
+      <span hidden id={`${id}-notice`}>{s("paperNotice")}</span>
+      <button
+        type="button"
+        class="pill-button paper"
+        transition:slide={{ ...reveal, axis: "x" }}
+        disabled={disabled || input.invalid || paper.pending}
+        title={paperLabel}
+        aria-describedby={`${id}-notice`}
+        aria-keyshortcuts="Control+Shift+Space"
+        onpointerdown={(event) => event.preventDefault()}
+        onclick={input.requestPaper}
       >
-        <path d="M2 4l4 4-4 4M9 4h5M9 8h4M9 12h3" />
-      </svg>
-      Paper
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M2 4l4 4-4 4M9 4h5M9 8h4M9 12h3" />
+        </svg>
+        {s("paperSuggest")}
+      </button>
+    {/if}
+    <button
+      class="pill-button"
+      disabled={busy ||
+        paper.pending ||
+        disabled ||
+        input.invalid ||
+        !details.command.trim() ||
+        details.command.trim() === "/"}
+      type="submit"
+    >
+      {t("report.send")}
     </button>
+  </form>
+  {#if input.invalid}
+    <p id={`${id}-error`} role="alert">{t("serverErrors.invalidCommand")}</p>
+  {:else if input.issue}
+    <p class="reveal" role="status">{s(input.issue)}</p>
   {/if}
-  <button
-    class="pill-button"
-    disabled={busy ||
-      paper.pending ||
-      disabled ||
-      input.invalid ||
-      !details.command.trim() ||
-      details.command.trim() === "/"}
-    type="submit"
-  >
-    {t("report.send")}
-  </button>
-</form>
-{#if input.invalid}
-  <p id={`${id}-error`} role="alert">{t("serverErrors.invalidCommand")}</p>
-{:else if input.issue}
-  <p class="reveal" role="status">{s(input.issue)}</p>
 {/if}
 
-{#if paper.session !== undefined}
-  <Dialog bind:open={paper.asking} title={s("paperSuggest")} onsubmit={input.confirmPaper}>
-    <p class="notice">{s("paperNotice")}</p>
-    {#snippet actions()}
-      <button type="button" onclick={() => (paper.asking = false)}>{t("create.cancel")}</button>
-      <button type="submit" class="primary">{s("paperAsk")}</button>
-    {/snippet}
-  </Dialog>
-{/if}
+<ServerSuggestions {details} {busy} />
 
 <style>
-  .notice {
-    margin: 0;
-    color: var(--text-2);
-    font-size: 14px;
-    line-height: 1.5;
-  }
   .paper {
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    white-space: nowrap;
     color: var(--accent-fg);
-  }
-  :global(:root[data-motion="on"]) .paper {
-    animation: paper-in 160ms var(--ease);
-  }
-  @keyframes paper-in {
-    from {
-      opacity: 0;
-      transform: translateX(4px);
-    }
   }
   .command-row {
     display: flex;
@@ -240,7 +227,7 @@
       monospace;
     font-variant-ligatures: none;
   }
-  input {
+  .field input {
     width: 100%;
     padding: 8px 11px;
     border: 1px solid var(--border);

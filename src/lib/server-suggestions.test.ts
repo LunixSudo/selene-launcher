@@ -31,3 +31,15 @@ test("root completions keep one leading slash or two for brush commands", () => 
   expect(serverOptions("lp ", 3, ["user", "verbose"]).from).toBe(3);
   expect(serverOptions("  lp ", 5, ["user", "verbose"]).prefix).toBe("");
 });
+
+test("only sends well-formed single-line prefixes, even when the caret splits an emoji", () => {
+  for (const draft of ["\nhelp", "/\tlist", "lp\u2028group", "\u2029stop", "\ud800", "\udc00"])
+    expect(remoteCommand(draft, draft.length)).toBeUndefined();
+  expect(remoteCommand("🌙test", 1)).toBeUndefined();
+  expect(remoteCommand("🌙test", 2)).toBe("🌙");
+  expect(remoteCommand("help\nhidden", 4)).toBe("help");
+  for (const caret of [-1, 0.5, 5, Number.NaN])
+    expect(remoteCommand("help", caret)).toBeUndefined();
+  const labels = ["ok", "bad\u2029label", "\udfff", "🌙"];
+  expect(serverOptions("say ", 4, labels).options.map((o) => o.label)).toEqual(["ok", "🌙"]);
+});

@@ -6,9 +6,11 @@ import {
   local,
   type ServerArchive,
 } from "#lib/local-servers.ts";
+import { rememberAutomaticPaper, savePendingPaper } from "#lib/server-suggestions.ts";
 
 export type NewServer = Pick<LocalServer, "name" | "engine" | "version" | "port" | "memoryMb"> & {
   archive?: ServerArchive;
+  paperCompletions?: boolean;
 };
 type Installation = NewServer | Pick<LocalServer, "id" | "name" | "engine" | "version">;
 export type ActiveInstall = Pick<LocalServer, "name" | "engine" | "version"> & {
@@ -38,6 +40,8 @@ export function rememberServer(server: LocalServer) {
 
 export async function removeServer(id: string) {
   await local.remove(id);
+  rememberAutomaticPaper(id, false);
+  savePendingPaper(id);
   revision++;
   setServers(serverLibrary.servers.filter((server) => server.id !== id));
 }
@@ -60,15 +64,20 @@ export async function reloadServers(): Promise<void> {
 }
 
 export function installServer(options: Parameters<typeof local.create>[0]) {
-  const { name, engine, version, port, memoryMb, archive } = options;
-  return runInstallation({ name, engine, version, port, memoryMb, archive }, () =>
+  const { name, engine, version, port, memoryMb, archive, paperCompletions } = options;
+  return runInstallation({ name, engine, version, port, memoryMb, archive, paperCompletions }, () =>
     local.create(options),
   );
 }
 
 export function changeServer(...args: Parameters<typeof local.change>) {
   const [{ id, name }, engine, version] = args;
-  return runInstallation({ id, name, engine, version }, () => local.change(...args));
+  return runInstallation({ id, name, engine, version }, async () => {
+    const server = await local.change(...args);
+    savePendingPaper(id);
+    rememberAutomaticPaper(id, false);
+    return server;
+  });
 }
 
 async function runInstallation(draft: Installation, task: () => Promise<LocalServer>) {
