@@ -328,6 +328,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The empty instance library keeps the wallpaper visible behind the island and uses a
+  soft shadow under the text for contrast.
 - On Linux, Selene now refuses to import an instance or move the original to the trash
   while Minecraft holds a lock on one of its worlds.
 - Dragging across a dialog no longer selects its labels or button text.

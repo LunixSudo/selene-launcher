@@ -687,15 +687,6 @@
     text-align: center;
   }
 
-  :global(.app.wallpaper) .empty {
-    background: radial-gradient(
-      closest-side at 50% 55%,
-      var(--background) 8%,
-      color-mix(in srgb, var(--background) 82%, transparent) 62%,
-      transparent
-    );
-  }
-
   .island {
     width: auto;
     height: clamp(96px, 22vh, 174px);
@@ -716,6 +707,16 @@
     font-size: 15px;
     line-height: 1.5;
     text-wrap: balance;
+  }
+
+  :global(.app.wallpaper) .empty :is(h2, p) {
+    text-shadow:
+      0 1px 3px var(--background),
+      0 0 8px color-mix(in srgb, var(--background) 72%, transparent);
+  }
+
+  :global(.app.wallpaper) .empty p {
+    color: color-mix(in srgb, var(--text) 75%, var(--text-2));
   }
 
   .empty-actions {
