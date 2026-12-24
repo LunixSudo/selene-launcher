@@ -277,7 +277,7 @@ impl<'a> Artifact<'a> {
         if let Some((url, delay)) = failures.retry_after(policy) {
             tokio::time::sleep(delay).await;
             // A retry on a stalled multiplexed connection can fail with the original request.
-            let fresh = http::fresh_client()?;
+            let fresh = http::retry_client()?;
             match self.transfer::<D>(&fresh, url, &mut report).await {
                 Err(Error::Http(_) | Error::DownloadInterrupted { .. })
                     if failures.mismatch.is_some() => {}
@@ -318,7 +318,7 @@ pub(crate) async fn verified<D: Digest>(
 ) -> Result<()> {
     ensure_parent(path).await?;
     Artifact::new(path, limit, expected)
-        .transfer::<D>(client, url, &mut |p| on_bytes(p.bytes_done))
+        .fetch::<D>(client, &[url.to_owned()], |p| on_bytes(p.bytes_done))
         .await
 }
 

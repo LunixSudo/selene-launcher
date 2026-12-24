@@ -53,6 +53,20 @@ async fn query(method: Method, responses: &[&str]) -> (Result<u32>, Vec<String>)
 }
 
 #[tokio::test]
+async fn a_broken_encoding_gets_one_uncompressed_catalog_retry() {
+    for (coding, length) in [("gzip", 3), ("br", 3), ("br", 5)] {
+        let reply =
+            format!("200 OK\r\nContent-Encoding: {coding}\r\nContent-Length: {length}\r\n\r\nbad");
+        let (result, requests) = query(Method::GET, &[&reply, OK]).await;
+        assert_eq!(result.unwrap(), 42);
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].contains(coding));
+        assert!(requests[1].contains("\r\naccept-encoding: identity\r\n"));
+        assert!(requests[1].contains("\r\nx-test: original\r\n"));
+    }
+}
+
+#[tokio::test]
 async fn retries_interrupted_and_temporary_failures_as_the_original_get() {
     for reply in [
         INTERRUPTED,
@@ -82,6 +96,10 @@ async fn never_replays_posts_or_permanent_errors() {
     for (method, reply) in [
         (Method::POST, INTERRUPTED),
         (Method::POST, BUSY),
+        (
+            Method::POST,
+            "200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 3\r\n\r\nbad",
+        ),
         (Method::GET, "404 Missing\r\nContent-Length: 0\r\n\r\n"),
         (Method::GET, "403 Forbidden\r\nContent-Length: 0\r\n\r\n"),
         (Method::GET, "429 Busy\r\nContent-Length: 0\r\n\r\n"),

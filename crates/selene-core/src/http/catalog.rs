@@ -29,7 +29,7 @@ pub(crate) async fn catalog_json<T: DeserializeOwned>(
                 return Err(error);
             };
             tokio::time::sleep(delay).await;
-            fetch(client, request, RETRY_IDLE).await
+            fetch(&super::retry_client()?, request, RETRY_IDLE).await
         }
     }
 }

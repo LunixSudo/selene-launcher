@@ -333,6 +333,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A blocked Quilt record or Purpur latest-build lookup can use the publisher's
+  other metadata for the selected Minecraft version.
+- OptiFine can show a build from a complete section even if the rest of the
+  page stalls. An incomplete list no longer hides missing versions for ten minutes.
+- Catalogs, skins and launcher updates can recover from a broken compressed
+  response by asking for the original bytes. File retries keep the same checks.
 - The empty instance library keeps the wallpaper visible behind the island and uses a
   soft shadow under the text for contrast.
 - Server suggestions can connect even if the server takes over three minutes to start.

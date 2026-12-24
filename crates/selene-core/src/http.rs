@@ -154,11 +154,23 @@ pub(crate) fn fresh_client() -> Result<Client> {
     Ok(client_builder().http1_only().build()?)
 }
 
+// An existing connection or a compressed response may be broken. Ask for
+// the original bytes on a fresh connection, keeping normal TLS and redirects.
+fn retry_builder() -> reqwest::ClientBuilder {
+    use reqwest::header::{ACCEPT_ENCODING, HeaderMap, HeaderValue};
+    let mut defaults = HeaderMap::new();
+    defaults.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
+    client_builder().http1_only().default_headers(defaults)
+}
+
+pub(crate) fn retry_client() -> Result<Client> {
+    Ok(retry_builder().build()?)
+}
+
 pub(crate) fn recovery_client() -> Result<Client> {
-    Ok(client_builder()
+    Ok(retry_builder()
         .redirect(Policy::none())
         .pool_max_idle_per_host(0)
-        .http1_only()
         .build()?)
 }
 
@@ -370,9 +382,22 @@ async fn fetch_metadata<T>(
     timeout: Option<Duration>,
     validate: impl Fn(Vec<u8>) -> Result<T>,
 ) -> Result<T> {
+    checked_get_with_retry(client, sources, timeout, |response| async {
+        validate(read_metadata(client, response).await?)
+    })
+    .await
+}
+
+/// Public GETs validate the body before considering an attempt successful.
+/// Keep the same response limits and validation for the uncompressed retry.
+pub(crate) async fn checked_get_with_retry<T, F: Future<Output = Result<T>>>(
+    client: &Client,
+    sources: Vec<String>,
+    timeout: Option<Duration>,
+    check: impl Fn(Response) -> F,
+) -> Result<T> {
     let retry = sources.first().cloned();
-    let check = |response| async { validate(read_metadata(client, response).await?) };
-    let result = checked_get(client, sources, timeout, check).await;
+    let result = checked_get(client, sources, timeout, &check).await;
     if let Err(error) = &result
         && let Some(delay) = retry_delay(error)
         && let Some(source) = retry
@@ -380,10 +405,8 @@ async fn fetch_metadata<T>(
         // Two profile URLs may have shared a stalled HTTP/2 connection.
         // Retry the primary on its own connection without compression.
         tokio::time::sleep(delay).await;
-        let fresh = fresh_client()?;
-        let response = fresh
-            .get(source)
-            .header(reqwest::header::ACCEPT_ENCODING, "identity");
+        let fresh = retry_client()?;
+        let response = fresh.get(source);
         let response = match timeout {
             Some(_) => response.timeout(Duration::from_secs(10)),
             None => response,
@@ -870,6 +893,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_uncompressed_retry_still_obeys_the_original_body_limit() {
+        let client = Client::builder().no_proxy().build().unwrap();
+        let url = crate::test_http::retry_identity(
+            "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 3\r\n\r\nbad",
+            b"abcd",
+        )
+        .await;
+        let result = checked_get_with_retry(&client, vec![url], None, |response| {
+            read_body(&client, response, 3, "too large")
+        })
+        .await;
+        assert!(matches!(
+            result,
+            Err(Error::NotTheFile {
+                reason: "too large",
+                ..
+            })
+        ));
+    }
+
+    #[tokio::test]
     async fn retries_a_broken_compressed_index_without_compression() {
         check_index_retry(
             "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 3\r\n\r\nbad",
@@ -883,30 +927,10 @@ mod tests {
     }
 
     async fn check_index_retry(first_reply: &'static str) {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        use tokio::net::TcpListener;
-
-        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/index", server.local_addr().unwrap());
-        let replies = tokio::spawn(async move {
-            for retry in [false, true] {
-                let (mut socket, _) = server.accept().await.unwrap();
-                let mut bytes = [0; 1024];
-                let read = socket.read(&mut bytes).await.unwrap();
-                let headers = String::from_utf8_lossy(&bytes[..read]).to_ascii_lowercase();
-                assert_eq!(headers.contains("accept-encoding: identity"), retry);
-                let reply = if retry {
-                    "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n[1]"
-                } else {
-                    first_reply
-                };
-                socket.write_all(reply.as_bytes()).await.unwrap();
-            }
-        });
+        let url = crate::test_http::retry_identity(first_reply, b"[1]").await;
         let client = Client::builder().no_proxy().build().unwrap();
         let versions: Vec<u32> = get_json(&client, &url).await.unwrap();
         assert_eq!(versions, [1]);
-        replies.await.unwrap();
     }
 
     #[tokio::test]

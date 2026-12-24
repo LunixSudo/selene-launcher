@@ -107,8 +107,10 @@ pub async fn download_skin(client: &Client, url: &str) -> Result<Vec<u8>> {
     if !url.starts_with("https://textures.minecraft.net/") {
         return Err(Error::InvalidSkin);
     }
-    let response = http::get(client, url).await?;
-    http::read_body(client, response, MAX_SKIN_BYTES, "a skin larger than 1 MiB").await
+    http::checked_get_with_retry(client, vec![url.to_owned()], None, |response| {
+        http::read_body(client, response, MAX_SKIN_BYTES, "a skin larger than 1 MiB")
+    })
+    .await
 }
 
 fn check_skin(bytes: &[u8]) -> Result<()> {
