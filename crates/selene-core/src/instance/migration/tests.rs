@@ -563,6 +563,77 @@ async fn busy_world_is_listed_but_the_copy_waits_for_a_retry() {
 }
 
 #[tokio::test]
+#[ignore = "requires JDK 11 or later"]
+async fn java_world_lock_blocks_import_and_recycling_until_released() {
+    use std::process::Stdio;
+    use std::time::Duration;
+
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::process::Command;
+    use tokio::time::timeout;
+
+    let fixture = Fixture::new();
+    let game = fixture.prism();
+    put(&game, "saves/W/level.dat", "world");
+    put(&game, "saves/W/session.lock", "☃");
+    let local = fixture.transfer().await;
+    let other = Instances::new(fixture.temp.path().join("second-library"));
+    let probe = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/WorldLock.java");
+    let session = game.join("saves/W/session.lock");
+    let mut java = Command::new("java")
+        .args([&probe, &session])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("start the Java world lock fixture");
+    let mut lines = BufReader::new(java.stdout.take().unwrap()).lines();
+    let ready = timeout(Duration::from_secs(30), lines.next_line())
+        .await
+        .expect("Java did not report its lock")
+        .unwrap();
+    assert_eq!(ready.as_deref(), Some("locked"));
+
+    let import = || other.import_external(fixture.one(), None, None, |_| {});
+    let recycle = || {
+        let probe = probe.clone();
+        let session = session.clone();
+        fixture.library.recycle_original(
+            fixture.one(),
+            &local.id,
+            local.created_at,
+            |_| {},
+            move |_| {
+                drop(fs::File::open(&session)?);
+                let attempt = std::process::Command::new("java")
+                    .args([probe, session])
+                    .output()?;
+                assert!(attempt.status.success());
+                assert_eq!(String::from_utf8_lossy(&attempt.stdout).trim(), "busy");
+                Ok(())
+            },
+        )
+    };
+    let copied = import().await.map(|_| ());
+    let recycled = recycle().await;
+    assert!(
+        matches!(copied, Err(Error::SaveChanged)) && matches!(recycled, Err(Error::SaveChanged)),
+        "while locked by Java, import returned {copied:?} and recycle returned {recycled:?}"
+    );
+    assert_eq!(other.list().await.unwrap().len(), 0);
+    assert_eq!(fs::read(game.join("saves/W/level.dat")).unwrap(), b"world");
+
+    drop(java.stdin.take());
+    let status = timeout(Duration::from_secs(10), java.wait())
+        .await
+        .expect("Java did not release its lock")
+        .unwrap();
+    assert!(status.success());
+    import().await.unwrap();
+    recycle().await.unwrap();
+}
+
+#[tokio::test]
 async fn running_out_of_space_or_changing_a_world_keeps_the_library_clean() {
     let fixture = Fixture::new();
     let game = fixture.prism();

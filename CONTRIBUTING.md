@@ -13,8 +13,12 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-CI tests Rust on Windows and Linux. It also runs the frontend tests and build, audits the
-entire npm lockfile, and checks the following before packaging the launcher.
+On Windows and Linux, CI tests Rust and checks that Selene refuses to import or recycle
+a world while Java holds its `session.lock`. To run this check with JDK 11 or later on
+your PATH, use `cargo test -p selene-core --lib --locked java_world_lock -- --ignored`.
+
+CI also tests and builds the frontend, audits the entire npm lockfile, and checks the
+following before packaging the launcher.
 
 - `cargo deny check` (rules in `deny.toml`): known vulnerabilities, licenses that cannot be
   combined with the GPL, and crates from anywhere but crates.io. Run it after touching

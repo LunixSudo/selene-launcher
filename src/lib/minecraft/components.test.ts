@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from "vitest";
+import { parseCursor } from "#lib/completions/test-cursor.ts";
 import { completeCommand } from "#lib/server-console.ts";
 import { type CommandGuide, loadCommands } from "./commands.ts";
 
@@ -12,8 +13,7 @@ function choices(text: string, guide = game) {
 }
 
 function insert(text: string, label: string) {
-  const pos = text.indexOf("|");
-  const source = text.replace("|", "");
+  const { doc: source, pos } = parseCursor(text);
   const found = game.complete(source, pos);
   const choice = found?.options.find((item) => item.label === label);
   if (!found || !choice) throw new Error(`Missing completion ${label}`);
