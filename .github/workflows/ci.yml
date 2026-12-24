@@ -52,7 +52,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - name: Check Minecraft world locks against Java
-        run: cargo test -p selene-core --lib --locked java_world_lock -- --ignored
+        run: cargo test --workspace --locked --lib java_world_lock -- --ignored
 
   rust-linux:
     runs-on: ubuntu-22.04
@@ -73,7 +73,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - name: Check Minecraft world locks against Java
-        run: cargo test -p selene-core --lib --locked java_world_lock -- --ignored
+        run: cargo test --workspace --locked --lib java_world_lock -- --ignored
 
   dependencies:
     runs-on: ubuntu-24.04

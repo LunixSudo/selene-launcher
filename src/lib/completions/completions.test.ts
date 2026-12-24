@@ -5,6 +5,7 @@ import { assert, expect, test } from "vitest";
 import { editorLanguage, loadEditorLanguage } from "../editor-languages.ts";
 import { compoundEdit } from "./functions.ts";
 import { loadProvider } from "./index.ts";
+import { parseCursor } from "./test-cursor.ts";
 
 async function suggestions(
   path: string,
@@ -13,15 +14,21 @@ async function suggestions(
   explicit = false,
   readonly = false,
 ) {
-  const pos = source.indexOf("|");
+  const { doc, pos } = parseCursor(source);
   const state = EditorState.create({
-    doc: source.replace("|", ""),
+    doc,
     selection: { anchor: pos },
     extensions: [EditorState.readOnly.of(readonly), await loadEditorLanguage(editorLanguage(path))],
   });
   const provider = await loadProvider(editorLanguage(path), path, version);
   return provider.complete(new CompletionContext(state, pos, explicit));
 }
+
+test("completion fixtures have a single cursor at a UTF-16 offset", () => {
+  expect(parseCursor("🌙|night")).toEqual({ doc: "🌙night", pos: 2 });
+  expect(() => parseCursor("night")).toThrow("exactly one cursor");
+  expect(() => parseCursor("n|ight|")).toThrow("exactly one cursor");
+});
 
 test("properties follow the server version and do not duplicate delimiters or keys", async () => {
   const path = "folder\\Server.properties";
@@ -179,8 +186,8 @@ test("completing a compound creates a tracked pair with a single undo step", asy
 test("numeric hints work between brackets and leave existing values alone", async () => {
   const provider = await loadProvider("MCFunction", "color.mcfunction", "1.21.4");
   function hint(input: string) {
-    const doc = input.replace("|", "");
-    const state = EditorState.create({ doc, selection: { anchor: input.indexOf("|") } });
+    const { doc, pos } = parseCursor(input);
+    const state = EditorState.create({ doc, selection: { anchor: pos } });
     const label = provider.hint?.(state);
     expect(state.doc.toString()).toBe(doc);
     return label;

@@ -8,7 +8,8 @@ class WorldLock {
         try (FileChannel channel = FileChannel.open(Path.of(args[0]), StandardOpenOption.WRITE);
              FileLock lock = channel.tryLock()) {
             if (lock == null) {
-                throw new IllegalStateException("World already locked");
+                System.out.println("busy");
+                return;
             }
             System.out.println("locked");
             System.in.read();

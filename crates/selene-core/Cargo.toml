@@ -37,6 +37,9 @@ tokio = { version = "1.55.0", features = ["fs", "io-util", "rt", "macros", "proc
 url = "2.5.9"
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = { version = "0.32.0", features = ["fs"] }
+
 [lints]
 workspace = true
 

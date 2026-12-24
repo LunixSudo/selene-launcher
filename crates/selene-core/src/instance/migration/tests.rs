@@ -578,9 +578,10 @@ async fn java_world_lock_blocks_import_and_recycling_until_released() {
     put(&game, "saves/W/session.lock", "☃");
     let local = fixture.transfer().await;
     let other = Instances::new(fixture.temp.path().join("second-library"));
+    let probe = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/WorldLock.java");
+    let session = game.join("saves/W/session.lock");
     let mut java = Command::new("java")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/WorldLock.java"))
-        .arg(game.join("saves/W/session.lock"))
+        .args([&probe, &session])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .kill_on_drop(true)
@@ -595,12 +596,22 @@ async fn java_world_lock_blocks_import_and_recycling_until_released() {
 
     let import = || other.import_external(fixture.one(), None, None, |_| {});
     let recycle = || {
+        let probe = probe.clone();
+        let session = session.clone();
         fixture.library.recycle_original(
             fixture.one(),
             &local.id,
             local.created_at,
             |_| {},
-            |_| Ok(()),
+            move |_| {
+                drop(fs::File::open(&session)?);
+                let attempt = std::process::Command::new("java")
+                    .args([probe, session])
+                    .output()?;
+                assert!(attempt.status.success());
+                assert_eq!(String::from_utf8_lossy(&attempt.stdout).trim(), "busy");
+                Ok(())
+            },
         )
     };
     let copied = import().await.map(|_| ());

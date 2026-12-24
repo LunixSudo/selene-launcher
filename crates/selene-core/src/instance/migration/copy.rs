@@ -152,6 +152,28 @@ fn open_file(path: &Path) -> Result<File> {
     Ok(file)
 }
 
+fn lock_world(path: &Path) -> Result<File> {
+    let file = open_file(path).map_err(|_| Error::SaveChanged)?;
+    file.try_lock_shared().map_err(|_| Error::SaveChanged)?;
+    #[cfg(target_os = "linux")]
+    {
+        use nix::fcntl::{FcntlArg, fcntl};
+        use nix::libc;
+
+        // Java's record locks are independent of flock on Linux. An OFD lock
+        // stays with this file even if another reader closes the same path.
+        let lock = libc::flock {
+            l_type: libc::F_RDLCK.try_into().map_err(|_| Error::SaveChanged)?,
+            l_whence: libc::SEEK_SET.try_into().map_err(|_| Error::SaveChanged)?,
+            l_start: 0,
+            l_len: 0,
+            l_pid: 0,
+        };
+        fcntl(&file, FcntlArg::F_OFD_SETLK(&lock)).map_err(|_| Error::SaveChanged)?;
+    }
+    Ok(file)
+}
+
 pub(super) fn inventory(source: &Source, stop: &dyn Fn() -> bool) -> Option<Inventory> {
     let plan = Plan::build(source, None, Some(stop)).ok()?;
     Some(Inventory {
@@ -244,9 +266,7 @@ impl<'a> Plan<'a> {
             if meta.is_file() {
                 if saves && depth == 2 && lower == "session.lock" {
                     if self.preview.is_none() {
-                        let lock = open_file(&entry.path()).map_err(|_| Error::SaveChanged)?;
-                        lock.try_lock_shared().map_err(|_| Error::SaveChanged)?;
-                        self.locks.push(lock);
+                        self.locks.push(lock_world(&entry.path())?);
                     }
                     continue;
                 }

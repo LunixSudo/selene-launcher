@@ -3725,6 +3725,7 @@ dependencies = [
  "jiff",
  "log",
  "md-5",
+ "nix",
  "png",
  "quick-xml 0.43.0",
  "reqwest",

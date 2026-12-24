@@ -2,10 +2,10 @@ import { CompletionContext } from "@codemirror/autocomplete";
 import { json } from "@codemirror/lang-json";
 import { EditorState } from "@codemirror/state";
 import type { Provider } from "./index.ts";
+import { parseCursor } from "./test-cursor.ts";
 
 export function complete(provider: Provider, text: string, explicit = false) {
-  const pos = text.indexOf("|");
-  const doc = text.replace("|", "");
+  const { doc, pos } = parseCursor(text);
   const state = EditorState.create({ doc, selection: { anchor: pos }, extensions: json() });
   const result = provider.complete(new CompletionContext(state, pos, explicit));
   const apply = result?.options[0]?.apply;

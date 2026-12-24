@@ -328,6 +328,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- On Linux, Selene now refuses to import an instance or move the original to the trash
+  while Minecraft holds a lock on one of its worlds.
 - Dragging across a dialog no longer selects its labels or button text.
 - The server editor keeps the end of long paths visible. Detaching a file while a
   completion is pending no longer interrupts editing.
