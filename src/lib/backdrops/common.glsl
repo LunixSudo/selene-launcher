@@ -29,17 +29,6 @@ float noise(vec2 p) {
   return field(floor(p) + u).r;
 }
 
-float fbm(vec2 p) {
-  float value = 0.0;
-  float amplitude = 0.5;
-  for (int i = 0; i < 4; i++) {
-    value += amplitude * noise(p);
-    p *= 2.03;
-    amplitude *= 0.5;
-  }
-  return value;
-}
-
 vec3 spectrum(float t) {
   return 0.5 + 0.5 * cos(6.28318 * (t + vec3(0.0, 0.33, 0.67)));
 }

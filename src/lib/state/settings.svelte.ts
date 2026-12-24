@@ -1,11 +1,11 @@
 import { Effect, getCurrentWindow } from "@tauri-apps/api/window";
 import { prefersReducedMotion } from "svelte/motion";
+import { ACCENTS, type Accent } from "#lib/accents.ts";
 import { type BackdropDesign, type LiveBackdrop, readDesigns } from "#lib/backdrops/designs.ts";
 import { SHADER_BACKDROPS } from "#lib/backdrops.ts";
 
 export type Theme = "system" | "light" | "dark";
 export type Style = "glass" | "mica" | "solid";
-export type Accent = "violet" | "blue" | "green" | "pink" | "orange";
 export type Font = "rounded" | "pixel" | "system";
 export type AfterLaunch = "keep" | "minimize" | "close";
 export type SortOrder = "lastPlayed" | "name" | "playTime" | "created";
@@ -24,13 +24,8 @@ export const INSTANCE_VIEWS: InstanceView[] = ["grid", "list"];
 export const BACKDROPS: Backdrop[] = ["none", ...SHADER_BACKDROPS];
 export const INSTANCE_BACKDROPS: InstanceBackdrop[] = ["app", "cover", ...SHADER_BACKDROPS];
 export const SKIN_ANIMATIONS: SkinAnimation[] = ["idle", "walk", "run", "fly", "wave"];
-export const ACCENTS: Record<Accent, string> = {
-  violet: "#6b5bff",
-  blue: "#0f6cbd",
-  green: "#1f8a50",
-  pink: "#d6337d",
-  orange: "#d86613",
-};
+
+export { ACCENTS, type Accent };
 
 const STORAGE_KEY = "settings";
 
@@ -124,6 +119,7 @@ export const BEAUTIFUL: Partial<Look> = {
 export const settings = $state<Settings>(load());
 
 function load(): Settings {
+  if (typeof window === "undefined") return checked({});
   try {
     return checked(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}"));
   } catch {
@@ -262,4 +258,9 @@ export function togglePinned(id: string) {
   settings.pinned = settings.pinned.includes(id)
     ? settings.pinned.filter((pinned) => pinned !== id)
     : [...settings.pinned, id];
+}
+
+export function instanceBackdrop(id: string): InstanceBackdrop {
+  const choice = settings.instanceBackdrops[id];
+  return typeof choice === "string" ? choice : "app";
 }

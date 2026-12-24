@@ -36,10 +36,12 @@
       default:
         return;
     }
+    const selected = tabs[next];
+    if (!selected) return;
     event.preventDefault();
     const group = (event.currentTarget as HTMLButtonElement).parentElement;
     group?.querySelectorAll("button")[next]?.focus();
-    onselect(tabs[next].id);
+    onselect(selected.id);
   }
 </script>
 

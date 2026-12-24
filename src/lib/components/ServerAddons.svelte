@@ -4,7 +4,9 @@
   import type { LocalServer } from "#lib/local-servers.ts";
   import type { ServerDetails } from "#lib/state/servers-details.svelte.ts";
   import type { ServerForm } from "#lib/state/servers-form.svelte.ts";
+  import { overflowTooltip, tooltip } from "#lib/tooltip.ts";
   import AddonIcon from "./AddonIcon.svelte";
+  import ListSurface from "./ListSurface.svelte";
   import ServerAddonActions from "./ServerAddonActions.svelte";
 
   let {
@@ -13,6 +15,7 @@
     form,
     busy,
   }: { server: LocalServer; details: ServerDetails; form: ServerForm; busy: boolean } = $props();
+  const pending = $derived(!details.addons.length && details.checking);
   const locked = $derived(busy || details.running || !!details.listError);
 </script>
 
@@ -43,7 +46,7 @@
         <button
           type="button"
           class="pill-button"
-          disabled={locked || details.checking || !!details.listError}
+          disabled={locked || details.checking}
           onclick={() => details.updateAddons(details.updates)}
         >
           {t("instance.updateAll", { count: details.updates.length })}
@@ -73,45 +76,51 @@
     {#if details.checkError}
       <p role="status">{s("checkFailed")} · {details.checkError}</p>
     {/if}
-    {#if details.listError}
-      <p class="error" role="alert">{details.listError}</p>
-      <button type="button" class="pill-button" onclick={() => details.refreshAddons()}>
-        {t("account.retry")}
-      </button>
-    {:else if details.filtered.length}
-      <ul class="rows" aria-busy={details.checking}>
-        {#each details.filtered as file, index (`${file.name}:${index}`)}
-          {@const info = details.byHash.get(file.sha1)}
-          {@const title = info?.title ?? file.name}
-          <li class="row-item" class:disabled={!file.enabled}>
-            <AddonIcon name={title} iconUrl={info?.iconUrl} waiting={details.checking && !info} />
-            <div class="row-info">
-              <span class="row-title" {title}>{title}</span>
-              <span class="row-meta" title={file.name}>
-                {#if info}
-                  {info.source === "modrinth" ? "Modrinth" : "CurseForge"} ·
-                  {info.version || file.name}
-                  {#if info.update && file.enabled}
-                    → <span class="update">{info.update.label}</span>
+    <ListSurface pending={pending && !details.listError}>
+      {#if details.listError}
+        <p class="error" role="alert">{details.listError}</p>
+        <button
+          type="button"
+          class="pill-button"
+          disabled={busy || details.checking}
+          onclick={() => details.refreshAddons()}
+        >
+          {t("account.retry")}
+        </button>
+      {:else if details.filtered.length}
+        <ul class="rows reveal-rows" aria-busy={details.checking}>
+          {#each details.filtered as file, index (`${file.name}:${index}`)}
+            {const info = $derived(details.byHash.get(file.sha1))}
+            {const title = $derived(info?.title ?? file.name)}
+            <li class={["row-item", { disabled: !file.enabled }]}>
+              <AddonIcon name={title} iconUrl={info?.iconUrl} waiting={details.checking && !info} />
+              <div class="row-info">
+                <span class="row-title" {@attach overflowTooltip(title)}>{title}</span>
+                <span
+                  class="row-meta"
+                  {@attach info && !info.version ? overflowTooltip(file.name) : tooltip(file.name)}
+                >
+                  {#if info}
+                    {info.source === "modrinth" ? "Modrinth" : "CurseForge"} ·
+                    {info.version || file.name}
+                    {#if info.update && file.enabled}
+                      → <span class="update">{info.update.label}</span>
+                    {/if}
+                  {:else}
+                    {file.enabled ? s("enabled") : s("disabled")}
                   {/if}
-                {:else}
-                  {file.enabled ? s("enabled") : s("disabled")}
-                {/if}
-              </span>
-            </div>
-            <ServerAddonActions {details} {file} {title} {locked} />
-          </li>
-        {/each}
-      </ul>
-    {:else}
-      <p class="empty" role="status">
-        {details.addons.length
-          ? t("instance.nothingFound")
-          : details.checking
-            ? s("loading")
-            : s("noAddons")}
-      </p>
-    {/if}
+                </span>
+              </div>
+              <ServerAddonActions {details} {file} {title} {locked} />
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="empty-state" role="status">
+          {details.addons.length ? t("instance.nothingFound") : s("noAddons")}
+        </p>
+      {/if}
+    </ListSurface>
     <details>
       <summary>{s("installId")}</summary>
       <form
@@ -205,7 +214,7 @@
     margin-top: 12px;
   }
 
-  .empty {
+  p.empty-state {
     padding: 18px 0;
     text-align: center;
   }

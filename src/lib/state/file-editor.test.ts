@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { beforeEach, expect, test, vi } from "vitest";
+import { assert, beforeEach, expect, test, vi } from "vitest";
 import { FileEditor } from "./file-editor.svelte.ts";
 
 const native = vi.hoisted(() => ({
@@ -69,7 +69,8 @@ test("system close asks about unsaved text and releases its listener", async () 
   const unmount = editor.mount();
   await vi.waitFor(() => expect(editor.file).toEqual(original));
   const preventDefault = vi.fn();
-  const close = native.onCloseRequested.mock.calls[0][0];
+  const close = native.onCloseRequested.mock.calls[0]?.[0];
+  assert.isDefined(close);
   close({ preventDefault });
   expect(preventDefault).not.toHaveBeenCalled();
   editor.text = "draft";

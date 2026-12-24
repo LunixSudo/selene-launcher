@@ -16,10 +16,17 @@
   const design = $derived(
     preview.active && preview.draft ? preview.draft : backdropDesign(requested.kind),
   );
-  const layer = $derived({ ...requested, kind: design?.shader ?? requested.kind });
+  const layer = $derived({
+    ...requested,
+    kind: design?.shader ?? requested.kind,
+    mirror: design?.mirror,
+    hue: design?.hue,
+    speed: design?.speed,
+    editing: preview.active && !!preview.draft,
+  });
   const layers = new BackdropLayers(untrack(() => layer));
-  const { kind, cover, scene } = $derived(layers.current);
-  const variant = $derived(design?.shader === kind ? design : null);
+  const { kind, cover, scene, mirror, hue, speed } = $derived(layers.current);
+  const clock = $derived({ kind, elapsed: 0 });
 
   $effect.pre(() => layers.show(layer, still));
 
@@ -29,26 +36,26 @@
         canvas.classList.add("starlight");
         return drawStars(canvas);
       }
-      if (isShader(kind)) return drawShader(canvas, kind);
+      return isShader(kind) ? drawShader(canvas, kind, clock) : undefined;
     });
   }
 </script>
 
 <div class="scenery" aria-hidden="true">
-  {#key layers.current}
+  {#key layers.key}
     <div
       class={["backdrop", kind, { still }]}
       style:--poster={isShader(kind) ? `url(${stillImage(kind, currentTheme())})` : undefined}
-      style:--tint={variant?.hue ? `hue-rotate(${variant.hue}deg)` : undefined}
-      style:transform={variant?.mirror ? "scaleX(-1)" : undefined}
+      style:--tint={hue ? `hue-rotate(${hue}deg)` : undefined}
+      style:transform={mirror ? "scaleX(-1)" : undefined}
       onintroend={() => layers.finish()}
       transition:fade={{ duration: still ? 0 : 280, easing: sineInOut }}
     >
       {#if kind !== "cover" && kind !== "none"}
         <canvas
           data-still={still || undefined}
-          data-speed={variant?.speed}
-          data-hue={variant?.hue}
+          data-speed={speed}
+          data-hue={hue}
           {@attach mountCanvas}
         ></canvas>
       {:else if kind === "cover" && scene}

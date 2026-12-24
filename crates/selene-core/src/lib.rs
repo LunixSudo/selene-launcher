@@ -14,9 +14,11 @@ pub mod game;
 pub mod http;
 pub mod instance;
 pub mod java;
+mod labels;
 pub mod launch;
 pub mod loader;
 pub mod manifest;
+mod maven;
 pub mod memory;
 pub mod modrinth;
 pub mod mods;
@@ -29,5 +31,8 @@ pub mod server;
 pub mod skins;
 pub mod update;
 pub mod version;
+
+#[cfg(test)]
+mod test_http;
 
 pub use error::{Error, Result};

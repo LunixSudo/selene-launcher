@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { api, type Instance, type PackVersion, type Source } from "#lib/api.ts";
+  import type { Instance, PackVersion, Source } from "#lib/api.ts";
   import { describeError } from "#lib/errors.ts";
   import { locale, t } from "#lib/i18n/index.svelte.ts";
-  import { installModpack, updatePack } from "#lib/state/instances.svelte.ts";
+  import { library, updatePack } from "#lib/state/instances.svelte.ts";
+  import { ModpackVersions } from "#lib/state/modpacks.svelte.ts";
   import Dialog from "./Dialog.svelte";
   import Select from "./Select.svelte";
 
@@ -13,7 +14,6 @@
     title,
     instances = [],
     gameVersion = "",
-    oninstall,
   }: {
     open: boolean;
     source: Source;
@@ -23,19 +23,24 @@
     instances?: Instance[];
     /** The game version the catalog is filtered by, picked first for a new install. */
     gameVersion?: string;
-    oninstall?: (done: Promise<Instance | null>) => void;
   } = $props();
 
-  let versions = $state.raw<PackVersion[] | null>(null);
-  let versionId = $state("");
   let instanceId = $state("");
   let showBetas = $state(false);
   let working = $state(false);
   let error = $state<string | null>(null);
 
   const updating = $derived(instances.length > 0);
+  const choices = $derived(
+    open ? new ModpackVersions(source, projectId, updating ? "" : gameVersion) : null,
+  );
+  const versions = $derived(choices?.items);
+  const versionId = $derived(choices?.selected?.id);
   const target = $derived(instances.find((instance) => instance.id === instanceId) ?? null);
   const current = $derived(target?.pack?.versionId ?? null);
+  const canSubmit = $derived(
+    !working && !!versionId && (!updating || (!!target && versionId !== current)),
+  );
   const shown = $derived(
     (versions ?? []).filter((version) => showBetas || version.release || version.id === versionId),
   );
@@ -48,36 +53,13 @@
   );
 
   $effect(() => {
-    if (!open) {
-      return;
-    }
-    versions = null;
+    const request = choices;
+    if (!request) return;
+    working = false;
+    showBetas = false;
     error = null;
     instanceId = instances[0]?.id ?? "";
-    let stale = false;
-    api
-      .modpackVersions(source, projectId)
-      .then((found) => {
-        if (stale) {
-          return;
-        }
-        versions = found;
-        // The catalog filter only picks the version of a new install; an update offers the newest.
-        const wanted = updating ? "" : gameVersion;
-        const fitting = wanted
-          ? found.filter((version) => version.gameVersions.includes(wanted))
-          : found;
-        const pool = fitting.length > 0 ? fitting : found;
-        versionId = (pool.find((version) => version.release) ?? pool[0])?.id ?? "";
-      })
-      .catch((err) => {
-        if (!stale) {
-          error = describeError(err);
-        }
-      });
-    return () => {
-      stale = true;
-    };
+    void request.load();
   });
 
   function label(version: PackVersion): string {
@@ -95,13 +77,13 @@
   }
 
   async function submit() {
-    if (!versionId) {
-      return;
-    }
+    const request = choices;
+    const selected = request?.selected;
+    if (!selected || !canSubmit) return;
     error = null;
     if (!updating) {
       open = false;
-      oninstall?.(installModpack(source, projectId, versionId, title));
+      void library.imports.fromCatalog(source, projectId, selected.id, title);
       return;
     }
     if (!target) {
@@ -109,17 +91,17 @@
     }
     working = true;
     try {
-      const result = await updatePack(target, versionId);
-      if (!result) return;
+      const result = await updatePack(target, selected.id);
+      if (request !== choices || !result) return;
       if (result.modsLeftBehind) {
         error = t("modpacks.modsLeftBehind");
       } else {
         open = false;
       }
     } catch (err) {
-      error = describeError(err);
+      if (request === choices) error = describeError(err);
     } finally {
-      working = false;
+      if (request === choices) working = false;
     }
   }
 </script>
@@ -139,12 +121,17 @@
 
   <div class="form-field">
     <span>{t("modpacks.version")}</span>
-    {#if versions === null && !error}
+    {#if choices?.error}
+      <p class="error" role="alert">{choices.error}</p>
+      <button type="button" class="pill-button" onclick={() => choices?.load()}>
+        {t("account.retry")}
+      </button>
+    {:else if !versions}
       <div class="placeholder">{t("modpacks.loadingVersions")}</div>
-    {:else if versions && versions.length === 0}
+    {:else if versions.length === 0}
       <p class="muted">{t("modpacks.noVersions")}</p>
-    {:else if versions}
-      <Select bind:value={versionId} {options} />
+    {:else if choices}
+      <Select bind:value={choices.value} {options} />
       {#if versions.some((version) => !version.release)}
         <label class="toggle">
           <input type="checkbox" bind:checked={showBetas}>
@@ -164,11 +151,7 @@
 
   {#snippet actions()}
     <button type="button" onclick={() => (open = false)}>{t("create.cancel")}</button>
-    <button
-      type="submit"
-      class="primary"
-      disabled={working || !versionId || (updating && versionId === current)}
-    >
+    <button type="submit" class="primary" disabled={!canSubmit}>
       {working ? t("updates.working") : updating ? t("modpacks.update") : t("modpacks.install")}
     </button>
   {/snippet}

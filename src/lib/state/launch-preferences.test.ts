@@ -11,8 +11,9 @@ vi.mock("#lib/errors.ts", () => ({ describeError: () => "failed" }));
 vi.mock("./instances.svelte.ts", () => ({ patchInstance: vi.fn() }));
 
 const info = { total: 8192, max: 6144, recommended: 3072 };
+const target = { id: "sky", createdAt: "initial" };
 const instance = {
-  id: "sky",
+  ...target,
   maxMemoryMb: null,
   javaPath: null,
   javaArgs: "",
@@ -80,7 +81,7 @@ test.each([null, 4096])(
     expect(state.manual).toBe(amount);
     expect(state.memoryError).toBe("");
     expect(api.memoryInfo).toHaveBeenCalledTimes(1);
-    expect(patchInstance).toHaveBeenCalledWith("sky", { maxMemoryMb: amount });
+    expect(patchInstance).toHaveBeenCalledWith(target, { maxMemoryMb: amount });
   },
 );
 
@@ -102,12 +103,34 @@ test("returning to a saving tab keeps the draft and writes only the latest setti
   await pending;
   expect(api.setLaunchOptions).toHaveBeenCalledTimes(2);
   expect(state.error).toBe("");
-  expect(patchInstance).toHaveBeenLastCalledWith("sky", {
+  expect(patchInstance).toHaveBeenLastCalledWith(target, {
     autoJavaArgs: false,
     javaArgs: "-Xmx2G",
     javaPath: state.javaPath,
   });
   expect(preferencesFor(instance)).not.toBe(state);
+});
+
+test("saving drafts belong to one installation even when a folder name is reused", async () => {
+  const original = { ...instance, createdAt: "first" };
+  const replacement = { ...instance, createdAt: "second" };
+  const first = Promise.withResolvers<Instance>();
+  const next = Promise.withResolvers<Instance>();
+  vi.mocked(api.setLaunchOptions)
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(next.promise);
+  const old = preferencesFor(original);
+  const saving = old.setPath("old/java.exe");
+  const current = preferencesFor(replacement);
+  expect(current).not.toBe(old);
+  expect(current.javaPath).toBeNull();
+  const later = current.setPath("new/java.exe");
+  first.resolve({ ...original, javaPath: old.javaPath });
+  await saving;
+  expect(preferencesFor(replacement)).toBe(current);
+  next.resolve({ ...replacement, javaPath: current.javaPath });
+  await later;
+  expect(preferencesFor(replacement)).not.toBe(current);
 });
 
 test("the Java path remains in the form until retry succeeds", async () => {
@@ -117,6 +140,6 @@ test("the Java path remains in the form until retry succeeds", async () => {
   expect(state.error).toBe("failed");
   expect(patchInstance).not.toHaveBeenCalled();
   await state.retry();
-  expect(api.setLaunchOptions).toHaveBeenLastCalledWith("sky", true, "", "D:/jdk/javaw.exe");
+  expect(api.setLaunchOptions).toHaveBeenLastCalledWith(target, true, "", "D:/jdk/javaw.exe");
   expect(state.error).toBe("");
 });

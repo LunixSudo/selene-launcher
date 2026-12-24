@@ -1,6 +1,9 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { coverOf, iconOf, sceneOf } from "#lib/appearance.ts";
+  import { goBack } from "#lib/history.ts";
+  import { overflowTooltip } from "#lib/tooltip.ts";
+  import DisplayName from "./DisplayName.svelte";
 
   let {
     href,
@@ -28,7 +31,14 @@
 </script>
 
 <header>
-  <a class="back-link" {href}>
+  <a
+    class="back-link"
+    {href}
+    onclick={(event) => {
+      if (!event.ctrlKey && !event.shiftKey && !event.metaKey && goBack(href))
+        event.preventDefault();
+    }}
+  >
     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5" /></svg>
     {back}
   </a>
@@ -38,7 +48,7 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={iconOf(icon)} /></svg>
       {/if}
     </div>
-    <h1 class="page-title" title={name}>{name}</h1>
+    <h1 class="page-title" {@attach overflowTooltip(name)}><DisplayName {name} /></h1>
     <div class="facts">
       <span class="fact"><span class="chip">{engine}</span>{version}</span>
       {#if facts}
@@ -98,9 +108,11 @@
   }
 
   .facts {
+    --spacing: 8px;
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 2px calc(var(--spacing) * 2 + 3px);
+    overflow: hidden;
     margin-top: 9px;
   }
 
@@ -111,6 +123,7 @@
   }
 
   .fact {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 8px;
@@ -125,7 +138,10 @@
     display: none;
   }
 
+  /* Clip the separator when the second fact moves to a line of its own. */
   .fact + .fact::before {
+    position: absolute;
+    right: calc(100% + var(--spacing));
     width: 3px;
     height: 3px;
     border-radius: 50%;
@@ -238,13 +254,21 @@
     }
 
     .panorama {
-      width: 112px;
+      width: 96px;
       border-radius: var(--radius-sm);
     }
 
-    .fact,
+    h1 {
+      font-size: 25px;
+    }
+
     .facts {
+      --spacing: 6px;
+    }
+
+    .fact {
       gap: 6px;
+      min-height: 22px;
       font-size: 12.5px;
     }
 

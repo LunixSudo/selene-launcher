@@ -5,6 +5,7 @@ use crate::loader::LoaderVersion;
 use crate::modrinth::{self, Target};
 use crate::mods::{self, ContentKind, ModFile, RemoteFile};
 use crate::{Error, Result};
+use jiff::Timestamp;
 
 struct ChangePlan {
     updates: Vec<(ModFile, RemoteFile, ContentUpdate)>,
@@ -16,7 +17,7 @@ fn addon_path(file: &ModFile) -> String {
     format!(
         "{}/{}",
         ContentKind::Mod.folder(),
-        file.file_name.trim_end_matches(mods::DISABLED_SUFFIX)
+        mods::base_name(&file.file_name)
     )
 }
 
@@ -45,18 +46,19 @@ impl Content<'_> {
     pub async fn change_version(
         &self,
         instance_id: &str,
+        created_at: Timestamp,
         version: String,
         loader: Option<LoaderVersion>,
         report: impl Fn(Progress) + Sync,
     ) -> Result<Instance> {
         self.instances
-            .require(instance_id)
+            .require_created(instance_id, created_at)
             .await?
             .ensure_pack_ready()?;
         self.move_mods(instance_id, &version, loader.as_ref(), &[], report)
             .await?;
         self.instances
-            .edit(instance_id, |instance| {
+            .edit_created(instance_id, created_at, |instance| {
                 instance.ensure_pack_ready()?;
                 instance.version = version;
                 instance.loader = loader;
@@ -81,22 +83,27 @@ impl Content<'_> {
             .into_iter()
             .map(|(file, remote, _)| (file, remote))
             .collect();
-        mods::replace_all(self.client, &game_dir, ContentKind::Mod, &swaps, report).await?;
+        mods::replace_and_disable(
+            self.client,
+            &game_dir,
+            ContentKind::Mod,
+            &swaps,
+            plan.incompatible.iter().map(|(file, _)| file),
+            report,
+        )
+        .await?;
         self.follow_renames(instance_id, ContentKind::Mod, None, &swaps)
-            .await?;
-        for (file, _) in plan.incompatible {
-            mods::set_enabled(&game_dir, ContentKind::Mod, &file.file_name, false).await?;
-        }
-        Ok(())
+            .await
     }
 
     pub async fn change_loader_build(
         &self,
         instance_id: &str,
+        created_at: Timestamp,
         version: String,
     ) -> Result<Instance> {
         self.instances
-            .edit(instance_id, |instance| {
+            .edit_created(instance_id, created_at, |instance| {
                 instance.ensure_pack_ready()?;
                 let loader = instance.loader.as_mut().ok_or(Error::NoCompatibleVersion)?;
                 loader.version = version;
@@ -136,7 +143,7 @@ impl Content<'_> {
 
         let target = Target::new(ContentKind::Mod, version, Some(loader.loader));
         let current = inspection.versions?;
-        let mut builds = modrinth::updates_by_hash(self.client, &current, target).await?;
+        let builds = modrinth::updates_by_hash(self.client, &current, target).await?;
         // Switched-off mods get the new build too, so turning one on later just works; only
         // switched-on ones are worth a warning when there is none.
         for installed in installed
@@ -144,7 +151,7 @@ impl Content<'_> {
             .filter(|installed| !skip.contains(&addon_path(&installed.file)))
         {
             let title = display_name(&installed).to_owned();
-            let build = builds.remove(&installed.file.sha1);
+            let build = builds.get(&installed.file.sha1);
             if build.is_none() && !installed.file.enabled {
                 continue;
             }
@@ -160,7 +167,7 @@ impl Content<'_> {
                         file_name: installed.file.file_name.clone(),
                         title,
                         from: installed.version_number.clone(),
-                        to: build.version_number,
+                        to: build.version_number.clone(),
                     };
                     plan.updates.push((installed.file, remote, update));
                 }

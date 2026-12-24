@@ -1,20 +1,30 @@
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::time::Duration;
+use std::sync::{Arc, LazyLock, Mutex};
 
-use futures_util::{StreamExt, TryStreamExt, stream};
+use futures_util::{StreamExt, stream};
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
+use tokio::sync::OnceCell;
 
 use crate::version::{Arguments, Artifact, Library, LibraryDownloads, VersionInfo};
 use crate::{Error, Result, forge, fs, http};
 
-const FABRIC_META_URL: &str = "https://meta.fabricmc.net/v2";
-const QUILT_META_URL: &str = "https://meta.quiltmc.org/v3";
-const HASH_CONCURRENCY: usize = 8;
-/// NeoForge's version API in particular fails now and then and answers a moment later.
-const RELEASES_RETRY_DELAY: Duration = Duration::from_secs(2);
+mod index;
+mod quilt;
+
+pub use index::{ReleaseOptions, releases, releases_with_options};
+
+pub(crate) use quilt::{
+    Metadata as QuiltMetadata, fill_quilt_hashes, supported_games as quilt_games,
+};
+
+pub(crate) const FABRIC_META_URL: &str = "https://meta.fabricmc.net/v2";
+pub(crate) const QUILT_META_URL: &str = "https://meta.quiltmc.org/v3";
+pub(crate) const QUILT_LOADER: &str =
+    "https://maven.quiltmc.org/repository/release/org/quiltmc/quilt-loader";
+const HASH_CONCURRENCY: usize = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -41,9 +51,10 @@ pub struct LoaderRelease {
 }
 
 /// The part of a version JSON a loader adds on top of the game version it inherits from.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VersionPatch {
+    inherits_from: String,
     pub main_class: String,
     pub arguments: Option<Arguments>,
     #[serde(default)]
@@ -51,7 +62,7 @@ pub struct VersionPatch {
 }
 
 /// A library given by Maven coordinates and repository instead of a ready download.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct MavenLibrary {
     pub name: String,
     pub url: String,
@@ -75,7 +86,7 @@ impl Loader {
         matches!(self, Self::Forge | Self::NeoForge)
     }
 
-    fn id(self) -> &'static str {
+    pub(crate) fn id(self) -> &'static str {
         match self {
             Self::Fabric => "fabric",
             Self::Quilt => "quilt",
@@ -92,94 +103,65 @@ impl Loader {
     }
 }
 
-/// Loader versions that support `game_version`, newest first. Empty if the loader does not.
-///
-/// A failed request is tried once more, then the list saved in `cache_dir` last time is used.
-pub async fn releases(
-    client: &Client,
-    loader: Loader,
-    game_version: &str,
-    cache_dir: &Path,
-) -> Result<Vec<LoaderRelease>> {
-    let cached = game_version
-        .chars()
-        .all(|char| char.is_ascii_alphanumeric() || matches!(char, '.' | '-' | '_'))
-        .then(|| cache_dir.join(format!("{loader:?}-{game_version}.json").to_lowercase()));
-    let mut fetched = fetch_releases(client, loader, game_version).await;
-    if matches!(fetched, Err(Error::Http(_))) {
-        tokio::time::sleep(RELEASES_RETRY_DELAY).await;
-        fetched = fetch_releases(client, loader, game_version).await;
-    }
-    match (fetched, cached) {
-        (Ok(releases), Some(path)) => {
-            if let Ok(bytes) = serde_json::to_vec(&releases) {
-                let _ = fs::write_atomic(&path, &bytes).await;
-            }
-            Ok(releases)
-        }
-        (Err(err @ Error::Http(_)), Some(path)) => match tokio::fs::read(&path).await {
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
-            Err(_) => Err(err),
-        },
-        (result, _) => result,
-    }
-}
-
 async fn fetch_releases(
     client: &Client,
     loader: Loader,
     game_version: &str,
+    entry: Option<&crate::manifest::VersionEntry>,
+    refresh: bool,
 ) -> Result<Vec<LoaderRelease>> {
     let mut releases = if loader.uses_installer() {
         forge::releases(client, loader, game_version).await?
     } else {
-        profile_releases(client, loader, game_version).await?
+        let url = format!("{}/versions/loader/{game_version}", loader.meta_url());
+        if loader == Loader::Quilt {
+            quilt::releases(client, &url, entry, refresh).await?
+        } else {
+            listed_profiles(client, &url).await?
+        }
     };
     // Quilt lists its builds in no particular order.
     releases.sort_by(|a, b| compare_versions(&b.version, &a.version));
     Ok(releases)
 }
 
-async fn profile_releases(
-    client: &Client,
-    loader: Loader,
-    game_version: &str,
-) -> Result<Vec<LoaderRelease>> {
-    let url = format!("{}/versions/loader/{game_version}", loader.meta_url());
-    let response = http::get(client, &url).await?;
-    // Both sites answer versions they do not support (anything before 1.14) with an error.
-    if matches!(
-        response.status(),
-        StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND
-    ) {
-        return Ok(Vec::new());
-    }
-    let entries: Vec<LoaderEntry> = response.error_for_status()?.json().await?;
-    // Fabric calls only its newest build stable, so the version string decides instead.
+async fn listed_profiles(client: &Client, url: &str) -> Result<Vec<LoaderRelease>> {
+    let entries: Vec<LoaderEntry> = match http::index_json(client, url).await {
+        Err(Error::Http(err))
+            if matches!(
+                err.status(),
+                Some(StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND)
+            ) =>
+        {
+            return Ok(Vec::new());
+        }
+        result => result?,
+    };
     Ok(entries
         .into_iter()
-        .map(|entry| LoaderRelease {
-            stable: !entry.loader.version.contains('-'),
-            recommended: false,
-            version: entry.loader.version,
-        })
+        .map(|entry| profile_release(entry.loader.version))
         .collect())
+}
+
+fn profile_release(version: String) -> LoaderRelease {
+    // Fabric marks only the latest build as stable.
+    LoaderRelease {
+        stable: !version.contains('-'),
+        recommended: false,
+        version,
+    }
 }
 
 /// Orders versions like `0.30.0-beta.10` by their numbers, with a pre-release before the
 /// release it leads to.
 pub(crate) fn compare_versions(a: &str, b: &str) -> Ordering {
-    let split = |version: &str| {
-        let (release, pre) = version.split_once('-').unwrap_or((version, ""));
-        (release.to_owned(), pre.to_owned())
-    };
-    let (a_release, a_pre) = split(a);
-    let (b_release, b_pre) = split(b);
-    compare_parts(&a_release, &b_release).then_with(|| match (a_pre.is_empty(), b_pre.is_empty()) {
+    let (a_release, a_pre) = a.split_once('-').unwrap_or((a, ""));
+    let (b_release, b_pre) = b.split_once('-').unwrap_or((b, ""));
+    compare_parts(a_release, b_release).then_with(|| match (a_pre.is_empty(), b_pre.is_empty()) {
         (true, true) => Ordering::Equal,
         (true, false) => Ordering::Greater,
         (false, true) => Ordering::Less,
-        (false, false) => compare_parts(&a_pre, &b_pre),
+        (false, false) => compare_parts(a_pre, b_pre),
     })
 }
 
@@ -206,79 +188,165 @@ fn compare_parts(a: &str, b: &str) -> Ordering {
     }
 }
 
-/// The loader's profile with every library hash filled in. A published profile never
-/// changes, so it is saved under `versions_dir` and read from there on later launches.
-pub async fn resolved_patch(
+pub(crate) async fn resolved_patch(
     client: &Client,
     loader: &LoaderVersion,
-    game_version: &str,
+    game: &VersionInfo,
     versions_dir: &Path,
 ) -> Result<ResolvedPatch> {
-    let path = versions_dir.join(game_version).join(format!(
-        "{}-{}.json",
-        loader.loader.id(),
+    let path =
+        versions_dir
+            .join(&game.id)
+            .join(format!("{}-{}.json", loader.loader.id(), loader.version));
+    let url = format!(
+        "{}/versions/loader/{}/{}",
+        loader.loader.meta_url(),
+        game.id,
         loader.version
-    ));
-    let saved = tokio::fs::read(&path)
+    );
+    let java = game.java_version.as_ref().map_or(8, |j| j.major_version);
+    let profile = load_profile(
+        client,
+        loader,
+        &game.id,
+        java,
+        game.release_time,
+        &url,
+        &path,
+    )
+    .await?;
+    Ok(profile.resolve())
+}
+
+async fn load_profile(
+    client: &Client,
+    loader: &LoaderVersion,
+    game: &str,
+    java: u32,
+    released: Option<jiff::Timestamp>,
+    url: &str,
+    path: &Path,
+) -> Result<VersionPatch> {
+    let saved = tokio::fs::read(path)
         .await
         .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+        .and_then(|bytes| serde_json::from_slice::<VersionPatch>(&bytes).ok())
+        .filter(|profile| profile.matches(loader, game));
     let fresh = saved.is_none();
-    let mut profile = match saved {
-        Some(profile) => profile,
-        None => http::get_json(client, &profile_url(loader, game_version)).await?,
+    let mut profile = if let Some(profile) = saved {
+        profile
+    } else {
+        let mut sources = http::sources_for(&format!("{url}/profile/json"));
+        let validate = |profile: VersionPatch| {
+            if !profile.matches(loader, game) {
+                return Err(Error::NotTheFile {
+                    url: loader.loader.meta_url().to_owned(),
+                    reason: "a different loader profile",
+                });
+            }
+            Ok(profile)
+        };
+        if loader.loader == Loader::Quilt {
+            // The version record also includes sizes and digests for the loader and mappings.
+            sources.insert(0, url.to_owned());
+            quilt::Metadata::profile(
+                client,
+                game,
+                &loader.version,
+                released,
+                sources,
+                |record| record.client_profile(game, java),
+                validate,
+            )
+            .await?
+        } else {
+            http::metadata_from(client, sources, |bytes| {
+                validate(serde_json::from_slice(&bytes)?)
+            })
+            .await?
+        }
     };
-    let mut filled = false;
-    if let Some(libraries) = profile
-        .get_mut("libraries")
-        .and_then(serde_json::Value::as_array_mut)
-    {
-        filled = fill_hashes(client, libraries).await?;
-    }
+    let filled = if loader.loader == Loader::Quilt {
+        fill_quilt_hashes(client, url, &mut profile.libraries).await
+    } else {
+        fill_hashes(client, &mut profile.libraries).await
+    };
     if fresh || filled {
-        let _ = crate::fs::write_atomic(&path, &serde_json::to_vec(&profile)?).await;
+        let _ = fs::write_atomic(path, &serde_json::to_vec(&profile)?).await;
     }
-    Ok(serde_json::from_value::<VersionPatch>(profile)?.resolve())
+    Ok(profile)
 }
 
-fn profile_url(loader: &LoaderVersion, game_version: &str) -> String {
-    format!(
-        "{}/versions/loader/{game_version}/{}/profile/json",
-        loader.loader.meta_url(),
-        loader.version
-    )
-}
-
-/// Adds the hashes the profile lacks and tells whether it found any.
-async fn fill_hashes(client: &Client, libraries: &mut [serde_json::Value]) -> Result<bool> {
-    let missing: Vec<(usize, String)> = libraries
+pub(crate) async fn fill_hashes(client: &Client, libraries: &mut [MavenLibrary]) -> bool {
+    let missing = libraries
         .iter()
         .enumerate()
-        .filter(|(_, library)| library.get("sha1").is_none_or(serde_json::Value::is_null))
-        .filter_map(|(index, library)| {
-            let name = library.get("name")?.as_str()?;
-            let url = library.get("url")?.as_str()?;
-            let path = maven_path(name)?;
-            Some((index, format!("{}/{path}", url.trim_end_matches('/'))))
-        })
-        .collect();
-    let hashes: Vec<(usize, String)> = stream::iter(missing)
-        .map(|(index, url)| async move {
-            Ok::<_, crate::Error>((index, fetch_sha1(client, &url).await))
-        })
+        .filter(|(_, library)| library.sha1.is_none())
+        .filter_map(|(index, library)| Some((index, library.jar_url()?)))
+        .collect::<Vec<_>>();
+    let hashes = stream::iter(missing)
+        .map(|(index, url)| async move { (index, library_checksum(client, &url).await.ok()) })
         .buffer_unordered(HASH_CONCURRENCY)
-        .try_collect()
-        .await?;
-    // A missing hash is not saved, so the next start asks for it again.
+        .collect::<Vec<_>>()
+        .await;
     let mut filled = false;
-    for (index, sha1) in hashes.into_iter().filter(|(_, sha1)| !sha1.is_empty()) {
-        libraries[index]["sha1"] = sha1.into();
-        filled = true;
+    for (index, hash) in hashes {
+        if let Some(hash) = hash {
+            libraries[index].sha1 = Some(hash);
+            filled = true;
+        }
     }
-    Ok(filled)
+    filled
+}
+
+pub(crate) fn needs_mappings(released: jiff::Timestamp) -> bool {
+    // The first unobfuscated snapshot was published on 16 December 2025.
+    jiff::tz::Offset::UTC.to_datetime(released).date() < jiff::civil::date(2025, 12, 16)
+}
+
+pub(crate) fn matches_versions(
+    libraries: &[MavenLibrary],
+    game: &str,
+    loader: Loader,
+    build: &str,
+) -> bool {
+    let prefix = match loader {
+        Loader::Quilt => "org.quiltmc:quilt-loader:",
+        Loader::Fabric => "net.fabricmc:fabric-loader:",
+        Loader::Forge | Loader::NeoForge => return false,
+    };
+    let mut found = false;
+    for lib in libraries {
+        if let Some(version) = lib.name.strip_prefix(prefix) {
+            if found || version != build {
+                return false;
+            }
+            found = true;
+        }
+        let mapping = lib
+            .name
+            .strip_prefix("org.quiltmc:hashed:")
+            .or_else(|| lib.name.strip_prefix("net.fabricmc:intermediary:"));
+        if mapping.is_some_and(|version| version != game) {
+            return false;
+        }
+    }
+    found
 }
 
 impl VersionPatch {
+    fn matches(&self, loader: &LoaderVersion, game: &str) -> bool {
+        self.inherits_from == game
+            && !self.main_class.trim().is_empty()
+            && matches_versions(&self.libraries, game, loader.loader, &loader.version)
+            && self.libraries.iter().all(|lib| {
+                maven_path(&lib.name).is_some()
+                    && lib.sha1.as_deref().is_none_or(|sha1| {
+                        sha1.len() == 40 && sha1.bytes().all(|b| b.is_ascii_hexdigit())
+                    })
+            })
+    }
+
     /// Turns Maven libraries into regular ones so the game version can download and launch
     /// them like its own.
     pub fn resolve(self) -> ResolvedPatch {
@@ -305,6 +373,11 @@ pub struct ResolvedPatch {
 }
 
 impl MavenLibrary {
+    fn jar_url(&self) -> Option<String> {
+        let path = maven_path(&self.name)?;
+        Some(format!("{}/{path}", self.url.trim_end_matches('/')))
+    }
+
     fn resolve(self) -> Library {
         let path = maven_path(&self.name).unwrap_or_default();
         let url = format!("{}/{path}", self.url.trim_end_matches('/'));
@@ -325,30 +398,48 @@ impl MavenLibrary {
     }
 }
 
-/// The checksum published next to a Maven file, or an empty string when neither the
-/// repository nor BMCLAPI has it. The file is then taken unchecked rather than not at all,
-/// since that is when the official repository cannot be reached.
-pub(crate) async fn fetch_sha1(client: &Client, jar_url: &str) -> String {
-    let text: Result<String> = async {
-        let url = format!("{jar_url}.sha1");
-        Ok(http::get(client, &url)
-            .await?
-            .error_for_status()?
-            .text()
-            .await?)
+// Shared artifacts keep their publisher's digest between profiles. A failed
+// or cancelled lookup leaves the cell empty for the next install.
+fn checksum_slot(jar: &str) -> Option<Arc<OnceCell<String>>> {
+    type Digests = HashMap<String, Arc<OnceCell<String>>>;
+    static DIGESTS: LazyLock<Mutex<Digests>> = LazyLock::new(Mutex::default);
+    if !http::cacheable_library(jar) {
+        return None;
     }
-    .await;
-    text.ok()
-        .and_then(|text| parse_sha1(&text))
-        .unwrap_or_default()
+    let mut digests = DIGESTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(slot) = digests.get(jar) {
+        return Some(slot.clone());
+    }
+    if digests.len() >= 256 {
+        return None;
+    }
+    let slot = Arc::new(OnceCell::new());
+    digests.insert(jar.to_owned(), slot.clone());
+    Some(slot)
 }
 
-/// The hash in a `.sha1` file. Some repositories append the file name after it, and a blocked
-/// network may answer with a web page, which must not pass for a hash.
-fn parse_sha1(text: &str) -> Option<String> {
-    let hash = text.split_whitespace().next()?;
-    (hash.len() == 40 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .then(|| hash.to_ascii_lowercase())
+// Exact release URLs only. A digest already present in the profile takes precedence.
+fn pinned_checksum(jar: &str) -> Option<&'static str> {
+    include_str!("loader/libraries.sha1")
+        .lines()
+        .find_map(|line| {
+            let (sha1, url) = line.split_once("  ")?;
+            (jar == url).then_some(sha1)
+        })
+}
+
+async fn library_checksum(client: &Client, jar_url: &str) -> Result<String> {
+    if let Some(digest) = pinned_checksum(jar_url) {
+        return Ok(digest.to_owned());
+    }
+    let url = format!("{jar_url}.sha1");
+    let fetch = || crate::download::publisher_checksum(client, &url, 40);
+    match checksum_slot(jar_url) {
+        Some(slot) => slot.get_or_try_init(fetch).await.cloned(),
+        None => fetch().await,
+    }
 }
 
 /// `group:artifact:version[:classifier]` to `group/path/artifact/version/artifact-version[-classifier].jar`.
@@ -357,7 +448,16 @@ pub fn maven_path(name: &str) -> Option<String> {
     let group = parts.next()?;
     let artifact = parts.next()?;
     let version = parts.next()?;
-    let classifier = parts.next().map(|classifier| format!("-{classifier}"));
+    let classifier = parts.next();
+    if parts.next().is_some()
+        || !group.split('.').all(fs::is_plain_name)
+        || !fs::is_plain_name(artifact)
+        || !fs::is_plain_name(version)
+        || classifier.is_some_and(|s| !fs::is_plain_name(s))
+    {
+        return None;
+    }
+    let classifier = classifier.map(|name| format!("-{name}"));
     Some(format!(
         "{}/{artifact}/{version}/{artifact}-{version}{}.jar",
         group.replace('.', "/"),
@@ -412,18 +512,122 @@ fn library_key(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
-    fn reads_only_real_hashes_from_sha1_files() {
-        let hash = "a9993e364706816aba3e25717850c26c9cd0d89d";
-        assert_eq!(parse_sha1(hash).as_deref(), Some(hash));
-        assert_eq!(
-            parse_sha1(&format!("{}  forge.jar\n", hash.to_uppercase())).as_deref(),
-            Some(hash)
+    fn incomplete_maven_coordinates_are_not_paths() {
+        for invalid in [
+            "lib::1.0",
+            "org.example:project:",
+            "org.example:.::",
+            "org:lib:1:bin:extra",
+        ] {
+            assert!(maven_path(invalid).is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_recent_list_is_ready_without_contacting_the_provider() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client::builder()
+            .proxy(reqwest::Proxy::all("http://127.0.0.1:1").unwrap())
+            .build()
+            .unwrap();
+        for loader in [
+            Loader::Quilt,
+            Loader::Fabric,
+            Loader::Forge,
+            Loader::NeoForge,
+        ] {
+            let path = dir.path().join(format!("{}-1.21.4.json", loader.id()));
+            let list = [profile_release("0.30.2".into())];
+            std::fs::write(&path, serde_json::to_vec(&list).unwrap()).unwrap();
+            let saved = tokio::time::timeout(
+                Duration::from_millis(250),
+                releases(&client, loader, "1.21.4", dir.path()),
+            )
+            .await
+            .expect("a fresh local list should not wait for HTTP")
+            .unwrap();
+            assert_eq!(saved, list);
+        }
+    }
+
+    #[test]
+    fn library_pins_cover_only_exact_release_urls() {
+        let mut unique = HashSet::new();
+        for line in include_str!("loader/libraries.sha1").lines() {
+            let (digest, url) = line.split_once("  ").unwrap();
+            assert!(http::cacheable_library(url));
+            assert!(unique.insert(url));
+            assert!(digest.len() == 40 && digest.bytes().all(|b| b.is_ascii_hexdigit()));
+            assert_eq!(pinned_checksum(url), Some(digest));
+            assert_eq!(pinned_checksum(&format!("{url}?key=x")), None);
+            assert_eq!(pinned_checksum(&url.replace(".jar", "-new.jar")), None);
+            assert_eq!(pinned_checksum(&url.replace("maven.", "copy.")), None);
+        }
+        assert!(!unique.is_empty());
+    }
+
+    #[tokio::test]
+    async fn only_identical_published_libraries_share_a_successful_lookup() {
+        let jar = "https://maven.fabricmc.net/net/fabricmc/example/1/example-1.jar";
+        let a = checksum_slot(jar).unwrap();
+        let b = checksum_slot(jar).unwrap();
+        let other = checksum_slot(&jar.replace("example-1.jar", "example-2.jar")).unwrap();
+        assert!(Arc::ptr_eq(&a, &b));
+        assert!(!Arc::ptr_eq(&a, &other));
+        assert!(a.get_or_try_init(|| async { Err(()) }).await.is_err());
+        assert!(b.get().is_none());
+        let hash = "b".repeat(40);
+        let (one, two) = tokio::join!(
+            a.get_or_init(|| async { hash.clone() }),
+            b.get_or_init(|| async { hash.clone() })
         );
-        assert_eq!(parse_sha1("<!DOCTYPE html><html>blocked</html>"), None);
-        assert_eq!(parse_sha1(""), None);
+        assert!(std::ptr::eq(one, two));
+        for skipped in [
+            format!("{jar}?signed=1"),
+            jar.replace("example-1", "example-1-SNAPSHOT"),
+            jar.replace("maven.fabricmc.net", "other.test"),
+            jar.replace("/example/", "/../"),
+        ] {
+            assert!(checksum_slot(&skipped).is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn reads_only_real_hashes_from_sha1_files() {
+        let hash = "a9993e364706816aba3e25717850c26c9cd0d89d";
+        let named = format!("{}  forge.jar\n", hash.to_uppercase());
+        let padded = format!("{hash:<4096}");
+        let too_long = format!("{padded}\n");
+        let base = crate::test_http::serve(&[
+            ("/plain.sha1", hash.as_bytes()),
+            ("/named.sha1", named.as_bytes()),
+            ("/padded.sha1", padded.as_bytes()),
+            ("/long.sha1", too_long.as_bytes()),
+            ("/page.sha1", b"<!DOCTYPE html><html>unavailable</html>"),
+            ("/empty.sha1", b""),
+        ])
+        .await;
+        let client = Client::builder().no_proxy().build().unwrap();
+        for path in ["plain", "named", "padded"] {
+            let actual = library_checksum(&client, &format!("{base}/{path}"))
+                .await
+                .ok();
+            assert_eq!(actual.as_deref(), Some(hash), "{path}");
+        }
+        for path in ["long", "page", "empty", "missing"] {
+            assert_eq!(
+                library_checksum(&client, &format!("{base}/{path}"))
+                    .await
+                    .ok(),
+                None,
+                "{path}"
+            );
+        }
     }
 
     #[test]

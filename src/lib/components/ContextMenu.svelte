@@ -27,7 +27,9 @@
 </script>
 
 <script lang="ts">
-  import { popup } from "#lib/popup.ts";
+  import { navigateMenu } from "#lib/menu.ts";
+  import { withErrorToast } from "#lib/notify.ts";
+  import { mountPopup, popup } from "#lib/popup.ts";
 
   let {
     items,
@@ -35,9 +37,9 @@
   }: { items: MenuItem[]; position: { x: number; y: number } | null } = $props();
 
   const MARGIN = 8;
+  let trigger: HTMLElement | null = null;
 
   let menu = $state<HTMLDivElement>();
-  let anchor = $state<HTMLSpanElement>();
   let placed = $state({ x: 0, y: 0 });
 
   $effect(() => {
@@ -45,65 +47,51 @@
       return;
     }
     // Keep the menu inside the window when opened near an edge.
-    const { width, height } = menu.getBoundingClientRect();
+    const rect = menu.getBoundingClientRect();
     placed = {
-      x: Math.min(position.x, window.innerWidth - width - MARGIN),
-      y: Math.min(position.y, window.innerHeight - height - MARGIN),
+      x: Math.max(MARGIN, Math.min(position.x, window.innerWidth - rect.width - MARGIN)),
+      y: Math.max(MARGIN, Math.min(position.y, window.innerHeight - rect.height - MARGIN)),
     };
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && !menu.contains(focused)) trigger = focused;
     menu.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
 
     const close = (event: Event) => {
       if (event.target instanceof Node && menu?.contains(event.target)) {
         return;
       }
-      closedBy =
-        event.target instanceof Node ? { target: event.target, at: performance.now() } : null;
+      if (event.type === "pointerdown" && event.target instanceof Node) {
+        closedBy = { target: event.target, at: performance.now() };
+      }
       position = null;
     };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        position = null;
-      }
-    };
+    const resized = () => dismiss();
     window.addEventListener("pointerdown", close, true);
     window.addEventListener("wheel", close, true);
+    window.addEventListener("focusin", close);
     window.addEventListener("blur", close);
-    window.addEventListener("keydown", closeOnEscape);
+    window.addEventListener("resize", resized);
     return () => {
       window.removeEventListener("pointerdown", close, true);
       window.removeEventListener("wheel", close, true);
+      window.removeEventListener("focusin", close);
       window.removeEventListener("blur", close);
-      window.removeEventListener("keydown", closeOnEscape);
+      window.removeEventListener("resize", resized);
+      trigger = null;
     };
   });
 
-  // A fixed menu is placed against any ancestor with a transform or backdrop filter, which
-  // moved it off the pointer and stretched the page, so it opens at the top of the page or
-  // of the dialog it was opened from.
-  function lift(node: HTMLElement) {
-    (anchor?.closest("dialog") ?? document.body).append(node);
+  function dismiss() {
+    position = null;
+    trigger?.focus({ preventScroll: true });
   }
 
   function run(item: MenuItem) {
-    position = null;
-    item.action();
-  }
-
-  function moveFocus(event: KeyboardEvent) {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") {
-      return;
-    }
-    event.preventDefault();
-    const buttons = [...(menu?.querySelectorAll<HTMLButtonElement>("button:enabled") ?? [])];
-    const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    const step = event.key === "ArrowDown" ? 1 : -1;
-    buttons[(index + step + buttons.length) % buttons.length]?.focus();
+    dismiss();
+    void withErrorToast(item.label, item.action);
   }
 </script>
 
-<span class="anchor" bind:this={anchor}></span>
 {#if position}
   <div
     class="menu"
@@ -113,14 +101,14 @@
     bind:this={menu}
     style:left="{placed.x}px"
     style:top="{placed.y}px"
-    onkeydown={moveFocus}
-    {@attach lift}
+    onkeydown={(event) => navigateMenu(event, dismiss)}
+    {@attach mountPopup}
   >
     {#each items as item (item.label)}
       <button
         type="button"
         role="menuitem"
-        class:danger={item.danger}
+        class={{ danger: item.danger }}
         disabled={item.disabled}
         onclick={() => run(item)}
       >
@@ -132,15 +120,14 @@
 {/if}
 
 <style>
-  .anchor {
-    display: none;
-  }
-
   .menu {
     position: fixed;
     z-index: 50;
     display: grid;
     min-width: 200px;
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
     padding: 5px;
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
@@ -173,7 +160,7 @@
   }
 
   .danger {
-    color: var(--danger);
+    color: var(--danger-text);
   }
 
   svg {

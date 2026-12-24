@@ -4,7 +4,10 @@ use std::path::Path;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
-use super::{Engine, Server, bind_locally, folder, get, install, invalid, workspace};
+use super::{
+    Engine, InstallProgress, InstallStage, Server, bind_locally, folder, get, install, invalid,
+    workspace,
+};
 use crate::manifest::{VersionEntry, VersionKind, VersionManifest};
 use crate::{Error, Result};
 
@@ -78,7 +81,7 @@ pub async fn change(
     cache: &Path,
     manifest: &VersionManifest,
     target: Change,
-    progress: impl Fn(&str),
+    progress: impl Fn(InstallProgress) + Sync,
 ) -> Result<Server> {
     let current = get(root, &target.id).await?;
     let dir = folder(root, &target.id)?;
@@ -106,7 +109,7 @@ pub async fn change(
         runtime,
         ..current.clone()
     };
-    progress("backup");
+    progress(InstallStage::Backup.start());
     let working = dir.clone();
     let updated = next.clone();
     let stage = tokio::task::spawn_blocking(move || {
@@ -137,13 +140,6 @@ fn stage_change(
     } else {
         Some(workspace::level_folder(dir)?)
     };
-    if world.as_deref().is_some_and(|name| {
-        ["mods", "plugins", "config"]
-            .iter()
-            .any(|d| d.eq_ignore_ascii_case(name))
-    }) {
-        return Err(invalid("worldConflict"));
-    }
     let stage = workspace::stage_except(dir, |name| {
         if name.eq_ignore_ascii_case("eula.txt") {
             return true;

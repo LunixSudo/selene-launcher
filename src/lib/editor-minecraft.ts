@@ -35,7 +35,9 @@ export const properties = StreamLanguage.define({
 function commands(skript: boolean) {
   return StreamLanguage.define({
     name: skript ? "Skript" : "MCFunction",
-    languageData: hashComments,
+    languageData: skript
+      ? hashComments
+      : { ...hashComments, closeBrackets: { brackets: ["[", "{", "("], before: ")]}," } },
     startState: () => ({ first: true }),
     token(stream, state) {
       if (stream.sol()) state.first = true;

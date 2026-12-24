@@ -1,0 +1,250 @@
+{
+  "properties": [
+    {},
+    { "compound": true, "fields": ["modifiers"] },
+    { "list": true },
+    { "compound": true, "fields": ["amount", "name", "operation", "slot", "type", "uuid"] },
+    { "compound": true },
+    { "boolean": true },
+    { "compound": true, "fields": ["levels"] },
+    { "compound": true, "fields": ["flight_duration"] },
+    {
+      "compound": true,
+      "fields": ["can_always_eat", "eat_seconds", "effects", "nutrition", "saturation"]
+    },
+    { "compound": true, "fields": ["effect", "probability"] },
+    { "compound": true, "fields": ["amplifier", "duration", "id", "show_icon"] },
+    { "compound": true, "fields": ["damage_per_block", "rules"] },
+    { "compound": true, "fields": ["blocks", "correct_for_drops", "speed"] },
+    { "compound": true, "fields": ["amount", "id", "operation", "slot", "type"] },
+    {
+      "compound": true,
+      "fields": [
+        "can_always_eat",
+        "eat_seconds",
+        "effects",
+        "nutrition",
+        "saturation",
+        "using_converts_to"
+      ]
+    },
+    { "compound": true, "fields": ["id"] },
+    { "compound": true, "fields": ["song"] },
+    {
+      "compound": true,
+      "fields": [
+        "animation",
+        "consume_seconds",
+        "has_consume_particles",
+        "on_consume_effects",
+        "sound"
+      ]
+    },
+    { "compound": true, "fields": ["effects", "probability", "sound", "type"] },
+    { "compound": true, "fields": ["types"] },
+    { "compound": true, "fields": ["death_effects"] },
+    { "compound": true, "fields": ["effects", "type"] },
+    { "compound": true, "fields": ["value"] },
+    {
+      "compound": true,
+      "fields": [
+        "allowed_entities",
+        "camera_overlay",
+        "damage_on_hurt",
+        "equip_sound",
+        "model",
+        "slot",
+        "swappable"
+      ]
+    },
+    { "compound": true, "fields": ["can_always_eat", "nutrition", "saturation"] },
+    { "compound": true, "fields": ["items"] },
+    { "compound": true, "fields": ["seconds"] },
+    { "compound": true, "fields": ["count", "id"] },
+    { "compound": true, "fields": ["level"] },
+    {
+      "compound": true,
+      "fields": [
+        "allowed_entities",
+        "asset_id",
+        "camera_overlay",
+        "damage_on_hurt",
+        "equip_sound",
+        "slot",
+        "swappable"
+      ]
+    },
+    { "compound": true, "fields": ["honey_level", "level", "mode"] },
+    {
+      "compound": true,
+      "fields": [
+        "block_delay_seconds",
+        "block_sound",
+        "bypassed_by",
+        "disabled_sound",
+        "item_damage"
+      ]
+    },
+    { "compound": true, "fields": ["base", "factor", "threshold"] },
+    {
+      "compound": true,
+      "fields": [
+        "allowed_entities",
+        "asset_id",
+        "camera_overlay",
+        "damage_on_hurt",
+        "equip_on_interact",
+        "equip_sound",
+        "slot",
+        "swappable"
+      ]
+    },
+    { "compound": true, "fields": ["translate"] },
+    { "compound": true, "fields": ["can_destroy_blocks_in_creative", "damage_per_block", "rules"] },
+    { "compound": true, "fields": ["disable_blocking_for_seconds", "item_damage_per_attack"] },
+    { "compound": true, "fields": ["amount", "display", "id", "operation", "slot", "type"] },
+    { "compound": true, "fields": ["type"] },
+    {
+      "compound": true,
+      "fields": [
+        "allowed_entities",
+        "asset_id",
+        "camera_overlay",
+        "can_be_sheared",
+        "damage_on_hurt",
+        "equip_on_interact",
+        "equip_sound",
+        "shearing_sound",
+        "slot",
+        "swappable"
+      ]
+    },
+    { "compound": true, "fields": ["copper_golem_pose", "honey_level", "level", "mode"] },
+    {
+      "compound": true,
+      "fields": [
+        "hitbox_margin",
+        "max_creative_reach",
+        "max_reach",
+        "min_creative_reach",
+        "min_reach",
+        "mob_factor"
+      ]
+    },
+    {
+      "compound": true,
+      "fields": [
+        "damage_conditions",
+        "damage_multiplier",
+        "delay_ticks",
+        "dismount_conditions",
+        "forward_movement",
+        "hit_sound",
+        "knockback_conditions",
+        "sound"
+      ]
+    },
+    { "compound": true, "fields": ["max_duration_ticks", "min_relative_speed"] },
+    { "compound": true, "fields": ["max_duration_ticks", "min_speed"] },
+    { "compound": true, "fields": ["hit_sound", "sound"] },
+    { "compound": true, "fields": ["duration", "type"] },
+    { "compound": true, "fields": ["can_sprint", "interact_vibrations", "speed_multiplier"] },
+    { "compound": true, "fields": ["speed_multiplier", "uses"] },
+    { "compound": true, "fields": ["layers"] },
+    { "compound": true, "fields": ["burn_time", "speed_multiplier"] },
+    { "compound": true, "fields": ["targeting_entity_types", "visibility"] },
+    { "compound": true, "fields": ["back", "front", "left", "right"] },
+    { "compound": true, "fields": ["color", "has_glowing_text", "messages"] },
+    { "compound": true, "fields": ["nutrition"] }
+  ],
+  "changes": {
+    "1.20.5": {
+      "1": "attribute_modifiers",
+      "2": "attribute_modifiers.modifiers attribute_modifiers.modifiers[].uuid banner_patterns bees bundle_contents charged_projectiles container food.effects lore pot_decorations recipes suspicious_stew_effects tool.rules tool.rules[].blocks",
+      "3": "attribute_modifiers.modifiers[]",
+      "4": "bucket_entity_data debug_stick_state enchantments.levels fire_resistant map_decorations potion_contents stored_enchantments.levels writable_book_content",
+      "5": "enchantment_glint_override food.can_always_eat food.effects[].effect.show_icon tool.rules[].correct_for_drops",
+      "6": "enchantments stored_enchantments",
+      "7": "fireworks",
+      "8": "food",
+      "9": "food.effects[]",
+      "10": "food.effects[].effect",
+      "11": "tool",
+      "12": "tool.rules[]"
+    },
+    "1.21": {
+      "13": "attribute_modifiers.modifiers[]",
+      "0": "attribute_modifiers.modifiers[].uuid",
+      "14": "food",
+      "15": "food.using_converts_to",
+      "16": "jukebox_playable"
+    },
+    "1.21.2": {
+      "17": "consumable",
+      "5": "consumable.has_consume_particles consumable.on_consume_effects[].effects[].show_icon death_protection.death_effects[].effects[].show_icon equippable.damage_on_hurt equippable.swappable",
+      "2": "consumable.on_consume_effects consumable.on_consume_effects[].effects death_protection.death_effects death_protection.death_effects[].effects equippable.allowed_entities",
+      "18": "consumable.on_consume_effects[]",
+      "10": "consumable.on_consume_effects[].effects[] death_protection.death_effects[].effects[]",
+      "19": "damage_resistant",
+      "20": "death_protection",
+      "21": "death_protection.death_effects[]",
+      "22": "enchantable",
+      "23": "equippable",
+      "0": "fire_resistant food.effects food.effects[] food.effects[].effect food.effects[].effect.show_icon food.using_converts_to",
+      "24": "food",
+      "4": "glider",
+      "25": "repairable",
+      "26": "use_cooldown",
+      "27": "use_remainder"
+    },
+    "1.21.4": { "28": "block_state", "29": "equippable" },
+    "1.21.5": {
+      "2": "attribute_modifiers",
+      "0": "attribute_modifiers.modifiers attribute_modifiers.modifiers[] enchantments.levels jukebox_playable stored_enchantments.levels",
+      "13": "attribute_modifiers[]",
+      "30": "block_state",
+      "31": "blocks_attacks",
+      "32": "blocks_attacks.item_damage",
+      "4": "enchantments stored_enchantments tooltip_display",
+      "33": "equippable",
+      "5": "equippable.equip_on_interact tool.can_destroy_blocks_in_creative",
+      "34": "item_name",
+      "35": "tool",
+      "36": "weapon"
+    },
+    "1.21.6": {
+      "37": "attribute_modifiers[]",
+      "38": "attribute_modifiers[].display",
+      "39": "equippable",
+      "5": "equippable.can_be_sheared"
+    },
+    "1.21.9": { "40": "block_state", "15": "entity_data" },
+    "1.21.11": {
+      "41": "attack_range",
+      "42": "kinetic_weapon",
+      "43": "kinetic_weapon.damage_conditions",
+      "44": "kinetic_weapon.dismount_conditions kinetic_weapon.knockback_conditions",
+      "45": "piercing_weapon",
+      "46": "swing_animation",
+      "47": "use_effects",
+      "5": "use_effects.can_sprint use_effects.interact_vibrations"
+    },
+    "26.1": { "15": "use_remainder" },
+    "26.2": { "0": "tool.rules[].blocks" },
+    "26.3": {
+      "46": "attack_animation",
+      "48": "brewing_fuel",
+      "49": "compostable",
+      "50": "cooking_fuel",
+      "4": "interact_animation",
+      "51": "mob_visibility",
+      "2": "mob_visibility.targeting_entity_types sign_text_back.messages sign_text_front.messages",
+      "52": "pot_decorations",
+      "15": "pot_decorations.back pot_decorations.front pot_decorations.left pot_decorations.right",
+      "53": "sign_text_back sign_text_front",
+      "5": "sign_text_back.has_glowing_text sign_text_front.has_glowing_text",
+      "0": "swing_animation",
+      "54": "villager_food"
+    }
+  }
+}

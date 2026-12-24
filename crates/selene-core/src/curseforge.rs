@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, PoisonError};
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures_util::{StreamExt, TryStreamExt, stream};
 use reqwest::header::{HeaderValue, InvalidHeaderValue};
@@ -7,8 +8,8 @@ use reqwest::{Client, Method, RequestBuilder};
 use serde::{Deserialize, Serialize};
 
 use crate::loader::Loader;
-use crate::mods::{CatalogSort, ContentKind, RemoteFile};
-use crate::{Result, http};
+use crate::mods::{CatalogSort, ContentKind, ModFile, RemoteFile};
+use crate::{Error, Result, http};
 
 const API_URL: &str = "https://api.curseforge.com/v1";
 const MINECRAFT_GAME_ID: u32 = 432;
@@ -22,6 +23,14 @@ const RESOLVE_CONCURRENCY: usize = 6;
 pub struct CurseForge {
     client: Client,
     api_key: Option<HeaderValue>,
+    endpoint: String,
+    files: Arc<Mutex<FileCache>>,
+}
+
+#[derive(Debug, Default)]
+struct FileCache {
+    fingerprints: HashMap<String, u32>,
+    matches: HashMap<u32, Option<KnownFile>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -271,7 +280,20 @@ impl CurseForge {
         if let Some(value) = &mut api_key {
             value.set_sensitive(true);
         }
-        Ok(Self { client, api_key })
+        Ok(Self {
+            client,
+            api_key,
+            endpoint: API_URL.into(),
+            files: Arc::default(),
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn fixture(files: &[(&str, &[u8])]) -> Self {
+        Self {
+            endpoint: crate::test_http::serve(files).await,
+            ..Self::new(Client::new(), None).unwrap()
+        }
     }
 
     fn get(&self, path: &str) -> RequestBuilder {
@@ -279,7 +301,9 @@ impl CurseForge {
     }
 
     fn request(&self, method: Method, path: &str) -> RequestBuilder {
-        let request = self.client.request(method, format!("{API_URL}{path}"));
+        let request = self
+            .client
+            .request(method, format!("{}{path}", self.endpoint));
         match &self.api_key {
             Some(key) => request.header("x-api-key", key.clone()),
             None => request,
@@ -354,12 +378,7 @@ impl CurseForge {
         if !query.categories.is_empty() {
             params.push(("categoryIds", serde_json::to_string(query.categories)?));
         }
-        let response = http::send(&self.client, self.get("/mods/search").query(&params))
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-        Ok(response)
+        http::catalog_json(&self.client, self.get("/mods/search").query(&params)).await
     }
 
     /// Modpacks for any loader, since a pack brings its own, and for one game version if given.
@@ -384,11 +403,7 @@ impl CurseForge {
             params.push(("gameVersion", version.to_owned()));
         }
         let response: Response<Vec<Mod>> =
-            http::send(&self.client, self.get("/mods/search").query(&params))
-                .await?
-                .error_for_status()?
-                .json()
-                .await?;
+            http::catalog_json(&self.client, self.get("/mods/search").query(&params)).await?;
         Ok(SearchResults {
             total: response
                 .pagination
@@ -399,14 +414,11 @@ impl CurseForge {
 
     /// The newest file of a project for players, for any game version.
     pub async fn latest_file(&self, mod_id: u32) -> Result<Option<File>> {
-        let response: Response<Vec<File>> = http::send(
+        let response: Response<Vec<File>> = http::catalog_json(
             &self.client,
             self.get(&format!("/mods/{mod_id}/files"))
                 .query(&[("pageSize", "20")]),
         )
-        .await?
-        .error_for_status()?
-        .json()
         .await?;
         Ok(response
             .data
@@ -417,14 +429,11 @@ impl CurseForge {
 
     /// Every file of a modpack players can install, newest first.
     pub async fn pack_files(&self, mod_id: u32) -> Result<Vec<File>> {
-        let response: Response<Vec<File>> = http::send(
+        let response: Response<Vec<File>> = http::catalog_json(
             &self.client,
             self.get(&format!("/mods/{mod_id}/files"))
                 .query(&[("pageSize", "50")]),
         )
-        .await?
-        .error_for_status()?
-        .json()
         .await?;
         let mut files: Vec<File> = response
             .data
@@ -446,13 +455,10 @@ impl CurseForge {
         if let Some(loader) = loader {
             params.push(("modLoaderType", loader_type(loader).to_string()));
         }
-        let response: Response<Vec<File>> = http::send(
+        let response: Response<Vec<File>> = http::catalog_json(
             &self.client,
             self.get(&format!("/mods/{mod_id}/files")).query(&params),
         )
-        .await?
-        .error_for_status()?
-        .json()
         .await?;
         let mut files = response.data;
         // The API lists newest first, but its mirror may not.
@@ -462,24 +468,17 @@ impl CurseForge {
 
     pub async fn mod_info(&self, mod_id: u32) -> Result<Mod> {
         let response: Response<Mod> =
-            http::send(&self.client, self.get(&format!("/mods/{mod_id}")))
-                .await?
-                .error_for_status()?
-                .json()
-                .await?;
+            http::catalog_json(&self.client, self.get(&format!("/mods/{mod_id}"))).await?;
         Ok(response.data)
     }
 
     /// Top-level category tags for one kind of project.
     pub async fn categories(&self, kind: ContentKind) -> Result<Vec<Category>> {
-        let response: Response<Vec<Category>> = http::send(
+        let response: Response<Vec<Category>> = http::catalog_json(
             &self.client,
             self.get("/categories")
                 .query(&[("gameId", MINECRAFT_GAME_ID), ("classId", class_id(kind))]),
         )
-        .await?
-        .error_for_status()?
-        .json()
         .await?;
         Ok(response
             .data
@@ -491,26 +490,20 @@ impl CurseForge {
 
     /// The project's description as HTML.
     pub async fn description(&self, mod_id: u32) -> Result<String> {
-        let response: Response<String> = http::send(
+        let response: Response<String> = http::catalog_json(
             &self.client,
             self.get(&format!("/mods/{mod_id}/description")),
         )
-        .await?
-        .error_for_status()?
-        .json()
         .await?;
         Ok(response.data)
     }
 
     /// A file's changelog as HTML.
     pub async fn changelog(&self, mod_id: u32, file_id: u32) -> Result<String> {
-        let response: Response<String> = http::send(
+        let response: Response<String> = http::catalog_json(
             &self.client,
             self.get(&format!("/mods/{mod_id}/files/{file_id}/changelog")),
         )
-        .await?
-        .error_for_status()?
-        .json()
         .await?;
         Ok(response.data)
     }
@@ -520,14 +513,11 @@ impl CurseForge {
         if mod_ids.is_empty() {
             return Ok(Vec::new());
         }
-        let response: Response<Vec<Mod>> = http::send(
+        let response: Response<Vec<Mod>> = http::catalog_json(
             &self.client,
             self.request(Method::POST, "/mods")
                 .json(&serde_json::json!({ "modIds": mod_ids })),
         )
-        .await?
-        .error_for_status()?
-        .json()
         .await?;
         Ok(response.data)
     }
@@ -537,73 +527,93 @@ impl CurseForge {
         if file_ids.is_empty() {
             return Ok(Vec::new());
         }
-        let response: Response<Vec<File>> = http::send(
+        let response: Response<Vec<File>> = http::catalog_json(
             &self.client,
             self.request(Method::POST, "/mods/files")
                 .json(&serde_json::json!({ "fileIds": file_ids })),
         )
-        .await?
-        .error_for_status()?
-        .json()
         .await?;
         Ok(response.data)
     }
 
-    /// Looks files up by [`fingerprint`]; unknown fingerprints are left out.
+    fn file_cache(&self) -> MutexGuard<'_, FileCache> {
+        self.files.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) async fn mod_fingerprint(
+        &self,
+        game_dir: &Path,
+        kind: ContentKind,
+        file: &ModFile,
+    ) -> Result<u32> {
+        if let Some(&known) = self.file_cache().fingerprints.get(&file.sha1) {
+            return Ok(known);
+        }
+        let path = kind.dir(game_dir).join(&file.file_name);
+        let print = tokio::task::spawn_blocking(move || {
+            std::fs::read(&path)
+                .map(fingerprint_owned)
+                .map_err(|err| Error::io(path, err))
+        })
+        .await
+        .map_err(|err| Error::io(game_dir, std::io::Error::other(err)))??;
+        self.file_cache()
+            .fingerprints
+            .insert(file.sha1.clone(), print);
+        Ok(print)
+    }
+
+    /// Cache both matches and misses, but leave failed requests available for retry.
     pub async fn files_by_fingerprint(
         &self,
         fingerprints: &[u32],
     ) -> Result<HashMap<u32, KnownFile>> {
-        // A fingerprint always names the same file, so each is asked about once per session.
-        static KNOWN: Mutex<Option<HashMap<u32, Option<KnownFile>>>> = Mutex::new(None);
-        let lock = || KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
-
-        let unknown: Vec<u32> = {
-            let known = lock();
+        let mut unknown: Vec<u32> = {
+            let cache = self.file_cache();
             fingerprints
                 .iter()
                 .copied()
-                .filter(|print| {
-                    known
-                        .as_ref()
-                        .is_none_or(|known| !known.contains_key(print))
-                })
+                .filter(|print| !cache.matches.contains_key(print))
                 .collect()
         };
         if !unknown.is_empty() {
-            let response: Response<FingerprintMatches> = http::send(
+            unknown.sort_unstable();
+            unknown.dedup();
+            let response: Response<FingerprintMatches> = http::catalog_json(
                 &self.client,
                 self.request(Method::POST, &format!("/fingerprints/{MINECRAFT_GAME_ID}"))
                     .json(&serde_json::json!({ "fingerprints": unknown })),
             )
-            .await?
-            .error_for_status()?
-            .json()
             .await?;
-            let mut found: HashMap<u32, KnownFile> = response
-                .data
-                .exact_matches
-                .into_iter()
-                .map(|found| {
-                    let file = found.file;
-                    let known = KnownFile {
-                        mod_id: file.mod_id,
-                        file_id: file.id,
-                    };
-                    (file.file_fingerprint, known)
-                })
-                .collect();
-            let mut known = lock();
-            let known = known.get_or_insert_default();
-            for print in unknown {
-                known.insert(print, found.remove(&print));
+            let mut cache = self.file_cache();
+            for print in &unknown {
+                cache.matches.entry(*print).or_insert(None);
+            }
+            for item in response.data.exact_matches {
+                let file = item.file;
+                if unknown.binary_search(&file.file_fingerprint).is_ok() {
+                    cache.matches.insert(
+                        file.file_fingerprint,
+                        Some(KnownFile {
+                            mod_id: file.mod_id,
+                            file_id: file.id,
+                        }),
+                    );
+                }
             }
         }
 
-        let known = lock();
+        let cache = self.file_cache();
         Ok(fingerprints
             .iter()
-            .filter_map(|print| Some((*print, (*known.as_ref()?.get(print)?)?)))
+            .filter_map(|print| {
+                cache
+                    .matches
+                    .get(print)
+                    .copied()
+                    .flatten()
+                    .map(|file| (*print, file))
+            })
             .collect())
     }
 
@@ -688,6 +698,37 @@ pub(crate) fn fingerprint_owned(mut data: Vec<u8>) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn repeated_files_keep_their_match_in_the_cache() {
+        let api = CurseForge::fixture(&[(
+            "/fingerprints/432",
+            br#"{
+            "data":{"exactMatches":[{"file":{"id":12,"modId":43,"fileFingerprint":325}}]}
+        }"#,
+        )])
+        .await;
+        let expected = HashMap::from([(
+            325,
+            KnownFile {
+                mod_id: 43,
+                file_id: 12,
+            },
+        )]);
+        assert_eq!(
+            api.files_by_fingerprint(&[325, 777, 325]).await.unwrap(),
+            expected
+        );
+        let mut cached = api.clone();
+        cached.endpoint.clear();
+        assert_eq!(
+            cached.files_by_fingerprint(&[325, 777]).await.unwrap(),
+            expected
+        );
+        let empty = CurseForge::fixture(&[]).await;
+        assert!(empty.files_by_fingerprint(&[325]).await.is_err());
+        assert!(empty.file_cache().matches.is_empty());
+    }
 
     #[test]
     fn api_key_is_redacted_in_debug_output() {

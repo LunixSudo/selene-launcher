@@ -17,6 +17,7 @@
       width={8}
       height={8}
       overlay={[40, 8]}
+      reveal
       onload={() => (failedSkin = null)}
       onerror={() => (failedSkin = skin)}
     />

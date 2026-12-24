@@ -25,7 +25,7 @@ export function refreshSkinProfile(id: string): Promise<void> {
   if (pending?.id === id) return pending.result;
   if (latest?.id === id && Date.now() < expires) return Promise.resolve();
   const result = api
-    .skinProfile()
+    .skinProfile(id)
     .then((profile) => {
       if (pending?.result === result && profile.id === id) rememberSkinProfile(profile);
     })

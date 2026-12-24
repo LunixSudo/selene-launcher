@@ -3,6 +3,8 @@ import { api, type InstalledFile, type OptifineState } from "#lib/api.ts";
 import { describeError } from "#lib/errors.ts";
 import type { InstalledContent } from "./installed-content.svelte.ts";
 
+const events = ["optifine-installed", "optifine-failed"];
+
 export class Optifine {
   status = $state<OptifineState>("unavailable");
   error = $state("");
@@ -14,31 +16,38 @@ export class Optifine {
   private active = true;
   private previous: InstalledFile[] | null = null;
   private listeners: UnlistenFn[] = [];
-  private listening = false;
+  private subscription?: Promise<void>;
 
   constructor(private readonly list: InstalledContent) {}
 
   connect() {
-    void this.subscribe();
+    this.active = true;
+    void this.ensureListening();
     return () => {
       this.active = false;
       this.revision++;
+      this.previous = null;
       this.detach();
     };
   }
 
   private detach() {
-    this.listening = false;
-    const stops = this.listeners.splice(0);
+    this.subscription = undefined;
+    const stops = this.listeners;
+    this.listeners = [];
     void Promise.allSettled(stops.map(async (stop) => stop()));
   }
 
-  private async subscribe() {
-    this.listening = true;
+  private ensureListening() {
+    this.subscription ??= this.subscribe(this.listeners);
+    return this.subscription;
+  }
+
+  private async subscribe(listeners: UnlistenFn[]) {
     try {
-      for (const event of ["optifine-installed", "optifine-failed"]) {
+      for (const event of events) {
         const stop = await listen<string>(event, ({ payload }) => {
-          if (!this.active || payload !== this.list.instanceId) return;
+          if (listeners !== this.listeners || payload !== this.list.instanceId) return;
           this.revision++;
           this.downloadFailed = event === "optifine-failed";
           this.error = "";
@@ -49,15 +58,16 @@ export class Optifine {
             this.list.folderChanged();
           }
         });
-        if (!this.active) {
+        if (listeners !== this.listeners) {
           await stop();
           return;
         }
-        this.listeners.push(stop);
+        listeners.push(stop);
       }
     } catch (error) {
+      if (listeners !== this.listeners) return;
       this.detach();
-      if (this.active) this.error = describeError(error);
+      this.error = describeError(error);
     }
   }
 
@@ -65,7 +75,7 @@ export class Optifine {
     if (!files) return;
     if (
       files.length === this.previous?.length &&
-      files.every((file, index) => file.fileName === this.previous?.[index].fileName)
+      files.every((file, index) => file.fileName === this.previous?.[index]?.fileName)
     )
       return;
     this.previous = files;
@@ -76,8 +86,8 @@ export class Optifine {
     if (!this.active) return;
     const revision = ++this.revision;
     this.error = "";
-    if (!this.listening) await this.subscribe();
-    if (!this.active || !this.listening || revision !== this.revision) return;
+    if (this.listeners.length < events.length) await this.ensureListening();
+    if (!this.active || !this.subscription || revision !== this.revision) return;
     try {
       const status = await api.optifineState(this.list.instanceId);
       if (revision === this.revision) this.status = status;
@@ -88,8 +98,9 @@ export class Optifine {
 
   requestOpen() {
     if (
-      this.list.files?.some((file) =>
-        /embeddium|rubidium/i.test(`${file.fileName} ${file.title ?? ""}`),
+      this.list.files?.some(
+        (file) =>
+          file.enabled && /embeddium|rubidium/i.test(`${file.fileName} ${file.title ?? ""}`),
       )
     ) {
       this.clashing = true;
@@ -100,12 +111,14 @@ export class Optifine {
 
   async open() {
     if (!this.active || this.opening || this.status !== "available") return;
+    const revision = this.revision;
     this.opening = true;
     this.downloadFailed = false;
+    this.error = "";
     try {
       await api.openOptifine(this.list.instanceId);
     } catch (error) {
-      if (this.active) this.error = describeError(error);
+      if (revision === this.revision) this.error = describeError(error);
     } finally {
       this.opening = false;
     }

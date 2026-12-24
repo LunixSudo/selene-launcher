@@ -1,41 +1,49 @@
 use super::content::{ContentTask, Stage};
 use crate::error::{CommandError, CommandResult};
-use crate::state::{Launcher, Operation};
-use selene_core::content::{ImportResult, Pack, PackFormat};
+use crate::state::Launcher;
+use jiff::Timestamp;
+use selene_core::content::{ImportResult, PackFormat};
 use selene_core::instance::Instance;
-use selene_core::loader::LoaderVersion;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, State};
 
-/// Creates an instance from a `.mrpack` or a CurseForge `.zip`. A failed import leaves nothing
-/// behind.
 #[tauri::command]
 pub async fn import_pack(
     app: AppHandle,
     launcher: State<'_, Launcher>,
     path: PathBuf,
 ) -> CommandResult<ImportResult> {
-    let pack = Pack::read(&path).await?;
-    let instance = create(
-        &app,
-        &launcher,
-        pack.name(),
-        pack.game_version()?,
-        pack.loader()?,
-    )
-    .await?;
-    let game_dir = launcher.instances.game_dir(&instance.id);
-    let task = ContentTask::start(&app, &instance.id, Stage::Importing);
-    let installed = while_importing(
-        &launcher,
-        &instance.id,
-        pack.install(&launcher.content(), &path, &game_dir, |progress| {
-            task.report(progress);
-        }),
-    )
-    .await;
-    drop(task);
-    let (_, manual) = discard_on_error(&launcher, &instance.id, installed).await?;
+    let content = launcher.content();
+    let pack = content.read_import(&path).await?;
+    let version = pack.game_version()?;
+    if launcher.manifest().await?.get(version).is_none() {
+        return Err(CommandError::UnknownVersion(version.to_owned()));
+    }
+    let instance = launcher
+        .instances
+        .create(pack.name(), version, pack.loader()?)
+        .await?;
+    let id = &instance.id;
+    let manual = launcher
+        .while_importing(id, async || {
+            launcher
+                .instances
+                .require_created(id, instance.created_at)
+                .await?;
+            let _ = app.emit("instance-importing", &instance);
+            let task = ContentTask::start(&app, id, Stage::Importing);
+            let game_dir = launcher.instances.game_dir(id);
+            let installed = pack
+                .install(&content, &path, &game_dir, |progress| {
+                    task.report(progress);
+                })
+                .await;
+            if installed.is_err() {
+                discard_failed_import(&launcher, &instance, super::saves::recycle).await;
+            }
+            installed
+        })
+        .await?;
     Ok(ImportResult {
         instance,
         manual,
@@ -43,59 +51,18 @@ pub async fn import_pack(
     })
 }
 
-/// A failed import removes the instance it made. A cancelled one was cancelled by deleting
-/// the instance, which removes it already.
-async fn discard_on_error<T>(
+async fn discard_failed_import(
     launcher: &Launcher,
-    id: &str,
-    result: CommandResult<T>,
-) -> CommandResult<T> {
-    if let Err(err) = &result
-        && !matches!(
-            err,
-            CommandError::Cancelled | CommandError::AlreadyRunning(_)
-        )
-    {
-        let _ = launcher.instances.delete(id).await;
-    }
-    result
-}
-
-/// Runs a pack's download as the instance's download in progress, so deleting the instance
-/// meanwhile cancels it instead of racing it.
-pub(crate) async fn while_importing<T>(
-    launcher: &Launcher,
-    id: &str,
-    install: impl Future<Output = selene_core::Result<T>>,
-) -> CommandResult<T> {
-    let Some(cancelled) = launcher.start_running(id, Operation::Import) else {
-        return Err(CommandError::AlreadyRunning(id.to_owned()));
-    };
-    let result = tokio::select! {
-        result = install => result.map_err(CommandError::from),
-        _ = cancelled => Err(CommandError::Cancelled),
-    };
-    launcher.stop_running(id);
-    result
-}
-
-/// The instance shows up in the list right away, while its files are still downloading.
-async fn create(
-    app: &AppHandle,
-    launcher: &Launcher,
-    name: &str,
-    game_version: &str,
-    loader: Option<LoaderVersion>,
-) -> CommandResult<Instance> {
-    if launcher.manifest().await?.get(game_version).is_none() {
-        return Err(CommandError::UnknownVersion(game_version.to_owned()));
-    }
-    let instance = launcher
+    instance: &Instance,
+    recycle: impl FnOnce(&std::path::Path) -> std::io::Result<()> + Send + 'static,
+) {
+    if let Err(err) = launcher
         .instances
-        .create(name, game_version, loader)
-        .await?;
-    let _ = app.emit("instance-importing", &instance);
-    Ok(instance)
+        .recycle(&instance.id, instance.created_at, recycle)
+        .await
+    {
+        log::warn!("could not recycle incomplete import: {err}");
+    }
 }
 
 /// Writes the instance as a `.mrpack` or a CurseForge `.zip`.
@@ -103,12 +70,37 @@ async fn create(
 pub async fn export_pack(
     launcher: State<'_, Launcher>,
     instance_id: String,
+    created_at: Timestamp,
     path: PathBuf,
     folders: Vec<String>,
     format: PackFormat,
 ) -> CommandResult<()> {
+    let _edit = launcher.begin_edit(&instance_id).await?;
     Ok(launcher
         .content()
-        .export_pack(&instance_id, &path, folders, format)
+        .export_pack(&instance_id, created_at, &path, folders, format)
         .await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_failed_import_cannot_remove_a_replacement() {
+        let data = tempfile::tempdir().unwrap();
+        let launcher = Launcher::new(data.path(), None).unwrap();
+        let instances = &launcher.instances;
+        let original = instances.create("Local", "1.21.4", None).await.unwrap();
+        instances
+            .recycle(&original.id, original.created_at, |path| {
+                std::fs::remove_dir_all(path)
+            })
+            .await
+            .unwrap();
+        let next = instances.create("Local", "1.21.5", None).await.unwrap();
+        assert_eq!(original.id, next.id);
+        discard_failed_import(&launcher, &original, |_| panic!("unexpected removal")).await;
+        assert_eq!(instances.list().await.unwrap(), [next]);
+    }
 }

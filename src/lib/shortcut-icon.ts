@@ -29,8 +29,8 @@ async function loadScene(instance: Instance): Promise<Scene | null> {
   } catch {
     return null;
   }
-  const [x, y] = scene.focus.split(" ").map((part) => Number.parseFloat(part) / 100);
-  return { image, focus: [x, y] };
+  const [x, y] = scene.focus;
+  return { image, focus: [x / 100, y / 100] };
 }
 
 async function draw(instance: Instance, scene: Scene | null, size: number): Promise<number[]> {
@@ -82,7 +82,7 @@ function gradient(context: CanvasRenderingContext2D, css: string, size: number):
   const fill = context.createLinearGradient(0, 0, size, size);
   const stops = css.match(/#[0-9a-f]{6}(?:\s+\d+%)?/gi) ?? ["#5b7cff"];
   stops.forEach((stop, index) => {
-    const [color, percent] = stop.split(/\s+/);
+    const [color = "#5b7cff", percent] = stop.split(/\s+/);
     const at = percent ? Number.parseFloat(percent) / 100 : index / Math.max(stops.length - 1, 1);
     fill.addColorStop(at, color);
   });

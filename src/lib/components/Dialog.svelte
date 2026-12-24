@@ -6,6 +6,7 @@
     open = $bindable(),
     title,
     width = 420,
+    busy = false,
     onsubmit,
     children,
     actions,
@@ -13,6 +14,7 @@
     open: boolean;
     title: string;
     width?: number;
+    busy?: boolean;
     onsubmit: () => void;
     children: Snippet;
     actions: Snippet;
@@ -32,22 +34,31 @@
 
   function submit(event: SubmitEvent) {
     event.preventDefault();
-    onsubmit();
+    if (!busy) onsubmit();
   }
 </script>
 
 <dialog
   bind:this={dialog}
   aria-labelledby={titleId}
+  closedby={busy ? "none" : "closerequest"}
   style:--width="{width}px"
-  onclose={() => (open = false)}
+  oncancel={(event) => {
+    if (busy) event.preventDefault();
+    else open = false;
+  }}
+  onclose={(event) => {
+    if (!event.currentTarget.open) open = false;
+  }}
 >
-  <form onsubmit={submit}>
+  <form onsubmit={submit} aria-busy={busy}>
     <h2 id={titleId}>{title}</h2>
-    {@render children()}
-    <div class="actions">
-      {@render actions()}
-    </div>
+    <fieldset disabled={busy}>
+      {@render children()}
+      <div class="actions">
+        {@render actions()}
+      </div>
+    </fieldset>
   </form>
 </dialog>
 
@@ -70,6 +81,10 @@
     overflow-wrap: anywhere;
   }
 
+  fieldset {
+    display: contents;
+  }
+
   h2 {
     margin: 0;
     font-family: var(--font-display);
@@ -86,7 +101,6 @@
   }
 
   .actions :global(button:hover:enabled) {
-    filter: brightness(1.1);
     box-shadow: inset 0 0 0 1px var(--border);
   }
 
@@ -107,6 +121,14 @@
   .actions :global(.danger) {
     background: var(--danger);
     color: #ffffff;
+  }
+
+  .actions :global(.primary:hover:enabled) {
+    background: var(--accent-hover);
+  }
+
+  .actions :global(.danger:hover:enabled) {
+    background: var(--danger-hover);
   }
 
   .actions :global(button:disabled) {

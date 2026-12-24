@@ -1,29 +1,41 @@
 import type { Instance } from "#lib/api.ts";
 import { playTime } from "#lib/format.ts";
+import { locale, t } from "#lib/i18n/index.svelte.ts";
 import { library } from "./instances.svelte.ts";
 import { type SortOrder, settings } from "./settings.svelte.ts";
 
-function compare(order: SortOrder): (a: Instance, b: Instance) => number {
-  const time = (date: string | null) => (date ? Date.parse(date) : 0);
-  switch (order) {
-    case "name":
-      return (a, b) => a.name.localeCompare(b.name);
-    case "playTime":
-      return (a, b) => b.playSeconds - a.playSeconds;
-    case "created":
-      return (a, b) => time(b.createdAt) - time(a.createdAt);
-    case "lastPlayed":
-      return (a, b) =>
-        time(b.lastPlayed) - time(a.lastPlayed) || time(b.createdAt) - time(a.createdAt);
-  }
+const names = $derived(new Intl.Collator(locale(), { numeric: true }));
+const vanilla = $derived(t("instances.vanilla").toLowerCase());
+
+function time(date: string | null) {
+  return date ? Date.parse(date) || 0 : 0;
 }
 
-function matches(instance: Instance, needle: string) {
+function sortInstances(instances: Instance[], order: SortOrder) {
+  if (order === "name") return instances.toSorted((a, b) => names.compare(a.name, b.name));
+  if (order === "playTime") {
+    return instances.toSorted((a, b) => b.playSeconds - a.playSeconds);
+  }
+
+  return instances
+    .map((instance) => ({
+      instance,
+      played: order === "lastPlayed" ? time(instance.lastPlayed) : 0,
+      created: time(instance.createdAt),
+    }))
+    .sort((a, b) => b.played - a.played || b.created - a.created)
+    .map(({ instance }) => instance);
+}
+
+export function matchesInstance(instance: Instance, needle: string) {
   return (
     instance.name.toLowerCase().includes(needle) ||
-    instance.version.includes(needle) ||
-    instance.loader?.loader.includes(needle) ||
-    instance.group?.toLowerCase().includes(needle)
+    instance.version.toLowerCase().includes(needle) ||
+    instance.group?.toLowerCase().includes(needle) ||
+    (instance.loader
+      ? instance.loader.loader.includes(needle) ||
+        instance.loader.version.toLowerCase().includes(needle)
+      : vanilla.includes(needle) || "vanilla".includes(needle))
   );
 }
 
@@ -34,12 +46,13 @@ export class InstanceList {
   private ungroupedCollapsed = $state(false);
 
   // The search changes much more often than the order of the library.
-  private ordered = $derived([...library.instances].sort(compare(settings.sort)));
+  private ordered = $derived(sortInstances(library.instances, settings.sort));
   featured = $derived(
     settings.instanceView === "grid" &&
       settings.sort === "lastPlayed" &&
       !this.searching &&
-      this.ordered[0]?.lastPlayed
+      this.ordered[0] &&
+      time(this.ordered[0].lastPlayed) > 0
       ? this.ordered[0].id
       : null,
   );
@@ -48,12 +61,12 @@ export class InstanceList {
     const groups = new Map<string | null, Instance[]>();
     const needle = this.needle;
     for (const instance of this.ordered) {
-      if (needle && !matches(instance, needle)) continue;
+      if (needle && !matchesInstance(instance, needle)) continue;
       const group = groups.get(instance.group);
       if (group) group.push(instance);
       else groups.set(instance.group, [instance]);
     }
-    return [...groups].sort(([a], [b]) => (a === null ? -1 : b === null ? 1 : a.localeCompare(b)));
+    return [...groups].sort(([a], [b]) => (a === null ? -1 : b === null ? 1 : names.compare(a, b)));
   });
 
   played = $derived.by(() => {

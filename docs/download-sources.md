@@ -1,0 +1,131 @@
+# Download sources
+
+The version list, the selected build and the file are separate requests. An online
+version list can coexist with a broken download. Selene can also show lists from
+the local cache. Test the file transfer before marking a new source as working.
+
+## Source selection
+
+- [HTTP metadata](../crates/selene-core/src/http.rs) can try another source while
+  the first one is still responding. The first valid document wins. A transient
+  failure may trigger one uncompressed request so a broken gzip stream does not
+  block the next attempt. Minecraft, Java and loader lists can reuse a saved
+  index when all providers are unavailable or ask for a long retry delay.
+- [File transfers](../crates/selene-core/src/download/transfer.rs) give the
+  preferred source a 650 ms head start. For a file with a known digest, a
+  second source can begin if the first has yet to deliver the smaller of
+  32 KiB and the file size. Two extra requests can run across all downloads,
+  subject to the user's connection cap. A bandwidth cap disables overlapping
+  starts. MCIM and recently failed hosts wait for the active attempts to fail.
+- Only the selected stream writes to disk. If it fails verification, cancelled
+  alternatives can still take over. When another source is available, a
+  five-second idle limit applies to network reads through the first MiB.
+  Beyond that point, the normal read timeout and range recovery take over so
+  a brief pause near the end of a large file does not discard the download.
+  Disk writes and the bandwidth limiter sit outside those deadlines. Progress
+  counts each byte position once, even across retries.
+- The Quilt release list starts with the smaller Maven index. If the index
+  or the profile check takes more than 1.5 seconds, Selene asks Quilt Meta
+  for the game-specific list as well. A failed copy cannot cancel a valid
+  response that is still in flight.
+- The client fetches its asset index alongside the loader profile. Quilt's
+  version record includes the loader and mappings digests missing from the
+  generated profile. Shared release libraries at the official Quilt and Fabric
+  repositories reuse successful publisher checksum lookups during the session.
+  The cache holds up to 256 URLs, with separate entries for different versions.
+  A checksum request gets three seconds per source, then up to eight seconds
+  on a fresh connection after a transient failure. Loader profiles and version
+  indexes fetched with `metadata_from` get four and ten seconds respectively
+  for the initial requests and the retry. These limits do not apply to JARs.
+- [Range recovery](../crates/selene-core/src/http/body.rs) checks the byte
+  interval, length and revision. An interrupted HTTP/2 transfer of a verified
+  public archive can resume on a separate HTTP/1.1 connection to the same URL.
+  Small Quilt libraries and large verified files
+  can use bounded ranges after an ordinary resume also breaks. A new source
+  starts its own file. No partial data crosses hosts. Every eight complete
+  blocks restore one retry, up to three. A stalled offset cannot earn retries.
+- Temurin and Zulu archives allow eight seconds of network inactivity during
+  startup, including the last source and one retry on a new connection.
+  Once a MiB has arrived the usual range recovery rules apply. Automatic
+  selection can move to the next provider. An explicit choice stays with
+  that vendor.
+- Adoptium publishes exact archive sizes. The Azul metadata API has returned
+  sizes rounded to hundreds of bytes for Windows JRE 8, 17, 21 and 25. For
+  those rounded values only, Selene accepts a difference of up to 50 bytes
+  within the package limit. The SHA-256 must still match before extraction.
+- [Maven routes](../crates/selene-core/src/http/mirrors.rs) use a known digest
+  before trying a third-party copy. Do not copy signed URLs, credentials or
+  private headers. Keep the network services in both privacy policies in sync.
+- If both Quilt Meta profiles fail, the client and the dedicated server can
+  reconstruct the selected version from Quilt's Maven launcher description and
+  the two publishers' library checksums. The mapping decision follows the
+  [upstream cutoff](https://github.com/QuiltMC/update-quilt-meta/blob/0f443fcda7db5b8a582d59212aafcbd8080c3832/src/main/java/org/quiltmc/meta/update/util/mojang/MinecraftMeta.java)
+  and the [v3 collector](https://github.com/QuiltMC/update-quilt-meta/blob/0f443fcda7db5b8a582d59212aafcbd8080c3832/src/main/java/org/quiltmc/meta/update/collector/v3/QuiltLauncherMetadataCollectorV3.java).
+  Older versions need both hashed and intermediary mappings. If the release
+  date is missing, Selene waits for Quilt Meta.
+- The [Quilt server bootstrap](../crates/selene-core/src/server/quilt.rs) uses
+  the selected Quilt Meta record and the library order of the server profile.
+  Its manifest points at relative paths under `libraries/`. The JVM can
+  validate the entry point with `java --dry-run -jar quilt-server-launch.jar`.
+
+### Published checksums
+
+[The library pins](../crates/selene-core/src/loader/libraries.sha1) fill
+missing checksums for exact release URLs. A digest already supplied by a
+loader profile wins. The initial list covers Quilt Loader 0.30.2 and its eight
+shared libraries, plus Quilt and Fabric mappings for 1.20.1, 1.21.1 and 1.21.4.
+A different URL or version still uses the publisher's ordinary lookup.
+
+For a new entry, verify the release coordinates in the selected Quilt Meta v3
+record. Get the hash of the loader or Quilt mapping from that record and
+verify the JAR's size, SHA-1 and SHA-256. For other libraries, verify the JAR
+against the exact official Maven URL's `.sha1` file. Never derive these values
+from a backup mirror. Use lowercase SHA-1, two spaces and the full release URL,
+one entry per line.
+
+## Paper
+
+The [PaperMC download service](https://docs.papermc.io/misc/downloads-service/)
+returns both a single build and a list with commit history. Selene requests
+`builds/latest` alongside the game's Java requirements. If the short response
+is missing, slow, invalid or a preview, Selene checks `builds` for the highest
+stable build with a server download. A version with only previews cannot be
+installed as stable. The server JAR must match Paper's size and SHA-256.
+
+## Purpur
+
+For each build, [the official API](https://api.purpurmc.org/v2/purpur/1.21.4/latest)
+supplies the build number, status and MD5. Selene also requires an independent
+SHA-256 before fetching a JAR from Polars or ReviveNode. An unknown build stays
+on the official host. The launcher never substitutes an older build.
+
+To update [the pins](../crates/selene-core/src/server/purpur.sha256), confirm
+the project, game version, exact build, success status and MD5 with Purpur.
+Verify the SHA-256 against the publisher's file or an independent, reviewed
+source. The initial set comes from [this revision of nix-minecraft](https://github.com/Infinidoge/nix-minecraft/blob/5173b86d04dcc9981a23f59cad1d3711cbb0478e/pkgs/purpur-servers/lock.json).
+Use one lowercase SHA-256, two spaces and the exact filename on each line. Keep
+the digest independent of the mirror that will serve the file. Check both
+digests on an actual download before shipping the change.
+
+## Live checks
+
+These opt-in tests download real files into temporary directories. The full
+server test also runs the loader installers. It stops before creating a world
+and leaves the Minecraft EULA untouched. The Temurin and Zulu checks target Windows.
+
+```sh
+cargo test --locked -p selene-core --lib server::install::tests::live_dedicated_installers -- --ignored --exact --nocapture
+cargo test --locked -p selene-core --lib loader::quilt::maven::tests::live_quilt_maven_profiles -- --ignored --exact --nocapture
+cargo test --locked -p selene-core --lib loader::quilt::tests::live_quilt_mapping_download -- --ignored --exact --nocapture
+cargo test --locked -p selene-core --lib server::quilt::tests::live_server_libraries -- --ignored --exact --nocapture
+cargo test --locked -p selene-core --lib download::tests::live_forge_download -- --ignored --exact --nocapture
+cargo test --locked -p selene-core --lib server::paper::tests::live_paper_download -- --ignored --exact --nocapture
+cargo test --locked -p selene-core --lib server::purpur::tests::live_purpur_download -- --ignored --exact --nocapture
+cargo test --locked -p selene-core --lib server::purpur::tests::live_purpur_copies -- --ignored --exact --nocapture
+cargo test --locked -p selene-core --lib java::tests::live_temurin_copy -- --ignored --exact --nocapture
+cargo test --locked -p selene-core --lib java::tests::live_zulu_download -- --ignored --exact --nocapture
+```
+
+For a client check, use a fresh working directory with
+`cargo run --locked -p selene-core --example prepare -- 1.21.4 ./game-check quilt`.
+This prepares the game without launching it.

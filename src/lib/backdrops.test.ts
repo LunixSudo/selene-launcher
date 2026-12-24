@@ -93,7 +93,8 @@ test("the shader's colour rotation keeps neutral tones and matches the preview a
   expect(matrix[1]).toBeCloseTo(0.356);
   expect(matrix[2]).toBeCloseTo(-0.574);
   for (let i = 0; i < 3; i++) {
-    expect(matrix[i] + matrix[i + 3] + matrix[i + 6]).toBeCloseTo(1);
+    const row = matrix.filter((_, column) => column % 3 === i);
+    expect(row.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1);
   }
 });
 
@@ -292,4 +293,26 @@ test("pausing, recolouring and resuming keep the same scene time", () => {
   expect(draw).toHaveBeenLastCalledWith(100, false);
   close();
   expect(view.frames.size).toBe(0);
+});
+
+test("a mirrored canvas continues the scene at the last displayed position", () => {
+  const view = display();
+  const clock = { elapsed: 0 };
+  const draws: number[] = [];
+  const play = () => watchBackdrop(view.canvas, vi.fn(), (time) => draws.push(time), clock);
+
+  const first = play();
+  view.resize();
+  view.tick();
+  view.tick(42);
+  view.tick(9);
+  first();
+  view.tick(900);
+
+  const next = play();
+  view.resize();
+  view.tick();
+  view.tick(42);
+  expect(draws).toEqual([0, 42, 42, 84]);
+  next();
 });

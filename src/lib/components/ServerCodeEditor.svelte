@@ -35,6 +35,7 @@
   {/if}
   <div class="surface">
     <textarea
+      class="reveal"
       bind:this={controller.plain}
       value={editor ? "" : props.value}
       readonly={props.readonly}
@@ -46,10 +47,10 @@
       autocomplete="off"
       oninput={(event) => props.onedit(event.currentTarget.value)}
     ></textarea>
-    <div class="code" {@attach controller.attach}></div>
+    <div class="code reveal" {@attach controller.attach}></div>
   </div>
   {#if editor && status}
-    <div class="tools">
+    <div class="tools reveal">
       <button
         type="button"
         aria-label={labels.commands}

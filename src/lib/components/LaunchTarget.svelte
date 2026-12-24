@@ -1,48 +1,37 @@
 <script lang="ts">
-  import { api, type Instance, type World } from "#lib/api.ts";
+  import type { Instance } from "#lib/api.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
-  import { worldOptions } from "#lib/state/data-pack-worlds.svelte.ts";
+  import { type InstanceWorlds, worldOptions } from "#lib/state/instance-worlds.svelte.ts";
   import Select from "./Select.svelte";
 
   let {
     instance,
     running,
-    value = $bindable(""),
+    worlds,
     fallback,
   }: {
     instance: Instance;
     running: boolean;
-    value: string;
+    worlds: InstanceWorlds;
     fallback?: import("svelte").Snippet;
   } = $props();
 
   const worldTargetId = $props.id();
-  const worldInstanceId = $derived(supportsWorldLaunch(instance.version) ? instance.id : null);
-  let worlds = $state.raw<World[]>([]);
+  const available = $derived(supportsWorldLaunch(instance.version) && !running);
   const gameMenu = $derived(t("instances.gameMenu"));
-  const options = $derived([{ value: "", label: gameMenu }, ...worldOptions(worlds, gameMenu)]);
+  const options = $derived([
+    { value: "", label: gameMenu },
+    ...worldOptions(worlds.entries ?? [], gameMenu),
+  ]);
   const worldTargetLabel = $derived(
-    options.find((option) => option.value === value)?.label ?? gameMenu,
+    options.find((option) => option.value === worlds.playFolder)?.label ?? gameMenu,
   );
+
   $effect(() => {
-    const id = worldInstanceId;
-    worlds = [];
-    value = "";
-    if (!id || running) {
-      return;
-    }
-    let active = true;
-    void api.worlds(id).then(
-      (list) => {
-        if (active) {
-          worlds = list;
-        }
-      },
-      () => {},
-    );
-    return () => {
-      active = false;
-    };
+    worlds.watchGame(running);
+    if (available) return worlds.connect();
+    worlds.playFolder = "";
+    return;
   });
 
   function supportsWorldLaunch(version: string): boolean {
@@ -55,8 +44,8 @@
   }
 </script>
 
-{#if worlds.length > 0 && !running}
-  <div class="world-target">
+{#if available && worlds.entries?.length}
+  <div class="world-target reveal">
     <label class="sr-only" for={worldTargetId}>
       {t("instances.playTarget", { target: worldTargetLabel })}
     </label>
@@ -65,7 +54,7 @@
         d="M3.5 19 9 10.5l3.5 5 2.5-3.5L20.5 19zM16.5 5.5a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5z"
       />
     </svg>
-    <Select id={worldTargetId} bind:value {options} />
+    <Select id={worldTargetId} bind:value={worlds.playFolder} {options} />
   </div>
 {:else}
   {@render fallback?.()}
@@ -106,7 +95,7 @@
   .world-target :global(.field) {
     height: var(--target-height, 42px);
     border-color: var(--target-edge, var(--border));
-    border-radius: 999px;
+    border-radius: var(--target-radius, 999px);
     background: var(--target-fill, var(--surface));
     color: inherit;
     font-weight: 750;

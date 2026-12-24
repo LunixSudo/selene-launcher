@@ -7,7 +7,9 @@ export function backdropDesign(id: string) {
 }
 
 function adjacent<T>(options: readonly T[], current: T, direction: -1 | 1): T {
-  return options[(options.indexOf(current) + direction + options.length) % options.length];
+  const index = options.indexOf(current);
+  const next = index < 0 ? (direction === 1 ? 0 : -1) : (index + direction) % options.length;
+  return options.at(next) ?? current;
 }
 
 class BackdropPreview {

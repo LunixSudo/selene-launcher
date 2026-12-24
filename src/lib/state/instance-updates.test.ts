@@ -1,8 +1,8 @@
-import { beforeEach, expect, test, vi } from "vitest";
+import { assert, beforeEach, expect, test, vi } from "vitest";
 import { api, type InstalledFile, type Instance, type PackVersion } from "#lib/api.ts";
 import { ContentPreviews, InstalledContent } from "./installed-content.svelte.ts";
 import { InstanceUpdates } from "./instance-updates.svelte.ts";
-import { updatePack } from "./instances.svelte.ts";
+import { library, patchInstance, updatePack } from "./instances.svelte.ts";
 
 vi.mock("#lib/api.ts", () => ({
   api: {
@@ -18,10 +18,11 @@ vi.mock("#lib/i18n/index.svelte.ts", () => ({ t: (key: string) => key }));
 vi.mock("#lib/errors.ts", () => ({ describeError: () => "failed" }));
 vi.mock("./content-watch.ts", () => ({ watchFolder: () => () => {} }));
 vi.mock("./instances.svelte.ts", () => ({
+  library: { instances: [] },
   updatePack: vi.fn(),
   prepare: vi.fn(),
   isPreparing: () => false,
-  replaceInstance: vi.fn(),
+  patchInstance: vi.fn(() => true),
 }));
 
 const vanilla = { id: "test", version: "1.21.4", loader: null, pack: null } as Instance;
@@ -29,9 +30,16 @@ const modded = { ...vanilla, loader: { loader: "fabric", version: "1" } } as Ins
 
 beforeEach(() => {
   vi.resetAllMocks();
+  library.instances = [modded];
   vi.mocked(api.countContentUpdates).mockResolvedValue(0);
   vi.mocked(api.loaderVersions).mockResolvedValue([]);
   vi.mocked(api.modpackVersions).mockResolvedValue([]);
+});
+
+test("checking for updates asks for releases newer than the version picker cache", async () => {
+  const state = new InstanceUpdates();
+  await state.check(modded);
+  expect(api.loaderVersions).toHaveBeenCalledWith("fabric", "1.21.4", true);
 });
 
 test("a failed check stays visible until a successful retry", async () => {
@@ -55,6 +63,48 @@ test("partly successful checks keep available updates and report missing results
   expect(state.checkFailed).toBe(true);
   expect(state.pending).toEqual(["mod"]);
   expect(state.chosen).toBe(true);
+});
+
+test("retrying a partial check preserves exclusions only for the same installation", async () => {
+  const state = new InstanceUpdates();
+  vi.mocked(api.countContentUpdates).mockResolvedValue(1);
+  vi.mocked(api.loaderVersions).mockRejectedValueOnce("offline");
+  await state.check(modded);
+  state.skipped.mod = true;
+  await state.check({ ...modded, name: "Renamed" });
+  expect(state.skipped.mod).toBe(true);
+  await state.check({ ...modded, createdAt: "reinstalled" });
+  expect(state.skipped.mod).toBeFalsy();
+});
+
+test("an update cannot use a selection from another version before the new check runs", async () => {
+  const state = new InstanceUpdates();
+  vi.mocked(api.countContentUpdates).mockResolvedValue(1);
+  await state.check(modded);
+  await state.apply({ ...modded, version: "1.20.1" }, vi.fn());
+  expect(api.updateContent).not.toHaveBeenCalled();
+});
+
+test("retrying an interrupted batch skips categories that already finished", async () => {
+  const state = new InstanceUpdates();
+  vi.mocked(api.countContentUpdates).mockResolvedValue(1);
+  vi.mocked(api.updateContent)
+    .mockResolvedValueOnce(1)
+    .mockRejectedValueOnce("offline")
+    .mockResolvedValue(1);
+  await state.check(modded);
+  const refresh = vi.fn();
+  await state.apply(modded, refresh);
+  expect(state.error).toBe("failed");
+  expect(state.pending).toEqual(["resourcePack", "shaderPack"]);
+  expect(refresh).toHaveBeenCalledOnce();
+  await state.apply(modded, refresh);
+  expect(vi.mocked(api.updateContent).mock.calls.map((call) => call[1])).toEqual([
+    "mod",
+    "resourcePack",
+    "resourcePack",
+    "shaderPack",
+  ]);
 });
 
 test("a stale failure cannot replace the new instance's results", async () => {
@@ -84,13 +134,50 @@ test("a navigation during an update cannot start more operations on either insta
   expect(onupdated).not.toHaveBeenCalled();
 });
 
+test.each([true, false])(
+  "a late loader result applies only to the same installation (reinstalled = %s)",
+  async (reinstalled) => {
+    const state = new InstanceUpdates();
+    const pending = Promise.withResolvers<Instance>();
+    const refresh = vi.fn();
+    vi.mocked(api.loaderVersions).mockResolvedValue([
+      { version: "2", stable: true, recommended: true },
+      { version: "1", stable: true, recommended: false },
+    ]);
+    vi.mocked(api.changeLoaderBuild).mockReturnValueOnce(pending.promise);
+    await state.check(modded);
+    const changing = state.apply(modded, refresh);
+    if (reinstalled) {
+      const replacement = { ...modded, createdAt: "reinstalled" };
+      library.instances = [replacement];
+      await state.check(replacement);
+    } else {
+      await state.check({ ...vanilla, id: "another" });
+    }
+    const updated: Instance = { ...modded, loader: { loader: "fabric", version: "2" } };
+    pending.resolve(updated);
+    await changing;
+    if (reinstalled) expect(patchInstance).not.toHaveBeenCalled();
+    else expect(patchInstance).toHaveBeenCalledExactlyOnceWith(modded, { loader: updated.loader });
+    expect(refresh).not.toHaveBeenCalled();
+  },
+);
+
 test("switching packs does not install builds selected for the previous release", async () => {
   const state = new InstanceUpdates();
-  const instance = {
+  const instance: Instance = {
     ...modded,
     pack: { source: "modrinth", projectId: "pack", versionId: "v1", versionName: "One" },
-  } as Instance;
-  vi.mocked(api.modpackVersions).mockResolvedValue([{ id: "v2", release: true } as PackVersion]);
+  };
+  const newest: PackVersion = {
+    id: "v2",
+    name: "Two",
+    release: true,
+    gameVersions: [modded.version],
+    loaders: ["fabric"],
+    published: null,
+  };
+  vi.mocked(api.modpackVersions).mockResolvedValue([newest]);
   vi.mocked(api.countContentUpdates).mockResolvedValue(1);
   vi.mocked(api.loaderVersions).mockResolvedValue([
     { version: "2", stable: true, recommended: true },
@@ -100,10 +187,15 @@ test("switching packs does not install builds selected for the previous release"
   expect(state.loaderTarget).toBe("2");
   expect(state.skipped.pack).toBe(true);
   state.skipped.pack = false;
+  await state.check(instance);
+  expect(state.changingPack).toBe(true);
   await state.apply(instance, vi.fn());
   expect(updatePack).toHaveBeenCalledExactlyOnceWith(instance, "v2");
   expect(api.updateContent).not.toHaveBeenCalled();
   expect(api.changeLoaderBuild).not.toHaveBeenCalled();
+  vi.mocked(api.modpackVersions).mockResolvedValue([{ ...newest, id: "v3" }]);
+  await state.check(instance);
+  expect(state.changingPack).toBe(false);
 });
 
 test("opening a pack prepares neighbouring folders without extra scans or authorising edits", async () => {
@@ -118,7 +210,7 @@ test("opening a pack prepares neighbouring folders without extra scans or author
   });
   await Promise.all([state.check(modded, active), active.load()]);
   const packs = new InstalledContent(modded.id, "resourcePack", null, previews);
-  expect(packs.visibleFiles?.[0].title).toBe("Forest");
+  expect(packs.visibleFiles).toMatchObject([{ title: "Forest" }]);
   expect(packs.canEdit).toBe(false);
   expect(new InstalledContent(modded.id, "shaderPack", null, previews).visibleFiles).toEqual([]);
   expect(api.installedContent).toHaveBeenCalledTimes(1);
@@ -133,7 +225,9 @@ test("the summary waits for checked files only in the open folder", async () => 
   vi.mocked(api.installedContent).mockReturnValueOnce(scan.promise);
   const check = state.check(modded, list);
   const read = list.load();
-  vi.mocked(api.installedContent).mock.calls[0][3]([{ sha1: "preview" } as InstalledFile]);
+  const preview = vi.mocked(api.installedContent).mock.calls[0]?.[3];
+  assert.isDefined(preview);
+  preview([{ sha1: "preview" } as InstalledFile]);
   expect(vi.mocked(api.countContentUpdates).mock.calls).toEqual([
     ["test", "resourcePack", null],
     ["test", "shaderPack", null],

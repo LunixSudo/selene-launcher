@@ -1,29 +1,19 @@
 <script lang="ts">
   import { open as openFile } from "@tauri-apps/plugin-dialog";
-  import { onMount, tick } from "svelte";
-  import {
-    api,
-    isCommandError,
-    type Loader,
-    type LoaderRelease,
-    type VersionSummary,
-  } from "#lib/api.ts";
+  import { onMount } from "svelte";
+  import { api, type Loader, type VersionSummary } from "#lib/api.ts";
   import { COVERS } from "#lib/appearance.ts";
+  import LocaleSelect from "#lib/components/LocaleSelect.svelte";
   import MoonPhase from "#lib/components/MoonPhase.svelte";
   import PlayerHead from "#lib/components/PlayerHead.svelte";
   import Select from "#lib/components/Select.svelte";
   import SignInProblem from "#lib/components/SignInProblem.svelte";
   import { openModal } from "#lib/dialog.ts";
+  import { describeError } from "#lib/errors.ts";
   import { detectGpu } from "#lib/gpu.ts";
-  import {
-    LANGUAGES,
-    type Locale,
-    locale,
-    type MessageKey,
-    setLocale,
-    t,
-  } from "#lib/i18n/index.svelte.ts";
-  import { LOADER_NAMES, LOADERS, preferredRelease } from "#lib/loaders.ts";
+  import { instanceHref } from "#lib/history.ts";
+  import { type MessageKey, t } from "#lib/i18n/index.svelte.ts";
+  import { LOADER_NAMES, LOADERS } from "#lib/loaders.ts";
   import {
     activeAccount,
     cancelSignIn,
@@ -31,9 +21,9 @@
     session,
     signIn,
   } from "#lib/state/accounts.svelte.ts";
-  import { createInstance, importPack } from "#lib/state/instances.svelte.ts";
+  import { createInstance, library } from "#lib/state/instances.svelte.ts";
   import { BEAUTIFUL, FAST, matchesLook, settings } from "#lib/state/settings.svelte.ts";
-  import { toast } from "#lib/state/toasts.svelte.ts";
+  import { SetupLoaders } from "#lib/state/setup-loaders.svelte.ts";
   import { goto } from "$app/navigation";
 
   type Step = "look" | "account" | "pack";
@@ -76,12 +66,12 @@
 
   let dialog: HTMLDialogElement;
   let step = $state<Step>("look");
-  let language = $state<Locale>(locale());
   let pick = $state<Pick>("vanilla");
   let versions = $state.raw<VersionSummary[] | null>(null);
+  let languageFailed = $state(false);
+  let versionError = $state<string | null>(null);
   let version = $state("");
-  let chosenLoader = $state<Loader>("fabric");
-  let loaders = $state.raw<Partial<Record<Loader, LoaderRelease[]>> | null>(null);
+  const loaders = new SetupLoaders();
   let error = $state<string | null>(null);
   let working = $state(false);
 
@@ -103,12 +93,10 @@
       const days = (Date.now() - new Date(latest.releaseTime).getTime()) / 86_400_000;
       return days < FRESH_DAYS ? t("welcome.versionFresh") : "";
     }
-    return VERSION_HINTS[version] ? t(`welcome.${VERSION_HINTS[version]}`) : "";
+    const hint = VERSION_HINTS[version];
+    return hint ? t(`welcome.${hint}`) : "";
   });
-  const available = $derived(LOADERS.filter((loader) => (loaders?.[loader]?.length ?? 0) > 0));
-  const loader = $derived<Loader | null>(
-    available.includes(chosenLoader) ? chosenLoader : (available[0] ?? null),
-  );
+  const loader = $derived(loaders.selected);
   const loaderHint = $derived(
     loader === "forge"
       ? t("welcome.loaderForge")
@@ -118,7 +106,8 @@
   );
   const needsVersion = $derived(pick === "vanilla" || pick === "fps");
   const ready = $derived(
-    !working && (!needsVersion || (Boolean(version) && (pick === "vanilla" || loader !== null))),
+    !working &&
+      (!needsVersion || (Boolean(version) && (pick === "vanilla" || loaders.target !== null))),
   );
 
   onMount(() => {
@@ -128,61 +117,48 @@
     return () => modal.close();
   });
 
-  // The button that moved on is gone, so keyboard focus goes to the next step's main action.
-  $effect(() => {
-    if (step !== "look") {
-      void tick().then(() => dialog.querySelector<HTMLElement>(".go, .microsoft")?.focus());
-    }
-  });
+  // Sign-in can replace the focused button without changing the current step.
+  function focusAction(button: HTMLButtonElement) {
+    button.focus({ preventScroll: true });
+  }
 
-  $effect(() => {
-    if (step === "pack" && !versions) {
-      api
-        .versions()
-        .then((list) => {
-          versions = list;
-          version ||= list.find((entry) => entry.kind === "release")?.id ?? "";
-        })
-        .catch((err) => (error = describe(err)));
-    }
-  });
+  function showPacks() {
+    step = "pack";
+    void loadVersions();
+  }
 
-  // Which loaders have builds for the chosen version decides what "More FPS" can offer.
-  $effect(() => {
-    const gameVersion = version;
-    loaders = null;
-    if (pick !== "fps" || !gameVersion) {
-      return;
+  async function loadVersions() {
+    versionError = null;
+    try {
+      versions = await api.versions();
+      chooseVersion(latest?.id ?? "");
+      if (!version) versionError = t("modpacks.noVersions");
+    } catch (err) {
+      versionError = describeError(err);
     }
-    let stale = false;
-    void Promise.all(
-      LOADERS.map((loader) =>
-        api
-          .loaderVersions(loader, gameVersion)
-          .then((list) => [loader, list] as const)
-          .catch(() => [loader, []] as const),
-      ),
-    ).then((found) => {
-      if (!stale) {
-        loaders = Object.fromEntries(found);
-      }
-    });
-    return () => {
-      stale = true;
-    };
-  });
+  }
 
-  function describe(err: unknown): string {
-    return t(`errors.${isCommandError(err) ? err.kind : "core"}`);
+  function chooseVersion(next: string) {
+    version = next;
+    error = null;
+    if (pick === "fps") loaders.load(version);
+  }
+
+  function choosePack(next: Pick) {
+    pick = next;
+    error = null;
+    if (pick === "fps") loaders.load(version);
+  }
+
+  function retryOptions() {
+    // The retry button disappears while the request runs.
+    dialog.querySelector<HTMLButtonElement>('.pick[aria-pressed="true"]')?.focus();
+    if (versionError) void loadVersions();
+    else loaders.retry();
   }
 
   function chooseLook(pretty: boolean) {
     Object.assign(settings, pretty ? BEAUTIFUL : FAST);
-  }
-
-  function chooseLanguage(next: Locale) {
-    language = next;
-    setLocale(next);
   }
 
   function finish() {
@@ -190,6 +166,7 @@
   }
 
   async function start() {
+    if (!ready) return;
     working = true;
     error = null;
     try {
@@ -202,42 +179,29 @@
         });
         if (path) {
           finish();
-          await importPack(path);
+          await library.imports.fromFiles([path]);
         }
       } else {
-        const chosen = pick === "fps" ? loader : null;
-        const build = chosen ? preferredRelease(loaders?.[chosen] ?? []) : undefined;
+        const chosen = pick === "fps" ? loaders.target : null;
         const instance = await createInstance(
           chosen ? t("welcome.fpsName", { version }) : version,
           version,
-          chosen && build ? { loader: chosen, version: build.version } : null,
+          chosen,
+          chosen ? FPS_MODS[chosen.loader] : [],
         );
         finish();
-        await goto(`/instance/${instance.id}`);
-        if (chosen) {
-          void addFpsMods(instance.id, chosen);
-        }
+        await goto(instanceHref(instance.id));
       }
     } catch (err) {
-      error = describe(err);
+      error = describeError(err);
     } finally {
       working = false;
-    }
-  }
-
-  async function addFpsMods(id: string, chosen: Loader) {
-    const items = FPS_MODS[chosen].map((project) => ({ source: "modrinth" as const, id: project }));
-    try {
-      await api.installContent(id, "mod", null, items);
-    } catch (err) {
-      const none = isCommandError(err) && err.kind === "noCompatibleVersion";
-      toast({ title: t("welcome.fps"), body: none ? t("welcome.noFpsMods") : describe(err) });
     }
   }
 </script>
 
 {#snippet libraryPreview(pretty: boolean)}
-  <span class="preview" class:pretty aria-hidden="true">
+  <span class={["preview", { pretty }]} aria-hidden="true">
     <span class="preview-title">{t("instances.title")}</span>
     <span class="last-game">
       <span class="launch">
@@ -259,14 +223,19 @@
 
 <dialog
   bind:this={dialog}
-  class={{ "look-step": step === "look" }}
+  class="{step}-step"
   aria-labelledby={titleId}
+  aria-busy={working}
+  closedby="none"
   oncancel={(event) => event.preventDefault()}
 >
   <ol class="steps">
     {#each STEPS as name, index (name)}
-      {@const done = STEPS.indexOf(step) > index}
-      <li class:current={step === name} class:done>
+      {const done = $derived(STEPS.indexOf(step) > index)}
+      <li
+        class={{ current: step === name, done }}
+        aria-current={step === name ? "step" : undefined}
+      >
         <span class="dot">
           {#if done}
             {@render check()}
@@ -315,13 +284,13 @@
             d="M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5c2.3 2.4 3.5 5.2 3.5 8.5s-1.2 6.1-3.5 8.5c-2.3-2.4-3.5-5.2-3.5-8.5s1.2-6.1 3.5-8.5z"
           />
         </svg>
-        <Select
-          id="{titleId}-language"
-          bind:value={() => language, chooseLanguage}
-          options={LANGUAGES}
-        />
+        <LocaleSelect id="{titleId}-language" bind:failed={languageFailed} />
       </div>
-      <span class="grow"></span>
+      <div class="grow">
+        {#if languageFailed}
+          <p class="error reveal" role="alert">{t("settings.languageError")}</p>
+        {/if}
+      </div>
       <!-- svelte-ignore a11y_autofocus -->
       <button
         type="button"
@@ -343,11 +312,16 @@
       {:else}
         <p class="lead" role="alert">{t("account.loadFailed")}</p>
         <div class="foot">
-          <button type="button" class="link" onclick={() => (step = "pack")}>
+          <button type="button" class="link" onclick={showPacks}>
             {t("welcome.skip")}
           </button>
           <span class="grow"></span>
-          <button type="button" class="pill-button primary go" onclick={() => loadAccounts()}>
+          <button
+            type="button"
+            class="pill-button primary go"
+            {@attach focusAction}
+            onclick={() => loadAccounts()}
+          >
             {t("account.retry")}
           </button>
         </div>
@@ -362,21 +336,24 @@
       </div>
       <div class="foot">
         <span class="grow"></span>
-        <button type="button" class="pill-button primary go" onclick={() => (step = "pack")}>
+        <button
+          type="button"
+          class="pill-button primary go"
+          {@attach focusAction}
+          onclick={showPacks}
+        >
           {t("welcome.next")}
           {@render arrow()}
         </button>
       </div>
     {:else if session.signingIn}
       <h2 id={titleId}>{t("welcome.waitingTitle")}</h2>
-      <p class="lead">{t("welcome.waitingLead")}</p>
-      <div class="waiting">
-        <span class="moon"><MoonPhase percent={50} /></span>
-        {t("welcome.waitingTitle")}
-      </div>
+      <p class="waiting" role="status">
+        <span class="moon" aria-hidden="true"><MoonPhase percent={50} /></span>
+        {t("welcome.waitingLead")}
+      </p>
       <div class="foot">
-        <span class="grow"></span>
-        <button type="button" class="link" onclick={() => cancelSignIn()}>
+        <button type="button" class="link" {@attach focusAction} onclick={() => cancelSignIn()}>
           {t("welcome.cancel")}
         </button>
       </div>
@@ -384,7 +361,7 @@
       <h2 id={titleId}>{t("welcome.signInTitle")}</h2>
       <p class="lead">{t("welcome.signInLead")}</p>
       <div class="sign-in">
-        <button type="button" class="microsoft" onclick={() => signIn()}>
+        <button type="button" class="microsoft" {@attach focusAction} onclick={() => signIn()}>
           <svg viewBox="0 0 21 21" aria-hidden="true">
             <rect x="0" y="0" width="10" height="10" fill="#f25022" />
             <rect x="11" y="0" width="10" height="10" fill="#7fba00" />
@@ -393,36 +370,36 @@
           </svg>
           {session.error ? t("welcome.retry") : t("welcome.signIn")}
         </button>
+        <button
+          type="button"
+          class="link"
+          aria-describedby="{titleId}-later"
+          onclick={() => {
+            session.error = null;
+            showPacks();
+          }}
+        >
+          {t("welcome.signInLater")}
+        </button>
       </div>
+      <p class="note" id="{titleId}-later">{t("welcome.skipHint")}</p>
       {#if session.error}
         <div class="problem">
           <SignInProblem error={session.error} actions={false} />
         </div>
       {/if}
-      <div class="foot">
-        <button
-          type="button"
-          class="link"
-          onclick={() => {
-            session.error = null;
-            step = "pack";
-          }}
-        >
-          {t("welcome.skip")}
-        </button>
-        <span class="note">{t("welcome.skipHint")}</span>
-      </div>
     {/if}
   {:else}
     <h2 id={titleId}>{t("welcome.packTitle")}</h2>
     <p class="lead">{t("welcome.packLead")}</p>
-    <div class="picks">
+    <div class="picks" inert={working}>
       {#each PICKS as option (option.value)}
         <button
           type="button"
           class="pick"
+          {@attach option.value === "vanilla" ? focusAction : undefined}
           aria-pressed={pick === option.value}
-          onclick={() => (pick = option.value)}
+          onclick={() => choosePack(option.value)}
         >
           {#if option.cover}
             <span class="cover" style:background={COVERS[option.cover]}></span>
@@ -444,66 +421,87 @@
     </div>
 
     {#if needsVersion}
-      <div class="block">
+      <div class="block" inert={working}>
         <div class="heading">
           <strong>{t("welcome.version")}</strong>
           <span>{versionHint}</span>
         </div>
-        <div class="chips">
-          {#each chips as id (id)}
-            <button
-              type="button"
-              class="chip"
-              aria-pressed={version === id}
-              onclick={() => (version = id)}
-            >
-              {id}
-              {#if id === latest?.id}
-                <small>{t("welcome.versionNew")}</small>
-              {/if}
-            </button>
-          {/each}
-          {#if releases.length > 0}
-            <div class="other" class:chosen={other}>
+        {#if versionError}
+          <div class="retry">
+            <span role="alert">{versionError}</span>
+            <button type="button" class="link" onclick={retryOptions}>{t("account.retry")}</button>
+          </div>
+        {:else if !version}
+          <p class="loading" role="status">{t("create.loadingVersions")}</p>
+        {:else}
+          <div class="chips">
+            {#each chips as id (id)}
+              <button
+                type="button"
+                class="chip"
+                aria-pressed={version === id}
+                onclick={() => chooseVersion(id)}
+              >
+                {id}
+                {#if id === latest?.id}
+                  <small>{t("welcome.versionNew")}</small>
+                {/if}
+              </button>
+            {/each}
+            <div class={["other", { chosen: other }]}>
               <label class="sr-only" for="{titleId}-version">{t("welcome.versionOther")}</label>
               <Select
                 id="{titleId}-version"
-                bind:value={() => (other ? version : ""), (next) => (version = next)}
+                bind:value={() => (other ? version : ""), chooseVersion}
                 placeholder={t("welcome.versionOther")}
                 options={releases.map((entry) => ({ value: entry.id, label: entry.id }))}
               />
             </div>
-          {/if}
-        </div>
-        {#if pick === "fps"}
-          <div class="heading second">
-            <strong>{t("welcome.loader")}</strong>
-            <span>
-              {#if !loaders}
-                {t("welcome.loaderChecking")}
-              {:else if !loader}
-                {t("welcome.noLoaders")}
+          </div>
+          {#if pick === "fps"}
+            <div class="heading second">
+              <strong>{t("welcome.loader")}</strong>
+              {#if loaders.error}
+                <span role="alert">{loaders.error}</span>
               {:else}
-                {loaderHint}
+                <span role="status">
+                  {loader
+                    ? loaderHint
+                    : t(loaders.loading ? "welcome.loaderChecking" : "welcome.noLoaders")}
+                </span>
               {/if}
-            </span>
-          </div>
-          <div class="chips">
-            {#each LOADERS as name (name)}
-              <button
-                type="button"
-                class="chip"
-                aria-pressed={loader === name}
-                disabled={!available.includes(name)}
-                onclick={() => (chosenLoader = name)}
-              >
-                {LOADER_NAMES[name]}
-                {#if name === "fabric"}
-                  <small>{t("welcome.loaderRecommended")}</small>
-                {/if}
-              </button>
-            {/each}
-          </div>
+              {#if loaders.failed.length}
+                <button
+                  type="button"
+                  class="link"
+                  onclick={retryOptions}
+                  title={loaders.failed.map((name) => LOADER_NAMES[name]).join(", ")}
+                >
+                  {t("account.retry")}
+                </button>
+              {/if}
+            </div>
+            <div class="chips">
+              {#each LOADERS as name (name)}
+                <button
+                  type="button"
+                  class="chip"
+                  aria-pressed={loader === name}
+                  aria-busy={loaders.pending(name)}
+                  disabled={!loaders.available(name)}
+                  onclick={() => {
+                    loaders.choose(name);
+                    error = null;
+                  }}
+                >
+                  {LOADER_NAMES[name]}
+                  {#if name === "fabric" && loaders.available(name)}
+                    <small>{t("welcome.loaderRecommended")}</small>
+                  {/if}
+                </button>
+              {/each}
+            </div>
+          {/if}
         {/if}
       </div>
     {:else}
@@ -517,7 +515,9 @@
     {/if}
 
     <div class="foot">
-      <button type="button" class="link" onclick={finish}>{t("welcome.skip")}</button>
+      <button type="button" class="link" disabled={working} onclick={finish}>
+        {t("welcome.skip")}
+      </button>
       <span class="grow"></span>
       <button type="button" class="pill-button primary go" disabled={!ready} onclick={start}>
         {pick === "pack"
@@ -532,12 +532,10 @@
 </dialog>
 
 <style>
-  /* The account and pack steps share a top edge even when their content changes. */
   dialog {
-    --top: max(24px, calc(50vh - 340px));
     width: min(860px, calc(100vw - 48px));
-    max-height: calc(100vh - var(--top) - 24px);
-    margin: var(--top) auto auto;
+    max-height: calc(100vh - 48px);
+    margin: auto;
     padding: 30px 36px 30px;
     overflow-y: auto;
     border: none;
@@ -551,11 +549,21 @@
     backdrop-filter: var(--glass);
   }
 
+  /* Reserve the space for the loader row so that the cards stay under the pointer. */
+  .pack-step[open] {
+    display: flex;
+    flex-direction: column;
+    min-height: min(640px, calc(100vh - 48px));
+    padding: 20px 30px;
+    border-radius: 24px;
+  }
+
+  .pack-step > * {
+    flex-shrink: 0;
+  }
+
   .look-step {
-    inset: var(--titlebar-height) 0 0;
     width: min(780px, calc(100vw - 48px));
-    max-height: calc(100vh - var(--titlebar-height) - 32px);
-    margin: auto;
     padding-bottom: 28px;
     border-radius: 24px;
   }
@@ -578,14 +586,15 @@
 
   .steps {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
+    gap: 8px;
     margin: 0 0 22px;
     padding: 0;
     list-style: none;
     color: var(--text-muted);
-    font-size: 13.5px;
-    font-weight: 750;
+    font-size: 13px;
+    font-weight: 800;
   }
 
   .steps li {
@@ -595,28 +604,15 @@
   }
 
   .steps li + li::before {
-    width: 30px;
-    height: 1.5px;
-    margin-right: 4px;
+    width: 28px;
+    height: 2px;
+    border-radius: 2px;
     background: var(--border);
     content: "";
   }
 
   .steps .current {
     color: var(--text);
-  }
-
-  .look-step .steps {
-    gap: 8px;
-    font-size: 13px;
-    font-weight: 800;
-  }
-
-  .look-step .steps li + li::before {
-    width: 28px;
-    height: 2px;
-    margin-right: 0;
-    border-radius: 2px;
   }
 
   .dot {
@@ -664,6 +660,18 @@
     line-height: 1.5;
   }
 
+  .pack-step .steps {
+    margin-bottom: 14px;
+  }
+
+  .pack-step h2 {
+    font-size: 30px;
+  }
+
+  .pack-step .lead {
+    margin-top: 6px;
+  }
+
   .look-step h2 {
     line-height: 1.1;
   }
@@ -685,7 +693,7 @@
   .picks {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 12px;
-    margin-top: 20px;
+    margin-block: 16px;
   }
 
   .look,
@@ -770,6 +778,18 @@
     color: var(--accent-fg);
     font-size: 12px;
     font-weight: 800;
+  }
+
+  .pick .tag {
+    position: absolute;
+    top: 18px;
+    left: 18px;
+    max-width: calc(100% - 74px);
+    margin: 0;
+    padding: 4px 8px;
+    background: rgb(20 18 42 / 0.86);
+    color: #fff;
+    line-height: 1.2;
   }
 
   .tick {
@@ -891,8 +911,8 @@
   }
 
   .block {
-    margin-top: 16px;
-    padding: 18px 20px 20px;
+    margin-block: auto;
+    padding: 16px 18px;
     border-radius: 22px;
     background: var(--surface);
     box-shadow:
@@ -901,6 +921,18 @@
   }
 
   .note-block {
+    color: var(--text-2);
+    font-size: 14px;
+    font-weight: 650;
+  }
+
+  .loading,
+  .retry {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-height: 38px;
+    margin: 8px 0 0;
     color: var(--text-2);
     font-size: 14px;
     font-weight: 650;
@@ -965,6 +997,11 @@
     background: transparent;
     color: var(--text-muted);
     opacity: 0.55;
+  }
+
+  .chip[aria-busy="true"] {
+    box-shadow: inset 0 0 0 1px var(--border);
+    cursor: progress;
   }
 
   .chip:hover:enabled {
@@ -1043,6 +1080,10 @@
     margin-top: 26px;
   }
 
+  .pack-step .foot {
+    margin-top: 18px;
+  }
+
   .grow {
     flex: 1;
   }
@@ -1076,34 +1117,84 @@
     color: var(--accent-fg);
   }
 
-  .note {
-    color: var(--text-muted);
-    font-size: 13.5px;
-    font-weight: 650;
+  .block .link {
+    height: auto;
+    min-height: 32px;
+    color: var(--accent-fg);
+  }
+
+  .account-step {
+    inset: 0;
+    width: min(720px, calc(100vw - 48px));
+    padding: 32px 238px 30px 34px;
+    border-radius: 24px;
+  }
+
+  .account-step::before {
+    position: absolute;
+    z-index: -1;
+    inset: 0 0 0 auto;
+    width: 280px;
+    background: url("/covers/moonlit.png") 76% center / cover;
+    mask-image: linear-gradient(to right, transparent, black 44%);
+    pointer-events: none;
+    content: "";
+  }
+
+  :global(:root[data-theme="light"]) .account-step::before {
+    background-image: url("/covers/plains.png");
+    background-position-x: 7%;
+  }
+
+  .account-step h2 {
+    font-size: 30px;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
+
+  .account-step .lead {
+    max-width: 390px;
+    text-wrap: balance;
   }
 
   .sign-in {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 14px;
-    margin-top: 28px;
+    gap: 8px 20px;
+    margin-top: 24px;
+  }
+
+  .note {
+    max-width: 404px;
+    margin: 16px 0 0;
+    color: var(--text-muted);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.45;
+    text-wrap: balance;
   }
 
   .microsoft {
     display: flex;
     align-items: center;
-    gap: 12px;
-    height: 52px;
-    padding: 0 24px;
+    gap: 10px;
+    min-height: 46px;
+    padding: 8px 20px;
     border: none;
     border-radius: 999px;
     background: #ffffff;
-    box-shadow: 0 10px 26px -12px rgb(0 0 0 / 0.5);
+    box-shadow:
+      inset 0 0 0 1px rgb(27 26 44 / 0.14),
+      0 3px 8px rgb(0 0 0 / 0.1);
     color: #1b1a2c;
-    font-size: 16px;
+    font-size: 15px;
     font-weight: 800;
     transition: transform 260ms var(--spring);
+  }
+
+  .microsoft:hover {
+    transform: translateY(-1px);
   }
 
   .microsoft:active {
@@ -1111,15 +1202,17 @@
   }
 
   .microsoft svg {
-    width: 21px;
-    height: 21px;
+    flex: none;
+    width: 19px;
+    height: 19px;
+    stroke: none;
   }
 
   .waiting {
     display: flex;
     align-items: center;
     gap: 10px;
-    margin-top: 24px;
+    margin: 16px 0 0;
     color: var(--text-2);
     font-size: 14px;
     font-weight: 750;
@@ -1127,6 +1220,7 @@
 
   .moon {
     display: flex;
+    flex: none;
     color: var(--gold);
     animation: pulse 1.6s ease-in-out infinite var(--loop-state);
   }
@@ -1166,6 +1260,90 @@
     font-weight: 700;
   }
 
+  .foot .error {
+    margin: 0;
+  }
+
+  @media (max-width: 720px), (max-height: 460px) {
+    .account-step {
+      width: min(520px, calc(100vw - 32px));
+      padding: 22px 24px;
+    }
+
+    .account-step::before {
+      display: none;
+    }
+  }
+
+  @media (max-width: 760px) {
+    .picks {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-height: 690px) {
+    .pack-step[open] {
+      min-height: min(520px, calc(100vh - 48px));
+      padding: 16px 24px;
+    }
+
+    .pack-step .steps {
+      margin-bottom: 10px;
+    }
+
+    .pack-step .lead {
+      display: none;
+    }
+
+    .picks {
+      margin-block: 12px;
+    }
+
+    .pick {
+      gap: 4px;
+      padding: 8px 8px 12px;
+      border-radius: 18px;
+    }
+
+    .pick .hint,
+    .pick strong {
+      margin-inline: 6px;
+      line-height: 1.3;
+    }
+
+    .cover {
+      height: 56px;
+      border-radius: 12px;
+    }
+
+    .pick .tick {
+      top: 14px;
+      right: 14px;
+      width: 24px;
+      height: 24px;
+    }
+
+    .pick .tag {
+      top: 14px;
+      left: 14px;
+      max-width: calc(100% - 58px);
+    }
+
+    .block {
+      padding: 12px 16px;
+      border-radius: 18px;
+    }
+
+    .heading.second,
+    .pack-step .foot {
+      margin-top: 12px;
+    }
+
+    .chips {
+      margin-top: 6px;
+    }
+  }
+
   @media (max-width: 620px) {
     .look-step {
       width: calc(100vw - 24px);
@@ -1174,10 +1352,6 @@
   }
 
   @media (max-width: 470px) {
-    .look-step .steps {
-      flex-wrap: wrap;
-    }
-
     .look-step .steps li + li::before {
       width: 12px;
     }

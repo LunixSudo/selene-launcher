@@ -27,15 +27,20 @@
   } = $props();
 
   const updates = new InstanceUpdates();
+  const ready = $derived(
+    !list?.readFailed && (!library.updatingPacks.has(instance.id) || updates.working),
+  );
   const reveal = $derived({ duration: motionEnabled() ? 220 : 0 });
   updates.watch(
-    () => instance,
+    () => (ready ? instance : null),
     () => recheck,
     () => list,
   );
-  const packError = $derived(library.packErrors[instance.id]);
+  const packError = $derived(library.packErrors.get(instance.id));
   const incomplete = $derived(
-    instance.pack?.installing && !library.tasks[instance.id] && !library.updatingPacks[instance.id],
+    instance.pack?.installing &&
+      !library.tasks.has(instance.id) &&
+      !library.updatingPacks.has(instance.id),
   );
   $effect(() => {
     checking = updates.checking || updates.working;
@@ -51,7 +56,7 @@
       {/if}
     </div>
   </div>
-{:else if !instance.pack?.installing && updates.visible(instance.id, recheck > 0)}
+{:else if ready && !instance.pack?.installing && updates.visible(instance.id, recheck > 0)}
   <div class="notice" role="status" transition:slide={reveal}>
     <span class="mark" aria-hidden="true">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6M6.5 11.5 12 6l5.5 5.5" /></svg>

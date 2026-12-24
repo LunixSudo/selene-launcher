@@ -3,12 +3,12 @@ use std::path::Path;
 
 use jiff::Timestamp;
 use reqwest::Client;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::download::Download;
 use crate::manifest::{VersionEntry, VersionKind};
 use crate::rules::{self, Environment, Rule};
-use crate::{Error, Result, cache, download};
+use crate::{Result, cache, download};
 
 const ASSETS_BASE_URL: &str = "https://resources.download.minecraft.net";
 
@@ -81,7 +81,7 @@ pub struct LibraryDownloads {
     pub classifiers: HashMap<String, Artifact>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Arguments {
     #[serde(default)]
     pub game: Vec<Argument>,
@@ -89,7 +89,7 @@ pub struct Arguments {
     pub jvm: Vec<Argument>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum Argument {
     Plain(String),
@@ -99,7 +99,7 @@ pub enum Argument {
     },
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum ArgumentValue {
     One(String),
@@ -144,17 +144,7 @@ impl VersionInfo {
             return Ok(serde_json::from_slice(&bytes)?);
         }
 
-        let bytes = cache::fetch(client, &entry.url).await?;
-        let actual = download::sha1_bytes(&bytes);
-        if !actual.eq_ignore_ascii_case(&entry.sha1) {
-            return Err(Error::ChecksumMismatch {
-                url: entry.url.clone(),
-                expected: entry.sha1.clone(),
-                actual,
-            });
-        }
-
-        let version = serde_json::from_slice(&bytes)?;
+        let (version, bytes) = cache::checked_json(client, &entry.url, &entry.sha1).await?;
         let _ = crate::fs::write_atomic(&path, &bytes).await;
         Ok(version)
     }

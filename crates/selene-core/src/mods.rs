@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::SystemTime;
@@ -10,6 +10,14 @@ use tokio::fs;
 
 use crate::download::{self, Download, Progress};
 use crate::{Error, Result};
+
+pub(crate) mod changes;
+mod update;
+#[cfg(test)]
+mod update_tests;
+
+pub use update::{remove, replace_all, set_enabled};
+pub(crate) use update::{replace_and_disable, set_enabled_many};
 
 pub const DISABLED_SUFFIX: &str = ".disabled";
 const DOWNLOAD_CONCURRENCY: usize = 8;
@@ -48,7 +56,7 @@ impl ContentKind {
     }
 
     /// `Some(enabled)` for files of this kind, `None` for anything else in the folder.
-    fn state(self, path: &Path) -> Option<bool> {
+    pub(crate) fn state(self, path: &Path) -> Option<bool> {
         let has_extension = |path: &Path, wanted: &str| {
             path.extension()
                 .is_some_and(|extension| extension.eq_ignore_ascii_case(wanted))
@@ -97,6 +105,23 @@ pub struct ModFile {
     pub(crate) local_title: Option<String>,
     #[serde(skip)]
     pub modified: Option<SystemTime>,
+}
+
+/// The exact file selected in a list or catalog before a confirmation dialog opened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileRef {
+    pub file_name: String,
+    pub sha1: String,
+}
+
+impl From<&ModFile> for FileRef {
+    fn from(file: &ModFile) -> Self {
+        Self {
+            file_name: file.file_name.clone(),
+            sha1: file.sha1.clone(),
+        }
+    }
 }
 
 /// A mod file to download from Modrinth or CurseForge.
@@ -178,11 +203,15 @@ pub async fn list(game_dir: &Path, kind: ContentKind) -> Result<Vec<ModFile>> {
                 let metadata = fs::metadata(&path)
                     .await
                     .map_err(|err| Error::io(&path, err))?;
+                if !metadata.is_file() {
+                    return Ok(None);
+                }
                 let sha1 = cached_sha1(&path, &metadata).await?;
-                Ok::<_, Error>((metadata, sha1))
+                Ok::<_, Error>(Some((metadata, sha1)))
             };
             let (metadata, sha1) = match read.await {
-                Ok(read) => read,
+                Ok(Some(read)) => read,
+                Ok(None) => return Ok(None),
                 // Renamed or removed while the folder was read, as during an update.
                 Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
                     return Ok(None);
@@ -367,11 +396,11 @@ pub async fn install(
         .iter()
         .map(|file| file.download(&dir))
         .collect::<Result<_>>()?;
-    download::download_all(client, downloads, DOWNLOAD_CONCURRENCY, on_progress).await
+    update::install_new(client, game_dir, downloads, on_progress).await
 }
 
 impl RemoteFile {
-    fn download(&self, dir: &Path) -> Result<Download> {
+    pub(crate) fn download(&self, dir: &Path) -> Result<Download> {
         Ok(Download {
             url: self.url.clone(),
             path: dir.join(safe_file_name(&self.file_name)?),
@@ -379,16 +408,6 @@ impl RemoteFile {
             size: self.size,
         })
     }
-}
-
-/// Downloads files of any kinds into their folders, all in one batch.
-pub async fn install_many(
-    client: &Client,
-    game_dir: &Path,
-    files: &[(ContentKind, RemoteFile)],
-    on_progress: impl Fn(Progress) + Sync,
-) -> Result<()> {
-    install_batch(client, game_dir, Some(game_dir), files, on_progress).await
 }
 
 /// Validate every destination before making the first request. Dependencies can
@@ -411,7 +430,7 @@ pub(crate) async fn install_batch(
             file.download(&kind.dir(root))
         })
         .collect::<Result<_>>()?;
-    download::download_all(client, downloads, DOWNLOAD_CONCURRENCY, on_progress).await
+    update::install_new(client, game_dir, downloads, on_progress).await
 }
 
 /// Swaps an installed file for a newer one, keeping it disabled if it was.
@@ -432,99 +451,19 @@ pub async fn replace(
     .await
 }
 
-/// Swaps installed files for newer ones. Everything is downloaded first, all at once, and the
-/// old files are only removed once every new one is in place, so a failed download leaves
-/// the folder as it was.
-pub async fn replace_all(
-    client: &Client,
-    game_dir: &Path,
-    kind: ContentKind,
-    swaps: &[(ModFile, RemoteFile)],
-    on_progress: impl Fn(Progress) + Sync,
-) -> Result<()> {
-    let dir = kind.dir(game_dir);
-    let mut existing = HashSet::new();
-    for (_, update) in swaps {
-        if fs::try_exists(dir.join(&update.file_name))
-            .await
-            .unwrap_or(false)
-        {
-            existing.insert(update.file_name.clone());
-        }
-    }
-    let downloads = swaps
-        .iter()
-        .map(|(_, update)| update.download(&dir))
-        .collect::<Result<_>>()?;
-    if let Err(err) =
-        download::download_all(client, downloads, DOWNLOAD_CONCURRENCY, on_progress).await
+pub(crate) fn base_name(name: &str) -> &str {
+    if let Some((base, suffix)) = name.rsplit_once('.')
+        && suffix.eq_ignore_ascii_case("disabled")
     {
-        // Only what this download brought goes; a file already there may be another add-on's.
-        for (old, update) in swaps {
-            if !same_file(old, update) && !existing.contains(&update.file_name) {
-                let _ = remove(game_dir, kind, &update.file_name).await;
-            }
-        }
-        return Err(err);
-    }
-    let new_names: HashSet<&str> = swaps
-        .iter()
-        .map(|(_, update)| update.file_name.as_str())
-        .collect();
-    for (old, update) in swaps {
-        // Another swap may have just put a file under this name.
-        if !same_file(old, update) && !new_names.contains(old.file_name.as_str()) {
-            match remove(game_dir, kind, &old.file_name).await {
-                Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {}
-                result => result?,
-            }
-        }
-        // Two copies of one mod update to the same file, which stays on if either was on.
-        let switched_on = swaps
-            .iter()
-            .any(|(other, next)| other.enabled && next.file_name == update.file_name);
-        if !switched_on {
-            set_enabled(game_dir, kind, &update.file_name, false).await?;
-        }
-    }
-    Ok(())
-}
-
-fn same_file(old: &ModFile, update: &RemoteFile) -> bool {
-    update.file_name == old.file_name.trim_end_matches(DISABLED_SUFFIX)
-}
-
-/// Renames `name.jar` to `name.jar.disabled` or back. Takes either file name.
-pub async fn set_enabled(
-    game_dir: &Path,
-    kind: ContentKind,
-    file_name: &str,
-    enabled: bool,
-) -> Result<()> {
-    let dir = kind.dir(game_dir);
-    let base = safe_file_name(file_name)?.trim_end_matches(DISABLED_SUFFIX);
-    let disabled = format!("{base}{DISABLED_SUFFIX}");
-    let (from, to) = if enabled {
-        (dir.join(disabled), dir.join(base))
+        base
     } else {
-        (dir.join(base), dir.join(disabled))
-    };
-    if fs::try_exists(&from).await.unwrap_or(false) {
-        crate::fs::rename(&from, &to).await?;
+        name
     }
-    Ok(())
-}
-
-pub async fn remove(game_dir: &Path, kind: ContentKind, file_name: &str) -> Result<()> {
-    let path = kind.dir(game_dir).join(safe_file_name(file_name)?);
-    fs::remove_file(&path)
-        .await
-        .map_err(|err| Error::io(&path, err))
 }
 
 /// File names come from the UI; anything that could leave the content folder is refused.
 fn safe_file_name(file_name: &str) -> Result<&str> {
-    if crate::fs::is_plain_name(file_name) {
+    if crate::fs::portable_name(file_name) {
         Ok(file_name)
     } else {
         Err(Error::io(
@@ -634,9 +573,15 @@ version="${file.jarVersion}"
         assert!(mods.join("sodium.jar.disabled").exists());
         assert!(mods.join("lithium.jar").exists());
 
-        remove(dir.path(), ContentKind::Mod, "lithium.jar")
-            .await
-            .unwrap();
+        let selected = FileRef {
+            file_name: "lithium.jar".into(),
+            sha1: download::sha1_bytes(b"b"),
+        };
+        remove(dir.path(), ContentKind::Mod, selected, |path| {
+            std::fs::remove_file(path)
+        })
+        .await
+        .unwrap();
         assert!(!mods.join("lithium.jar").exists());
     }
 

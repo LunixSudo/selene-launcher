@@ -53,6 +53,8 @@ export class ContentPreviews {
   }
 }
 
+type Edit = "update" | "install" | "remove" | "toggle";
+
 /** Each instance, folder and world has its own list and pending operations. */
 export class InstalledContent {
   files = $state.raw<InstalledFile[] | null>(null);
@@ -61,8 +63,9 @@ export class InstalledContent {
     new Map(this.updates?.map((update) => [update.fileName, update.to])),
   );
   checking = $state(false);
-  updating = $state(false);
-  installingMissing = $state(false);
+  private edit = $state<Edit | null>(null);
+  removing = $state.raw<InstalledFile | null>(null);
+  confirmingRemove = $state(false);
   error = $state<string | null>(null);
   watchFailed = $state(false);
   readFailed = $state(false);
@@ -80,7 +83,7 @@ export class InstalledContent {
   private revision = 0;
   private frame = 0;
   private reading = $state.raw<Promise<InstalledFile[]> | null>(null);
-  private busy = false;
+  private busy = $state(false);
   private pending = false;
   private refresh: number | undefined;
   private opening?: ReturnType<typeof Promise.withResolvers<InstalledFile[] | null>>;
@@ -156,7 +159,7 @@ export class InstalledContent {
 
   // A download can change many files while the previous scan is still running.
   private flushChanges() {
-    if (this.pending && !this.busy && !this.reading) void this.load();
+    if (this.pending && !this.busy && !this.reading && !this.edit) void this.load();
   }
 
   async load(afterUpdate = false) {
@@ -237,12 +240,24 @@ export class InstalledContent {
     }
   }
 
+  get loading() {
+    return !this.readFailed && (Boolean(this.reading) || this.files === null);
+  }
+
+  get updating() {
+    return this.edit === "update";
+  }
+
+  get installingMissing() {
+    return this.edit === "install";
+  }
+
   get canEdit() {
-    return !this.reading && !this.readFailed && this.files !== null;
+    return !this.loading && !this.readFailed && !this.edit && !this.busy;
   }
 
   get canCheckUpdates() {
-    return this.canEdit && !this.checking && !this.updating && Boolean(this.files?.length);
+    return this.canEdit && !this.checking && Boolean(this.files?.length);
   }
 
   updateVersion(fileName: string) {
@@ -264,49 +279,51 @@ export class InstalledContent {
     }
   }
 
-  async updateAll() {
-    if (this.updating || !this.updates?.length) return 0;
-    this.updating = true;
+  // Watch events during a write belong to the same refresh. A list that has
+  // since been closed must not replace the labels of its next visit.
+  private async change<T>(edit: Edit, write: () => Promise<T>) {
+    if (!this.canEdit) return;
+    const revision = this.revision;
+    this.edit = edit;
     this.error = null;
     try {
-      const count = await api.updateContent(this.instanceId, this.kind, this.world);
-      await this.load(true);
-      return count;
+      const result = await write();
+      if (revision === this.revision) await this.load(edit === "update");
+      return result;
     } catch (error) {
+      if (revision !== this.revision) return;
+      if (edit === "toggle" || edit === "remove") throw error;
       this.error = describeError(error);
-      return 0;
+      return;
     } finally {
-      this.updating = false;
+      this.edit = null;
+      this.flushChanges();
     }
+  }
+
+  async updateAll() {
+    if (!this.updates?.length) return 0;
+    const count = await this.change("update", () =>
+      api.updateContent(this.instanceId, this.kind, this.world),
+    );
+    return count ?? 0;
   }
 
   async installMissing(projects: ProjectRef[]) {
-    if (!this.canEdit || this.installingMissing) return;
-    this.installingMissing = true;
-    this.error = null;
-    try {
-      await api.installContent(this.instanceId, this.kind, this.world, projects);
-      await this.load();
-    } catch (error) {
-      this.error = describeError(error);
-    } finally {
-      this.installingMissing = false;
-    }
+    await this.change("install", () =>
+      api.installContent(this.instanceId, this.kind, this.world, projects),
+    );
   }
 
-  async remove(file: InstalledFile) {
-    if (!this.canEdit) return;
-    try {
-      await api.removeContent(this.instanceId, this.kind, this.world, file.fileName);
-      await this.load();
-    } catch (error) {
-      this.error = describeError(error);
-    }
+  async remove({ fileName, sha1 }: InstalledFile) {
+    await this.change("remove", () =>
+      api.removeContent(this.instanceId, this.kind, this.world, { fileName, sha1 }),
+    );
   }
 
   async setEnabled(file: InstalledFile, enabled: boolean) {
-    if (!this.canEdit) return;
-    await api.setContentEnabled(this.instanceId, this.kind, this.world, file.fileName, enabled);
-    await this.load();
+    await this.change("toggle", () =>
+      api.setContentEnabled(this.instanceId, this.kind, this.world, file.fileName, enabled),
+    );
   }
 }

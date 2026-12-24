@@ -4,13 +4,15 @@ import { api, type GameWindow, type LauncherConfig } from "#lib/api.ts";
 import { describeError } from "#lib/errors.ts";
 import { replaceSettings, settings } from "./settings.svelte.ts";
 
+export const WINDOW_SIZE = { min: 200, max: 2_147_483_647 } as const;
+
 const FILE_FILTER = { name: "Selene Launcher", extensions: ["json"] };
 
 export class LauncherSettings {
   config = $state.raw<LauncherConfig | null>(null);
   loading = $state(false);
   saving = $state(false);
-  transferring = $state(false);
+  private transferJob = $state.raw<Promise<void>>();
   loadError = $state("");
   saveError = $state("");
   actionError = $state("");
@@ -18,6 +20,11 @@ export class LauncherSettings {
   canUninstall = $state(false);
   private confirmed: LauncherConfig | null = null;
   private failed: LauncherConfig | null = null;
+  private pending = Promise.resolve();
+
+  get transferring() {
+    return this.transferJob !== undefined;
+  }
 
   async load() {
     if (this.config || this.loading || this.transferring) return;
@@ -43,10 +50,17 @@ export class LauncherSettings {
     return this.save({ gameWindow });
   }
 
-  resize(window: GameWindow, side: "width" | "height", value: number) {
-    if (window.mode === "custom" && Number.isFinite(value) && value >= 200) {
-      return this.save({ gameWindow: { ...window, [side]: Math.round(value) } });
-    }
+  resize(side: "width" | "height", value: number) {
+    const window = this.config?.gameWindow;
+    if (
+      window?.mode !== "custom" ||
+      !Number.isInteger(value) ||
+      value < WINDOW_SIZE.min ||
+      value > WINDOW_SIZE.max ||
+      value === window[side]
+    )
+      return;
+    return this.save({ gameWindow: { ...window, [side]: value } });
   }
 
   save(changes: Partial<LauncherConfig>) {
@@ -54,11 +68,22 @@ export class LauncherSettings {
     this.config = { ...this.config, ...changes };
     this.saveError = "";
     this.failed = null;
-    if (!this.saving) return this.flush();
+    if (!this.saving) this.pending = this.flush();
+    return this.pending;
+  }
+
+  async finishSave() {
+    if (this.transferJob) {
+      await this.transferJob;
+      return this.actionError;
+    }
+    if (!this.saving) return "";
+    await this.pending;
+    return this.saveError;
   }
 
   retrySave() {
-    if (this.failed) return this.save(this.failed);
+    return this.failed ? this.save(this.failed) : undefined;
   }
 
   // While a write is in flight, further edits replace the queued snapshot.
@@ -84,9 +109,15 @@ export class LauncherSettings {
     }
   }
 
-  async transfer(direction: "import" | "export") {
-    if (this.loading || this.saving || this.transferring) return;
-    this.transferring = true;
+  transfer(direction: "import" | "export") {
+    if (this.loading || this.saving || this.transferring) return Promise.resolve();
+    this.transferJob = this.transferFile(direction).finally(() => {
+      this.transferJob = undefined;
+    });
+    return this.transferJob;
+  }
+
+  private async transferFile(direction: "import" | "export") {
     this.actionError = "";
     try {
       if (direction === "export") {
@@ -108,12 +139,10 @@ export class LauncherSettings {
       }
     } catch (error) {
       this.actionError = describeError(error);
-    } finally {
-      this.transferring = false;
     }
   }
 
-  async run(action: "openDataFolder" | "openLogsFolder" | "uninstallLauncher") {
+  async run(action: "openDataFolder" | "openLogsFolder") {
     this.actionError = "";
     try {
       await api[action]();

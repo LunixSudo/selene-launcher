@@ -1,5 +1,5 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, type Instance, type MemoryInfo } from "#lib/api.ts";
+import { api, type Instance, type InstanceRef, type MemoryInfo } from "#lib/api.ts";
 import { describeError } from "#lib/errors.ts";
 import { locale, t } from "#lib/i18n/index.svelte.ts";
 import { COLLECTORS, hasFlag, JAVA_FLAGS, type JavaFlag, toggleFlag } from "#lib/java-args.ts";
@@ -15,8 +15,12 @@ export function gigabytes(megabytes: number) {
   return t("instance.gigabytes", { count });
 }
 
+function draftKey({ id, createdAt }: InstanceRef) {
+  return JSON.stringify([id, createdAt]);
+}
+
 export function preferencesFor(instance: Instance) {
-  return pending.get(instance.id) ?? new LaunchPreferences(instance);
+  return pending.get(draftKey(instance)) ?? new LaunchPreferences(instance);
 }
 
 export function matchingFlags(text: string) {
@@ -32,7 +36,8 @@ export function matchingFlags(text: string) {
 }
 
 class LaunchPreferences {
-  private readonly id: string;
+  private readonly target: InstanceRef;
+  private readonly key: string;
   private memoryRequest = 0;
   private savedMemory: number | null;
   private failedMemory: number | null | undefined;
@@ -52,7 +57,8 @@ class LaunchPreferences {
   confirmingSwitch = $state(false);
 
   constructor(instance: Instance) {
-    this.id = instance.id;
+    this.target = { id: instance.id, createdAt: instance.createdAt };
+    this.key = draftKey(instance);
     this.savedMemory = instance.maxMemoryMb;
     this.manual = this.savedMemory;
     this.javaArgs = instance.javaArgs;
@@ -65,7 +71,7 @@ class LaunchPreferences {
     if (this.failedMemory === undefined) this.memoryError = "";
     this.info = undefined;
     try {
-      const info = await api.memoryInfo(this.id);
+      const info = await api.memoryInfo(this.target.id);
       if (request === this.memoryRequest) this.info = info;
     } catch (error) {
       if (request === this.memoryRequest) this.memoryError = describeError(error);
@@ -78,19 +84,19 @@ class LaunchPreferences {
     this.manual = amount;
     this.failedMemory = undefined;
     this.memoryError = "";
-    pending.set(this.id, this);
+    pending.set(this.key, this);
     try {
-      const { maxMemoryMb } = await api.setInstanceMemory(this.id, amount);
+      const { maxMemoryMb } = await api.setInstanceMemory(this.target, amount);
       this.savedMemory = maxMemoryMb;
       this.manual = maxMemoryMb;
-      patchInstance(this.id, { maxMemoryMb });
+      patchInstance(this.target, { maxMemoryMb });
     } catch (error) {
       this.manual = this.savedMemory;
       this.failedMemory = amount;
       this.memoryError = describeError(error);
     } finally {
       this.savingMemory = false;
-      if (!this.saving) pending.delete(this.id);
+      if (!this.saving) pending.delete(this.key);
     }
   }
 
@@ -108,19 +114,19 @@ class LaunchPreferences {
     }
     this.saving = true;
     this.reopenPicker = false;
-    pending.set(this.id, this);
+    pending.set(this.key, this);
     try {
       do {
         this.again = false;
         this.error = "";
         try {
           const saved = await api.setLaunchOptions(
-            this.id,
+            this.target,
             this.autoJavaArgs,
             this.javaArgs,
             this.javaPath,
           );
-          patchInstance(this.id, {
+          patchInstance(this.target, {
             autoJavaArgs: saved.autoJavaArgs,
             javaArgs: saved.javaArgs,
             javaPath: saved.javaPath,
@@ -131,7 +137,7 @@ class LaunchPreferences {
       } while (this.again);
     } finally {
       this.saving = false;
-      if (!this.savingMemory) pending.delete(this.id);
+      if (!this.savingMemory) pending.delete(this.key);
     }
   };
 

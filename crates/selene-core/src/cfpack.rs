@@ -1,20 +1,21 @@
 //! CurseForge modpack zips: `manifest.json` lists mods by project and file id, everything else
 //! sits in `overrides/`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
+use crate::content::ManualDownload;
 use crate::curseforge::{self, CurseForge};
-use crate::download::Progress;
+use crate::download::{Download, Progress};
 use crate::loader::{Loader, LoaderVersion};
 use crate::mods::ContentKind;
 use crate::mrpack::{self, ExportOptions};
 use crate::{Error, Result, mods};
 
-const MANIFEST_FILE: &str = "manifest.json";
+pub(crate) const MANIFEST_FILE: &str = "manifest.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,11 +65,14 @@ fn required_by_default() -> bool {
 }
 
 impl PackManifest {
+    pub(crate) fn requires_catalog(&self) -> bool {
+        self.files.iter().any(|file| file.required)
+    }
+
     pub fn game_version(&self) -> &str {
         &self.minecraft.version
     }
 
-    /// The primary loader, e.g. `fabric-0.16.5`. Forge and NeoForge packs are not supported yet.
     pub fn loader(&self) -> Result<Option<LoaderVersion>> {
         let loaders = &self.minecraft.mod_loaders;
         let Some(primary) = loaders
@@ -96,8 +100,14 @@ impl PackManifest {
     }
 }
 
-pub fn read_manifest(pack: &Path) -> Result<PackManifest> {
-    let manifest: PackManifest = mrpack::read_pack_json(pack, MANIFEST_FILE)?;
+pub(crate) fn read_manifest(archive: &mut zip::ZipArchive<std::fs::File>) -> Result<PackManifest> {
+    let manifest: PackManifest = mrpack::read_pack_json(archive, MANIFEST_FILE)?;
+    if manifest.manifest_version != 1 {
+        return Err(Error::InvalidPack(format!(
+            "unsupported manifest version {}",
+            manifest.manifest_version
+        )));
+    }
     if manifest.manifest_type != "minecraftModpack" {
         return Err(Error::InvalidPack(format!(
             "unexpected manifest type {}",
@@ -107,77 +117,74 @@ pub fn read_manifest(pack: &Path) -> Result<PackManifest> {
     Ok(manifest)
 }
 
-/// What installing a pack left to do and what it put in place.
-#[derive(Debug, Clone, Default)]
-pub struct Installed {
-    /// Mods whose authors only allow downloads from the CurseForge website.
-    pub manual: Vec<u32>,
-    /// The add-ons the pack put in the game folder, see [`mrpack::addon_path`].
-    pub addons: Vec<String>,
-}
-
-/// Downloads the pack's mods and unpacks its overrides.
-pub async fn install(
+pub(crate) async fn prepare(
     client: &Client,
-    curseforge: &CurseForge,
+    curseforge: Option<&CurseForge>,
     pack: &Path,
     manifest: &PackManifest,
     game_dir: &Path,
     on_progress: impl Fn(Progress) + Sync,
-) -> Result<Installed> {
-    let ids: Vec<u32> = manifest
-        .files
-        .iter()
-        .filter(|file| file.required)
-        .map(|file| file.file_id)
-        .collect();
-    let files = curseforge.files(&ids).await?;
-    let mod_ids: Vec<u32> = files.iter().map(|file| file.mod_id).collect();
-    let kinds: HashMap<u32, ContentKind> = curseforge
-        .mods(&mod_ids)
-        .await?
-        .into_iter()
-        .map(|project| {
-            let kind = project
-                .class_id
-                .map_or(ContentKind::Mod, curseforge::kind_of_class);
-            (project.id, kind)
-        })
-        .collect();
+) -> Result<(mrpack::files::Prepared, Vec<ManualDownload>)> {
+    let (downloads, manual) = if manifest.requires_catalog() {
+        let api = curseforge.ok_or(Error::CurseForgeUnavailable)?;
+        let (ids, project_ids): (Vec<_>, Vec<_>) = manifest
+            .files
+            .iter()
+            .filter(|file| file.required)
+            .map(|file| (file.file_id, file.project_id))
+            .unzip();
+        let (files, projects) = tokio::try_join!(api.files(&ids), api.mods(&project_ids))?;
+        resolve_files(manifest, files, projects, game_dir)?
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let folder = manifest.overrides.trim_matches('/');
+    let overrides = if folder.is_empty() {
+        mrpack::OVERRIDES
+    } else {
+        folder
+    };
+    let pending =
+        mrpack::files::prepare(client, pack, game_dir, &[overrides], downloads, on_progress)
+            .await?;
+    Ok((pending, manual))
+}
 
-    let mut remote = Vec::new();
+fn resolve_files(
+    manifest: &PackManifest,
+    files: Vec<curseforge::File>,
+    projects: Vec<curseforge::Mod>,
+    game_dir: &Path,
+) -> Result<(Vec<Download>, Vec<ManualDownload>)> {
+    let files: HashMap<_, _> = files.into_iter().map(|file| (file.id, file)).collect();
+    let projects: HashMap<_, _> = projects
+        .into_iter()
+        .map(|project| (project.id, project))
+        .collect();
+    let mut downloads = Vec::new();
     let mut manual = Vec::new();
-    for file in files {
-        match file.remote_file() {
-            Some(found) => {
-                let kind = kinds.get(&file.mod_id).copied().unwrap_or(ContentKind::Mod);
-                remote.push((kind, found));
+    let mut seen = HashSet::new();
+    for entry in manifest.files.iter().filter(|file| file.required) {
+        let info = projects.get(&entry.project_id);
+        let file = files.get(&entry.file_id);
+        if file.is_some_and(|file| file.mod_id != entry.project_id) {
+            return Err(Error::InvalidPack("file belongs to another project".into()));
+        }
+        let kind = info
+            .and_then(|project| project.class_id)
+            .map_or(ContentKind::Mod, curseforge::kind_of_class);
+        if let Some(remote) = file.and_then(curseforge::File::remote_file)
+            && kind.state(Path::new(&remote.file_name)) == Some(true)
+        {
+            downloads.push(remote.download(&kind.dir(game_dir))?);
+        } else {
+            let item = ManualDownload::curseforge(entry.project_id, file.map(|file| file.id), info);
+            if seen.insert(item.url.clone()) {
+                manual.push(item);
             }
-            None => manual.push(file.mod_id),
         }
     }
-    let mut addons: Vec<String> = remote
-        .iter()
-        .map(|(kind, file)| format!("{}/{}", kind.folder(), file.file_name))
-        .collect();
-    mods::install_many(client, game_dir, &remote, on_progress).await?;
-
-    let pack = pack.to_owned();
-    let target = game_dir.to_owned();
-    let overrides = if manifest.overrides.is_empty() {
-        mrpack::OVERRIDES.to_owned()
-    } else {
-        manifest.overrides.trim_matches('/').to_owned()
-    };
-    let unpacked = tokio::task::spawn_blocking(move || {
-        mrpack::extract_overrides(&pack, &target, &[&overrides])
-    })
-    .await
-    .map_err(|err| Error::io(game_dir, std::io::Error::other(err)))??;
-    addons.extend(unpacked.iter().filter_map(|path| mrpack::addon_path(path)));
-    addons.sort();
-    addons.dedup();
-    Ok(Installed { manual, addons })
+    Ok((downloads, manual))
 }
 
 /// Writes the instance as a CurseForge modpack. Mods CurseForge does not know are copied in.
@@ -193,11 +200,10 @@ pub async fn export(
         .into_iter()
         .filter(|file| file.enabled)
     {
-        let path = mods::mods_dir(game_dir).join(&file.file_name);
-        let bytes = tokio::fs::read(&path)
-            .await
-            .map_err(|err| Error::io(&path, err))?;
-        fingerprinted.push((file.file_name, curseforge::fingerprint(&bytes)));
+        let print = curseforge
+            .mod_fingerprint(game_dir, ContentKind::Mod, &file)
+            .await?;
+        fingerprinted.push((file.file_name, print));
     }
     let fingerprints: Vec<u32> = fingerprinted.iter().map(|(_, print)| *print).collect();
     let known = curseforge.files_by_fingerprint(&fingerprints).await?;
@@ -270,6 +276,110 @@ mod tests {
             "files": [{ "projectID": 1, "fileID": 2 }],
         }))
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_pack_round_trips_enabled_mods_and_only_the_selected_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("game");
+        let target = dir.path().join("target");
+        let path = dir.path().join("out.zip");
+        for name in ["config", "mods", "saves/world", "shaderpacks"] {
+            std::fs::create_dir_all(game.join(name)).unwrap();
+        }
+        let included = [("config/last.toml", "ok"), ("mods/local.jar", "local")];
+        let excluded = [
+            "saves/world/level.dat",
+            "mods/off.jar.disabled",
+            "shaderpacks/blue.zip",
+        ];
+        for (file, data) in included {
+            std::fs::write(game.join(file), data).unwrap();
+        }
+        for file in excluded {
+            std::fs::write(game.join(file), "not exported").unwrap();
+        }
+
+        let api =
+            CurseForge::fixture(&[("/fingerprints/432", br#"{"data":{"exactMatches":[]}}"#)]).await;
+        let options = ExportOptions {
+            name: "Проверка".into(),
+            game_version: "1.21.4".into(),
+            loader: Some(LoaderVersion {
+                loader: Loader::Fabric,
+                version: "0.17.3".into(),
+            }),
+            folders: vec!["config".into()],
+        };
+        export(&api, &game, &options, &path).await.unwrap();
+        let pack = crate::content::Pack::read(&path).await.unwrap();
+        assert_eq!(pack.name(), options.name);
+        assert_eq!(pack.game_version().unwrap(), options.game_version);
+        assert_eq!(pack.loader().unwrap(), options.loader);
+        let crate::content::Pack::Curseforge(manifest) = pack else {
+            panic!("expected a CurseForge manifest");
+        };
+        assert!(manifest.files.is_empty());
+        let client = Client::builder().no_proxy().build().unwrap();
+        let (files, manual) = prepare(&client, None, &path, &manifest, &target, |_| {})
+            .await
+            .unwrap();
+        assert!(manual.is_empty());
+        files.install(&target).await.unwrap();
+        for (file, data) in included {
+            assert_eq!(std::fs::read_to_string(target.join(file)).unwrap(), data);
+        }
+        for file in excluded {
+            assert!(!target.join(file).exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pack_with_remote_files_needs_the_catalog_before_installation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pack.zip");
+        let target = dir.path().join("game");
+        let pack = manifest("quilt-0.27.1");
+        let result = prepare(&Client::new(), None, &path, &pack, &target, |_| {}).await;
+        assert!(matches!(result, Err(Error::CurseForgeUnavailable)));
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn missing_required_files_still_have_one_manual_link() {
+        let mut pack = manifest("quilt-0.27.1");
+        pack.files.push(pack.files[0].clone());
+        pack.files.push(ManifestFile {
+            project_id: 3,
+            file_id: 4,
+            required: false,
+        });
+        let (downloads, manual) = resolve_files(&pack, vec![], vec![], Path::new("game")).unwrap();
+        assert!(downloads.is_empty());
+        assert_eq!(manual.len(), 1);
+        assert_eq!(manual[0].url, "https://www.curseforge.com/projects/1");
+    }
+
+    #[test]
+    fn manual_downloads_point_to_the_selected_version() {
+        let pack = manifest("fabric-0.16.5");
+        let project = serde_json::from_value(serde_json::json!({
+            "id": 1, "name": "Example", "summary": "", "slug": "example",
+            "downloadCount": 1, "links": {"websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/example/"}
+        })).unwrap();
+        let mut file: curseforge::File = serde_json::from_value(serde_json::json!({
+            "id": 2, "modId": 1, "fileName": "example.jar", "fileLength": 1
+        }))
+        .unwrap();
+        let (_, manual) =
+            resolve_files(&pack, vec![file.clone()], vec![project], Path::new("game")).unwrap();
+        assert_eq!(manual[0].title, "Example");
+        assert!(manual[0].url.ends_with("/example/files/2"));
+        file.mod_id = 3;
+        assert!(matches!(
+            resolve_files(&pack, vec![file], vec![], Path::new("game")),
+            Err(Error::InvalidPack(_))
+        ));
     }
 
     #[test]

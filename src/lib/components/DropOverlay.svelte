@@ -1,28 +1,33 @@
 <script lang="ts">
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { t } from "#lib/i18n/index.svelte.ts";
+  import { onMount } from "svelte";
+  import { api } from "#lib/api.ts";
+  import { serverText as s } from "#lib/i18n/local-servers.ts";
   import { popup } from "#lib/popup.ts";
-  import { importPack } from "#lib/state/instances.svelte.ts";
+  import { library } from "#lib/state/instances.svelte.ts";
+  import { isPackFile } from "#lib/state/pack-imports.svelte.ts";
+  import { importArchives } from "#lib/state/server-imports.svelte.ts";
 
   let dragging = $state(false);
 
-  $effect(() => {
-    const unlisten = getCurrentWebview().onDragDropEvent(({ payload }) => {
-      if (payload.type === "over") {
-        dragging = true;
-      } else if (payload.type === "drop") {
-        dragging = false;
-        for (const path of payload.paths) {
-          if (/\.(mrpack|zip)$/i.test(path)) {
-            void importPack(path);
-          }
-        }
-      } else if (payload.type === "leave") {
-        dragging = false;
-      }
-    });
+  function reportFailure() {
+    void api.logUiError("File drag and drop is unavailable").catch(() => {});
+  }
+
+  onMount(() => {
+    let active = true;
+    const unlisten = getCurrentWebview()
+      .onDragDropEvent(({ payload }) => {
+        if (!active) return;
+        if (payload.type === "enter") dragging = payload.paths.some(isPackFile);
+        if (payload.type === "leave" || payload.type === "drop") dragging = false;
+        if (payload.type === "drop")
+          void importArchives(payload.paths, (paths) => library.imports.fromFiles(paths));
+      })
+      .catch(reportFailure);
     return () => {
-      void unlisten.then((stop) => stop());
+      active = false;
+      void unlisten.then((stop) => stop?.()).catch(reportFailure);
     };
   });
 </script>
@@ -31,7 +36,7 @@
   <div class="overlay" transition:popup={0}>
     <div class="target">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M6 10l6 6 6-6M5 20h14" /></svg>
-      <p>{t("instances.dropHint")}</p>
+      <p>{s("dropFiles")}</p>
     </div>
   </div>
 {/if}

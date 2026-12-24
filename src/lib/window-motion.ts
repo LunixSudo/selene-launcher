@@ -56,7 +56,7 @@ export async function minimize(window: Window) {
   }
 }
 
-export function listenForClose(window: Window) {
+export function listenForClose(window: Window, canClose?: () => Promise<boolean>) {
   let closing = false;
   const off = window.onCloseRequested(async (event) => {
     if (closing) {
@@ -64,17 +64,30 @@ export function listenForClose(window: Window) {
       return;
     }
     closing = true;
+    const surface = document.querySelector<HTMLElement>(".app");
+    const inert = surface?.inert ?? false;
+    if (surface) surface.inert = true;
+    const restore = () => {
+      closing = false;
+      if (surface) surface.inert = inert;
+    };
+    if (canClose && !(await canClose().catch(() => false))) {
+      event.preventDefault();
+      restore();
+      return;
+    }
     const animation = await play("close");
-    // Tauri destroys the window after the callback returns. If the OS vetoes
-    // closing, restore the content without requiring another focus event.
-    if (animation)
-      setTimeout(() => {
-        animation.cancel();
-        closing = false;
-      }, 350);
-    else closing = false;
+    if (!animation) {
+      restore();
+      return;
+    }
+    // If the OS vetoes the close, make the window usable again.
+    setTimeout(() => {
+      animation.cancel();
+      restore();
+    }, 350);
   });
   return () => {
-    void off.then((stop) => stop());
+    void off.then((stop) => stop()).catch(() => {});
   };
 }

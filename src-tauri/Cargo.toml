@@ -17,34 +17,41 @@ name = "selene_launcher_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = "2.8.1"
+tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
 base64 = "0.23.1"
-discord-rich-presence = "1.1.0"
-jiff = { version = "1.1.0", default-features = false, features = ["std", "serde"] }
+discord-rich-presence = "1.2.0"
+dirs = "7.0.0"
+jiff = { version = "1.1.1", default-features = false, features = ["std", "serde"] }
 keyring = "4.2.0"
-log = "0.4.34"
+log = "0.4.35"
 notify-debouncer-mini = { version = "0.8.0", default-features = false }
+percent-encoding = "2.3.2"
+regex = "1.13.2"
 reqwest = { version = "0.13.5", default-features = false }
 selene-core = { path = "../crates/selene-core" }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
-sys-locale = "0.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sys-locale = "0.3.2"
 sysinfo = { version = "0.40.5", default-features = false, features = ["disk", "system"] }
 tauri = { version = "2.13.1", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2.9.0"
-tauri-plugin-log = "2.10.1"
-tauri-plugin-notification = "2.8.0"
-tauri-plugin-opener = "2"
+tauri-plugin-log = "2.10.2"
+tauri-plugin-notification = "2.8.1"
+tauri-plugin-opener = "2.7.3"
 tauri-plugin-single-instance = "2.5.5"
+tempfile = "3.27.0"
 thiserror = "2.0.21"
-tokio = { version = "1.54.2", features = ["fs", "io-util", "macros", "process", "sync", "time"] }
+tokio = { version = "1.55.0", features = ["fs", "io-util", "macros", "process", "sync", "time"] }
 # Keep the system trash on Windows and Linux without the optional chrono support.
 trash = { version = "5.4.2", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop"] }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tokio = { version = "1.55.0", features = ["test-util"] }
 
 [target."cfg(windows)".dependencies]
 mslnk = "0.1.8"

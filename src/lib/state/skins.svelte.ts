@@ -11,8 +11,38 @@ import {
   rememberSkinProfile,
 } from "./skin-profile.svelte.ts";
 
+class SkinTile {
+  readonly id: string;
+  readonly name: string;
+  variant = $state<SkinVariant>("classic");
+  image = $state<string | null>();
+  #reading?: Promise<void>;
+
+  constructor(skin: SavedSkin) {
+    this.id = skin.id;
+    this.name = skin.name;
+    this.variant = skin.variant;
+  }
+
+  mount = () => {
+    void this.load();
+  };
+
+  load() {
+    this.#reading ??= api.skinImage(this.id).then(
+      (image) => {
+        this.image = image;
+      },
+      () => {
+        this.image = null;
+      },
+    );
+    return this.#reading;
+  }
+}
+
 export class Skins {
-  library = $state<SavedSkin[]>([]);
+  library = $state.raw<SkinTile[]>([]);
   selected = $state<string | null>(null);
   loading = $state(false);
   loaded = $state(false);
@@ -33,7 +63,8 @@ export class Skins {
     this.loading = true;
     this.loadError = "";
     try {
-      this.library = await api.savedSkins();
+      this.library = (await api.savedSkins()).map((skin) => new SkinTile(skin));
+      this.selected = null;
       this.loaded = true;
     } catch (error) {
       this.loadError = describeError(error);
@@ -49,18 +80,18 @@ export class Skins {
     if (!id) return;
     let active = true;
     untrack(() => refreshSkinProfile(id))
-      .then(() => {
+      .then(async () => {
         if (!active || this.account?.id !== id) return;
         const profile = this.profile;
         if (
           profile &&
           (this.account.name !== profile.name || this.account.skin !== (profile.skin?.url ?? null))
         ) {
-          return loadAccounts();
+          await loadAccounts();
         }
       })
       .catch((error) => {
-        if (active) this.profileError = describeError(error);
+        if (active && this.account?.id === id) this.profileError = describeError(error);
       });
     return () => {
       active = false;
@@ -68,25 +99,27 @@ export class Skins {
   }
 
   apply(id: string) {
-    return this.change(() => api.applySkin(id));
+    return this.change((account) => api.applySkin(account, id));
   }
 
-  reset() {
-    return this.change(() => api.resetSkin());
+  async reset(id: string) {
+    if (this.account?.id !== id) return t("errors.notSignedIn");
+    await this.change(api.resetSkin);
+    return this.actionError || undefined;
   }
 
   setCape(id: string) {
-    return this.change(() => api.setCape(id === "none" ? null : id));
+    return this.change((account) => api.setCape(account, id === "none" ? null : id));
   }
 
-  private async change(request: () => Promise<SkinProfile>) {
-    if (this.busy || this.writing) return;
+  private async change(request: (accountId: string) => Promise<SkinProfile>) {
     const id = this.account?.id;
+    if (!id || this.busy || this.writing) return;
     const selected = this.selected;
     this.busy = true;
     this.actionError = "";
     try {
-      const changed = await request();
+      const changed = await request(id);
       if (this.account?.id !== id || changed.id !== id) return;
       rememberSkinProfile(changed);
       if (this.selected === selected) this.selected = null;
@@ -112,29 +145,41 @@ export class Skins {
   }
 
   private remember(skin: SavedSkin) {
-    this.library = [skin, ...this.library.filter((item) => item.id !== skin.id)];
+    const tile = new SkinTile(skin);
+    this.library = [tile, ...this.library.filter((item) => item.id !== skin.id)];
+    return tile;
   }
 
-  add() {
-    return this.write(async () => {
+  async add() {
+    let imported = false;
+    await this.write(async () => {
       const path = await open({ filters: [{ name: t("skins.files"), extensions: ["png"] }] });
       if (!path) return;
       const added = await api.addSkin(path, "classic");
-      this.remember(added);
+      const tile = this.remember(added);
+      imported = true;
       this.selected = added.id;
-      const variant = await guessVariant(added.image);
+      await tile.load();
+      if (!tile.image) {
+        if (this.selected === tile.id) this.selected = null;
+        this.actionError = t("skins.textureError");
+        return;
+      }
+      const variant = await guessVariant(tile.image);
       await this.writeVariant(added.id, variant);
     });
+    return imported;
   }
 
   saveCurrent() {
     return this.write(async () => {
       const id = this.account?.id;
       const url = this.profile?.skin?.url;
+      if (!id || !url) return;
       this.saving = true;
       try {
-        this.remember(await api.saveCurrentSkin());
-        if (this.account?.id === id && url) this.savedUrl = url;
+        this.remember(await api.saveCurrentSkin(id, url));
+        if (this.account?.id === id && this.profile?.skin?.url === url) this.savedUrl = url;
       } finally {
         this.saving = false;
       }
@@ -158,12 +203,13 @@ export class Skins {
     }
   }
 
-  remove(id: string) {
-    return this.write(async () => {
-      await api.removeSkin(id);
+  async remove(id: string, keepFile = false) {
+    await this.write(async () => {
+      await api.removeSkin(id, keepFile);
       this.library = this.library.filter((item) => item.id !== id);
       if (this.selected === id) this.selected = null;
     });
+    return this.actionError || undefined;
   }
 }
 

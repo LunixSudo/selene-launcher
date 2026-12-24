@@ -13,7 +13,7 @@ mod version_change;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
 use crate::curseforge::{self, CurseForge};
 use crate::game::GameDirs;
@@ -43,7 +43,6 @@ pub struct Content<'a> {
 #[derive(Default)]
 pub struct ContentCache {
     labels: labels::Labels,
-    fingerprints: Mutex<HashMap<String, u32>>,
     preview: Mutex<Option<install::Previewed>>,
     optifine_page: tokio::sync::Mutex<Option<(std::time::Instant, String)>>,
 }
@@ -121,20 +120,64 @@ pub struct InstallResult {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ManualDownload {
-    title: String,
-    url: String,
+    pub(crate) title: String,
+    pub(crate) url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder: Option<String>,
 }
 
 impl ManualDownload {
-    /// A pack file with no link the launcher may follow, found by searching Modrinth for it.
+    pub(crate) fn curseforge(
+        project_id: u32,
+        file_id: Option<u32>,
+        info: Option<&curseforge::Mod>,
+    ) -> Self {
+        let folder = info
+            .and_then(|project| project.class_id)
+            .map(|class| curseforge::kind_of_class(class).folder().to_owned());
+        let mut title = info.map_or_else(
+            || format!("CurseForge #{project_id}"),
+            |project| project.name.clone(),
+        );
+        let page = info
+            .map(|project| project.links.website_url.trim_end_matches('/'))
+            .filter(|url| {
+                url.starts_with("https://www.curseforge.com/")
+                    || url.starts_with("https://curseforge.com/")
+            });
+        let url = match (page, file_id) {
+            (Some(site), Some(file)) => format!("{site}/files/{file}"),
+            (Some(site), None) => format!("{site}/files"),
+            (None, id) => {
+                if let Some(file) = id {
+                    title = format!("{title} · #{file}");
+                }
+                format!("https://www.curseforge.com/projects/{project_id}")
+            }
+        };
+        Self { title, url, folder }
+    }
+
     pub(crate) fn unlinked(path: &str) -> Self {
-        let name = path.rsplit('/').next().unwrap_or(path);
-        let query = name.split_once(".jar").map_or(name, |(stem, _)| stem);
-        let url = url::Url::parse_with_params("https://modrinth.com/mods", [("q", query)])
-            .map_or_else(|_| "https://modrinth.com/mods".to_owned(), String::from);
+        let (folder, name) = path
+            .rsplit_once('/')
+            .map_or((None, path), |(dir, name)| (Some(dir), name));
+        let page = match folder {
+            Some("shaderpacks") => "https://modrinth.com/shaders",
+            Some("resourcepacks") => "https://modrinth.com/resourcepacks",
+            Some("datapacks") => "https://modrinth.com/datapacks",
+            _ => "https://modrinth.com/mods",
+        };
+        let query = Path::new(name)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or(name);
+        let url = url::Url::parse_with_params(page, [("q", query)])
+            .map_or_else(|_| page.to_owned(), String::from);
         Self {
-            title: path.to_owned(),
+            title: name.to_owned(),
             url,
+            folder: folder.map(str::to_owned),
         }
     }
 }
@@ -203,7 +246,7 @@ pub struct VersionChange {
 
 impl Content<'_> {
     fn curseforge_api(&self) -> Result<&CurseForge> {
-        self.curseforge.ok_or(Error::NoCompatibleVersion)
+        self.curseforge.ok_or(Error::CurseForgeUnavailable)
     }
 
     /// Data packs live under a selected world. Other add-ons belong to the instance.
@@ -220,30 +263,6 @@ impl Content<'_> {
         Ok(game_dir)
     }
 
-    async fn curseforge_fingerprint(
-        &self,
-        game_dir: &Path,
-        kind: ContentKind,
-        file: &ModFile,
-    ) -> Result<u32> {
-        let cache = || {
-            self.cache
-                .fingerprints
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-        };
-        if let Some(&known) = cache().get(&file.sha1) {
-            return Ok(known);
-        }
-        let path = kind.dir(game_dir).join(&file.file_name);
-        let bytes = tokio::fs::read(&path)
-            .await
-            .map_err(|err| Error::io(path, err))?;
-        let fingerprint = curseforge::fingerprint(&bytes);
-        cache().insert(file.sha1.clone(), fingerprint);
-        Ok(fingerprint)
-    }
-
     /// CurseForge mod ids of the files it recognises, keyed by the file's SHA-1.
     async fn curseforge_matches(
         &self,
@@ -254,7 +273,7 @@ impl Content<'_> {
     ) -> Result<HashMap<String, u32>> {
         let mut by_fingerprint = HashMap::with_capacity(files.len());
         for file in files {
-            let fingerprint = self.curseforge_fingerprint(game_dir, kind, file).await?;
+            let fingerprint = curseforge.mod_fingerprint(game_dir, kind, file).await?;
             by_fingerprint.insert(fingerprint, file.sha1.clone());
         }
         let fingerprints: Vec<u32> = by_fingerprint.keys().copied().collect();

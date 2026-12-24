@@ -3,16 +3,23 @@ import {
   requestPermission,
   sendNotification,
 } from "@tauri-apps/plugin-notification";
+import { isCommandError } from "#lib/api.ts";
+import { describeError } from "#lib/errors.ts";
 import { settings } from "#lib/state/settings.svelte.ts";
-import { type Toast, toast } from "#lib/state/toasts.svelte.ts";
+import { type ToastMessage, toast } from "#lib/state/toasts.svelte.ts";
 
-/**
- * Tells the player something finished: in the corner of the launcher while it is in front,
- * otherwise as a Windows notification.
- */
-export async function notify(title: string, body: string, action?: Toast["action"]) {
+export async function withErrorToast(title: string, action: () => unknown) {
+  try {
+    await action();
+  } catch (error) {
+    if (isCommandError(error) && error.kind === "cancelled") return;
+    toast({ kind: "error", title, body: describeError(error) });
+  }
+}
+
+export async function notify(message: ToastMessage) {
   if (document.hasFocus()) {
-    toast({ title, body, action });
+    toast(message);
     return;
   }
   if (!settings.notifications) {
@@ -21,9 +28,9 @@ export async function notify(title: string, body: string, action?: Toast["action
   try {
     const allowed = (await isPermissionGranted()) || (await requestPermission()) === "granted";
     if (allowed) {
-      sendNotification({ title, body });
+      sendNotification({ title: message.title, body: message.body });
     }
   } catch {
-    // Notifications are a nicety; the launcher works the same without them.
+    // Windows may block notifications.
   }
 }

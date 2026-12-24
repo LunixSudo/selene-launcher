@@ -1,21 +1,20 @@
 <script lang="ts">
   import { coverOf, iconOf } from "#lib/appearance.ts";
   import ReportDialog from "#lib/components/ReportDialog.svelte";
+  import { instanceHref } from "#lib/history.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { preloadAccountViewer, sections } from "#lib/navigation.ts";
   import { library } from "#lib/state/instances.svelte.ts";
   import { settings } from "#lib/state/settings.svelte.ts";
   import { ui } from "#lib/state/ui.svelte.ts";
-  import { tooltip } from "#lib/tooltip.ts";
+  import { overflowTooltip, tooltip } from "#lib/tooltip.ts";
   import { page } from "$app/state";
 
   let reporting = $state(false);
 
   const open = $derived(settings.menuPinned || ui.menuOpen);
   const pinned = $derived(
-    settings.pinned
-      .map((id) => library.instances.find((instance) => instance.id === id))
-      .filter((instance) => instance !== undefined),
+    settings.pinned.map((id) => library.byId.get(id)).filter((instance) => instance !== undefined),
   );
 
   function isCurrent(href: string): boolean {
@@ -46,11 +45,10 @@
 <svelte:window {onkeydown} />
 
 {#if !settings.menuPinned}
-  <div class="scrim" class:shown={ui.menuOpen} aria-hidden="true" onclick={leave}></div>
+  <div class={["scrim", { shown: ui.menuOpen }]} aria-hidden="true" onclick={leave}></div>
   <button
     type="button"
-    class="handle"
-    class:open={ui.menuOpen}
+    class={["handle", { open: ui.menuOpen }]}
     aria-label={ui.menuOpen ? t("nav.close") : t("nav.open")}
     aria-expanded={ui.menuOpen}
     onclick={() => (ui.menuOpen = !ui.menuOpen)}
@@ -60,9 +58,7 @@
 {/if}
 
 <nav
-  class="drawer"
-  class:open
-  class:pinned={settings.menuPinned}
+  class={["drawer", { open, pinned: settings.menuPinned }]}
   aria-label={t("nav.title")}
   inert={!open}
 >
@@ -84,8 +80,7 @@
 
   {#each sections as section (section.href)}
     <a
-      class="nav"
-      class:on={isCurrent(section.href)}
+      class={["nav", { on: isCurrent(section.href) }]}
       href={section.href}
       aria-current={isCurrent(section.href) ? "page" : undefined}
       onpointerenter={section.href === "/skins" ? preloadAccountViewer : undefined}
@@ -105,9 +100,11 @@
     {#each pinned as instance (instance.id)}
       <a
         class="pin"
-        {@attach tooltip(instance.name)}
-        aria-current={page.url.pathname === `/instance/${instance.id}` ? "page" : undefined}
-        href={`/instance/${instance.id}`}
+        {@attach overflowTooltip(instance.name)}
+        aria-current={page.route.id === "/instance/[id]" && page.params.id === instance.id
+          ? "page"
+          : undefined}
+        href={instanceHref(instance.id)}
         onclick={leave}
       >
         <span class="mini" style:background={coverOf(instance.id, instance.cover)}>

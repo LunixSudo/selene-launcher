@@ -2,16 +2,17 @@
   import { coverOf } from "#lib/appearance.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { UI_ICONS } from "#lib/icons.ts";
-  import { library, play } from "#lib/state/instances.svelte.ts";
+  import { imageReady } from "#lib/list-motion.ts";
+  import { filesBusy, play } from "#lib/state/instances.svelte.ts";
   import { ServerListState } from "#lib/state/server-list.svelte.ts";
-  import { tooltip } from "#lib/tooltip.ts";
+  import { overflowTooltip, tooltip } from "#lib/tooltip.ts";
   import Dialog from "./Dialog.svelte";
+  import ListSurface from "./ListSurface.svelte";
 
   let { instanceId }: { instanceId: string } = $props();
 
   const id = $props.id();
-  const status = $derived(library.launches[instanceId]?.status);
-  const busy = $derived(status !== undefined && status !== "failed");
+  const busy = $derived(filesBusy(instanceId));
   const list = $derived(new ServerListState(instanceId, busy));
 
   $effect(() => list.connect());
@@ -23,8 +24,6 @@
     <button type="button" class="pill-button" onclick={() => list.load()}>
       {list.servers ? t("servers.reload") : t("account.retry")}
     </button>
-  {:else if !list.servers}
-    <p role="status">{t("instance.loadingMore")}</p>
   {/if}
   <button
     type="button"
@@ -36,67 +35,75 @@
   </button>
 </div>
 
-{#if list.servers?.length === 0}
-  <div class="empty-state">
-    <h3>{t("servers.empty")}</h3>
-    <p>{t("servers.emptyHint")}</p>
-  </div>
-{:else if list.servers}
-  <ul class="rows">
-    {#each list.servers as server, index (server)}
-      {@const description = `${id}-${index}`}
-      <li class="row-item">
-        <span class="row-icon" style:background={coverOf(server.address, null)} aria-hidden="true">
-          {#if server.icon}
-            <img
-              src="data:image/png;base64,{server.icon}"
-              alt=""
-              onerror={(event) => event.currentTarget.setAttribute("hidden", "")}
-            >
-          {/if}
-        </span>
-        <div class="row-info" id={description}>
-          <span class="row-title" {@attach tooltip(server.name)}>{server.name}</span>
-          <span class="row-meta" {@attach tooltip(server.address)}>{server.address}</span>
-        </div>
-        <button
-          type="button"
-          class="icon-button"
-          {@attach tooltip(t("servers.edit"))}
-          aria-label={t("servers.edit")}
-          aria-describedby={description}
-          disabled={!list.canChange}
-          onclick={() => list.show("edit", server)}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.edit} /></svg>
-        </button>
-        <button
-          type="button"
-          class="icon-button danger"
-          {@attach tooltip(t("servers.remove"))}
-          aria-label={t("servers.remove")}
-          aria-describedby={description}
-          disabled={!list.canChange}
-          onclick={() => list.show("remove", server)}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.delete} /></svg>
-        </button>
-        <button
-          type="button"
-          class="pill-button primary"
-          aria-describedby={description}
-          disabled={!list.canChange}
-          onclick={() => play(instanceId, server.address)}
-        >
-          {t("servers.join")}
-        </button>
-      </li>
-    {/each}
-  </ul>
-{/if}
+<ListSurface pending={!list.servers && !list.error}>
+  {#if list.servers?.length === 0}
+    <div class="empty-state">
+      <h3>{t("servers.empty")}</h3>
+      <p>{t("servers.emptyHint")}</p>
+    </div>
+  {:else if list.servers}
+    <ul class="rows reveal-rows">
+      {#each list.servers as server, index (server)}
+        {const description = $derived(`${id}-${index}`)}
+        <li class="row-item">
+          <span
+            class="row-icon"
+            style:background={coverOf(server.address, null)}
+            aria-hidden="true"
+          >
+            {#if server.icon}
+              <img
+                class="fade-image"
+                src="data:image/png;base64,{server.icon}"
+                onload={imageReady}
+                alt=""
+                onerror={(event) => event.currentTarget.setAttribute("hidden", "")}
+              >
+            {/if}
+          </span>
+          <div class="row-info" id={description}>
+            <span class="row-title" {@attach overflowTooltip(server.name)}>{server.name}</span>
+            <span class="row-meta" {@attach overflowTooltip(server.address)}>{server.address}</span>
+          </div>
+          <button
+            type="button"
+            class="icon-button"
+            {@attach tooltip(t("servers.edit"))}
+            aria-label={t("servers.edit")}
+            aria-describedby={description}
+            disabled={!list.canChange}
+            onclick={() => list.show("edit", server)}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.edit} /></svg>
+          </button>
+          <button
+            type="button"
+            class="icon-button danger"
+            {@attach tooltip(t("servers.remove"))}
+            aria-label={t("servers.remove")}
+            aria-describedby={description}
+            disabled={!list.canChange}
+            onclick={() => list.show("remove", server)}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.delete} /></svg>
+          </button>
+          <button
+            type="button"
+            class="pill-button primary"
+            aria-describedby={description}
+            disabled={!list.canChange}
+            onclick={() => play(instanceId, server.address)}
+          >
+            {t("servers.join")}
+          </button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+</ListSurface>
 
 {#key list}
-  {@const removing = list.action === "remove"}
+  {const removing = $derived(list.action === "remove")}
   <Dialog
     bind:open={list.open}
     title={list.action === "remove"

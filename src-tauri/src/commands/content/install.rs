@@ -37,6 +37,7 @@ pub async fn install_content(
         world,
         items,
     };
+    let _edit = launcher.begin_edit(&request.instance_id).await?;
     let task = ContentTask::start(&app, &request.instance_id, Stage::Installing);
     Ok(launcher
         .content()

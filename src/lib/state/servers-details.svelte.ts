@@ -1,19 +1,25 @@
-import { tick } from "svelte";
 import type { CatalogHit } from "#lib/api.ts";
 import { serverError } from "#lib/i18n/local-servers.ts";
-import { type Addon, type AddonMatch, type Engine, local, type Phase } from "#lib/local-servers.ts";
-import { commandSuggestions } from "#lib/server-console.ts";
+import {
+  type Addon,
+  type AddonMatch,
+  type DeclaredCommand,
+  type Engine,
+  local,
+  supportsPlugins,
+} from "#lib/local-servers.ts";
+import { CommandHistory, commandText } from "#lib/server-console.ts";
 import { projectKey } from "./catalog-search.svelte.ts";
 import { ServerCatalog } from "./server-catalog.svelte.ts";
+import { ServerOutput } from "./server-output.svelte.ts";
 
 type ServerTab = "console" | "addons" | "catalog" | "worlds" | "files" | "pack";
 
 export class ServerDetails {
-  phase = $state<Phase>("stopped");
-  running = $derived(this.phase !== "stopped" && this.phase !== "failed");
-  lines = $state.raw<string[]>([]);
-  output = $state<HTMLTextAreaElement>();
+  readonly output = new ServerOutput();
+  running = $derived(this.output.running);
   command = $state("");
+  readonly history = new CommandHistory();
   project = $state("");
   addons = $state.raw<Addon[]>([]);
   private activeTab = $state<ServerTab>("console");
@@ -64,16 +70,14 @@ export class ServerDetails {
   removing = $state.raw<Addon>();
   removeOpen = $state(false);
   readonly catalog = new ServerCatalog();
-  busy = $state(false);
-  error = $state("");
+  private acting = $state(false);
+  private actionError = $state("");
+  busy = $derived.by(() => this.acting || (!!this.id && !this.output.phase));
+  error = $derived(this.actionError || this.output.error);
 
   private disposed = false;
-  private cursor = 0;
-  private consoleRequest = 0;
   private addonRequest = 0;
-  private pollTimer?: ReturnType<typeof setTimeout>;
-  private suggestions: string[] = [];
-  private previousCompletion = "";
+  private commands?: Promise<DeclaredCommand[] | undefined>;
 
   constructor(
     private readonly id?: string,
@@ -87,14 +91,25 @@ export class ServerDetails {
 
   set tab(tab: ServerTab) {
     this.activeTab = tab;
+    this.output.show(tab === "console");
     // The catalog owns its search and scroll position until we leave this server.
     if (tab === "catalog") this.catalog.opened = true;
+  }
+
+  capture() {
+    return { id: this.id, tab: this.tab, catalog: this.catalog.capture() };
+  }
+
+  restore(view: ReturnType<ServerDetails["capture"]>) {
+    if (!this.id || view.id !== this.id) return;
+    this.catalog.restore(view.catalog);
+    this.tab = view.tab;
   }
 
   async load() {
     if (!this.id || this.disposed) return;
     await Promise.all([
-      this.refresh(this.id),
+      this.output.connect(this.id),
       this.engine === "vanilla" ? undefined : this.loadAddons(this.id),
     ]);
   }
@@ -102,32 +117,7 @@ export class ServerDetails {
   dispose() {
     this.disposed = true;
     clearTimeout(this.copyTimer);
-    clearTimeout(this.pollTimer);
-  }
-
-  private async refresh(id: string) {
-    clearTimeout(this.pollTimer);
-    // A poll and a command refresh can start at the same cursor.
-    const request = ++this.consoleRequest;
-    try {
-      const result = await local.console(id, this.cursor);
-      if (this.disposed || request !== this.consoleRequest) return;
-      this.cursor = result.end;
-      this.phase = result.phase;
-      if (result.lines.length) {
-        const output = this.output;
-        const pinned = !output || output.scrollHeight - output.scrollTop - output.clientHeight < 24;
-        this.lines = [...this.lines, ...result.lines].slice(-500);
-        if (pinned) {
-          await tick();
-          if (this.disposed || request !== this.consoleRequest) return;
-          if (this.output) this.output.scrollTop = this.output.scrollHeight;
-        }
-      }
-      if (this.running) this.pollTimer = setTimeout(() => void this.refresh(id), 1000);
-    } catch (err) {
-      if (!this.disposed && request === this.consoleRequest) this.error = serverError(err);
-    }
+    this.output.dispose();
   }
 
   private async loadAddons(id: string) {
@@ -145,7 +135,9 @@ export class ServerDetails {
       }
       const active = new Set(items.map((item) => item.sha1));
       this.addons = items;
-      this.matches = this.matches.filter((m) => active.has(m.sha1));
+      this.matches = this.matches
+        .filter((m) => active.has(m.sha1))
+        .map((m) => (m.update ? { ...m, update: null } : m));
       if (items.length) void this.identify(id, items, request);
     } catch (err) {
       if (!this.disposed && request === this.addonRequest) this.listError = serverError(err);
@@ -161,9 +153,7 @@ export class ServerDetails {
       if (this.disposed || request !== this.addonRequest) return;
       // The exact JAR returned by an install stays manageable even if a catalog is offline.
       const current = new Set(report.matches.map((m) => `${m.source}:${m.sha1}`));
-      const retained = this.matches
-        .filter((m) => !current.has(`${m.source}:${m.sha1}`))
-        .map((m) => ({ ...m, update: null }));
+      const retained = this.matches.filter((m) => !current.has(`${m.source}:${m.sha1}`));
       this.matches = [...report.matches, ...retained];
       if (report.failed.length)
         this.checkError = report.failed
@@ -177,7 +167,7 @@ export class ServerDetails {
   }
 
   refreshAddons() {
-    if (!this.id || this.disposed || this.engine === "vanilla") return;
+    if (!this.id || this.disposed || this.busy || this.engine === "vanilla") return;
     return this.loadAddons(this.id);
   }
 
@@ -197,13 +187,13 @@ export class ServerDetails {
   }
 
   updateAddons(files: Addon[]) {
+    const matches = this.byHash;
     if (
       this.checking ||
       !files.length ||
-      !files.every((file) => this.canChange(file) && file.enabled)
+      !files.every((file) => this.canChange(file) && file.enabled && matches.get(file.sha1)?.update)
     )
       return;
-    const matches = this.byHash;
     return this.act(async (id) => {
       try {
         for (const file of files) {
@@ -238,7 +228,7 @@ export class ServerDetails {
         this.copied = false;
       }, 1600);
     } catch (err) {
-      this.error = serverError(err);
+      if (!this.disposed) this.actionError = serverError(err);
     }
   }
 
@@ -247,37 +237,54 @@ export class ServerDetails {
     applied?: (id: string) => void | Promise<void>,
   ) {
     if (!this.id || this.busy || this.disposed) return;
-    this.busy = true;
-    this.error = "";
+    this.acting = true;
+    this.actionError = "";
     try {
       await action(this.id);
       if (this.disposed) return;
-      await Promise.all([applied?.(this.id), this.refresh(this.id)]);
+      await Promise.all([applied?.(this.id), this.output.refresh()]);
     } catch (err) {
-      if (!this.disposed) this.error = serverError(err);
+      if (!this.disposed) this.actionError = serverError(err);
     } finally {
-      if (!this.disposed) this.busy = false;
+      if (!this.disposed) this.acting = false;
     }
   }
 
-  start() {
-    return this.act(local.start, () => {
-      this.cursor = 0;
-      this.lines = [];
+  declaredCommands() {
+    if (!this.id || !this.engine || !supportsPlugins(this.engine) || !this.running) return;
+    if (this.commands) return this.commands;
+    const request = local.commands(this.id).catch(() => {
+      if (this.commands === request) this.commands = undefined;
+      return undefined;
     });
+    this.commands = request;
+    return request;
+  }
+
+  commandResources() {
+    if (!this.id || this.output.phase !== "running") return;
+    return local.resources(this.id);
+  }
+
+  start() {
+    if (this.running) return;
+    this.commands = undefined;
+    return this.act(local.start, () => this.output.started());
   }
 
   stop() {
+    if (!this.running || this.output.phase === "stopping") return;
     return this.act((id) => local.command(id, "stop"));
   }
 
   sendCommand() {
     const input = this.command;
-    const text = input.trim().replace(/^\//, "");
-    if (!text || !this.running || this.phase === "stopping") return;
+    const text = commandText(input);
+    if (!text || !this.running || this.output.phase === "stopping") return;
     return this.act(
       (id) => local.command(id, text),
       () => {
+        this.history.remember(input);
         if (this.command === input) this.command = "";
       },
     );
@@ -341,21 +348,7 @@ export class ServerDetails {
     try {
       await local.folder(id);
     } catch (err) {
-      if (!this.disposed) this.error = serverError(err);
-    }
-  }
-
-  complete(event: KeyboardEvent) {
-    if (event.key !== "Tab" || event.shiftKey) return;
-    if (this.command !== this.previousCompletion) {
-      this.suggestions = commandSuggestions(this.command, this.lines);
-    }
-    const next = this.suggestions.shift();
-    if (next) {
-      event.preventDefault();
-      this.command = this.previousCompletion = next;
-    } else {
-      this.previousCompletion = "";
+      if (!this.disposed) this.actionError = serverError(err);
     }
   }
 }

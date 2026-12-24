@@ -5,6 +5,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { SvelteSet } from "svelte/reactivity";
 import { editorContents, editorDocument } from "#lib/editor-document.ts";
 import { type MessageKey, t } from "#lib/i18n/index.svelte.ts";
+import { serverError, serverText } from "#lib/i18n/local-servers.ts";
 import { local, type ServerBackup } from "#lib/local-servers.ts";
 import type { EditorTab } from "#lib/server-code-editor.ts";
 import {
@@ -12,7 +13,6 @@ import {
   editorUrl,
   parentFolder,
   readServerText,
-  serverFileError,
   validateNewServerFile,
   writeServerText,
 } from "#lib/server-files.ts";
@@ -23,6 +23,7 @@ import { FilePicker } from "./editor-picker.svelte.ts";
 import { rememberServer } from "./server-library.svelte.ts";
 
 export interface WorkspaceOptions {
+  version?: string;
   id: string;
   running: boolean;
   worlds?: boolean;
@@ -33,7 +34,7 @@ export interface WorkspaceOptions {
 }
 
 interface Confirmation {
-  label: MessageKey;
+  label: string;
   message: string;
   action: () => Promise<void>;
 }
@@ -72,9 +73,8 @@ export class ServerWorkspace {
   pending = $state.raw<Confirmation | null>(null);
   copies = $state.raw<ServerBackup[]>([]);
   readingCopies = $state(false);
+  copying = $state(false);
   copyError = $state("");
-  restoring = $state.raw<ServerBackup>();
-  restoreOpen = $state(false);
   private copiesRequest = 0;
 
   constructor(private readonly options: () => WorkspaceOptions) {
@@ -93,6 +93,7 @@ export class ServerWorkspace {
     this.alive = true;
     const native = getCurrentWindow();
     const acquire = () => {
+      if (this.options().worlds) return;
       if (first) {
         first = false;
         const path = this.session.selected || initialPath || [...this.drafts.keys()].at(-1);
@@ -118,7 +119,7 @@ export class ServerWorkspace {
           }
         })
         .catch((err) => {
-          if (this.alive) this.error = serverFileError(err);
+          if (this.alive) this.error = serverError(err);
         });
     };
     const requests = detached
@@ -128,7 +129,7 @@ export class ServerWorkspace {
             return stop;
           })
           .catch((err) => {
-            this.error = serverFileError(err);
+            this.error = serverError(err);
           })
       : null;
     const closing = detached
@@ -139,11 +140,11 @@ export class ServerWorkspace {
               await this.session.finish();
               await native.destroy();
             } catch (err) {
-              this.error = serverFileError(err);
+              this.error = serverError(err);
             }
           })
           .catch((err) => {
-            this.error = serverFileError(err);
+            this.error = serverError(err);
           })
       : null;
     return () => {
@@ -155,8 +156,10 @@ export class ServerWorkspace {
     };
   }
 
-  confirm(action: () => Promise<void>) {
-    return this.session.track(this.perform(action));
+  async confirm(action: () => Promise<void>) {
+    if (!this.alive || !this.confirming || this.pending?.action !== action) return;
+    await this.session.track(this.perform(action));
+    return this.error;
   }
 
   private async perform(action: () => Promise<void>) {
@@ -167,7 +170,7 @@ export class ServerWorkspace {
     try {
       await action();
     } catch (err) {
-      this.error = serverFileError(err);
+      this.error = serverError(err);
     } finally {
       this.busy = false;
     }
@@ -256,8 +259,8 @@ export class ServerWorkspace {
       event.preventDefault();
       if (this.busy) return;
       const step = event.shiftKey || code === "PageUp" ? -1 : 1;
-      const index = (tabs.indexOf(selected) + step + tabs.length) % tabs.length;
-      void this.openFile(tabs[index]);
+      const path = tabs.at((tabs.indexOf(selected) + step) % tabs.length);
+      if (path) void this.openFile(path);
     }
   };
 
@@ -290,7 +293,7 @@ export class ServerWorkspace {
     } catch (err) {
       if (request === this.requestNumber && this.alive) {
         this.disk = null;
-        this.error = serverFileError(err);
+        this.error = serverError(err);
       }
     } finally {
       if (request === this.requestNumber) this.loadingFile = false;
@@ -301,19 +304,22 @@ export class ServerWorkspace {
     const { id, detached } = this.options();
     try {
       await this.session.finish();
+      if (!this.alive) return;
       if (windowed && !detached) await invoke("open_server_editor", { id, path });
       else if (!this.options().expanded) await goto(editorUrl(id, path));
     } catch (err) {
-      this.error = serverFileError(err);
+      this.error = serverError(err);
     }
   }
 
   private async forgetDraft(draft: FileBuffer) {
+    if (this.readOnly || this.drafts.get(draft.path) !== draft) return false;
     this.session.update(draft.path, null);
     try {
       await this.session.flush();
+      return !this.drafts.has(draft.path);
     } catch (error) {
-      this.session.update(draft.path, draft);
+      if (!this.drafts.has(draft.path)) this.session.update(draft.path, draft);
       throw error;
     }
   }
@@ -340,10 +346,8 @@ export class ServerWorkspace {
     const draft = this.drafts.get(path);
     if (!draft) return void this.removeTab(path);
     if (this.readOnly) return;
-    this.ask("workbench.discard", t("workbench.discardAsk", { path }), async () => {
-      if (this.readOnly || this.drafts.get(path) !== draft) return;
-      await this.forgetDraft(draft);
-      await this.removeTab(path);
+    this.ask(t("workbench.discard"), t("workbench.discardAsk", { path }), async () => {
+      if (await this.forgetDraft(draft)) await this.removeTab(path);
     });
   }
 
@@ -402,7 +406,7 @@ export class ServerWorkspace {
     try {
       await validateNewServerFile(this.session.id, path);
     } catch (error) {
-      this.nameError = serverFileError(error);
+      this.nameError = serverError(error);
       return;
     } finally {
       this.validating = false;
@@ -426,7 +430,8 @@ export class ServerWorkspace {
     this.error = "";
   }
 
-  private ask(label: MessageKey, message: string, action: () => Promise<void>) {
+  private ask(label: string, message: string, action: () => Promise<void>) {
+    this.error = "";
     this.pending = { label, message, action };
     this.confirming = true;
   }
@@ -434,16 +439,20 @@ export class ServerWorkspace {
   discard() {
     const current = this.file;
     if (!current) return;
-    this.ask("workbench.discard", t("workbench.discardAsk", { path: current.path }), async () => {
-      // При конфликте сначала читаем версию с диска, чтобы при ошибке не потерять черновик.
-      this.writable();
-      if (this.drafts.get(current.path) !== current) return;
-      const loaded = current.original === null ? null : await this.read(current.path);
-      await this.forgetDraft(current);
-      if (!loaded) await this.removeTab(current.path);
-      else if (this.disk?.path === current.path) this.disk = loaded;
-      this.revision++;
-    });
+    this.ask(
+      t("workbench.discard"),
+      t("workbench.discardAsk", { path: current.path }),
+      async () => {
+        // Keep the draft until its replacement has been read successfully.
+        this.writable();
+        if (this.drafts.get(current.path) !== current) return;
+        const loaded = current.original === null ? null : await this.read(current.path);
+        if (!(await this.forgetDraft(current))) return;
+        if (!loaded) await this.removeTab(current.path);
+        else if (this.disk?.path === current.path) this.disk = loaded;
+        this.revision++;
+      },
+    );
   }
 
   private refreshAfterArchive() {
@@ -463,17 +472,38 @@ export class ServerWorkspace {
       const copies = await local.backups(this.session.id);
       if (request === this.copiesRequest) this.copies = copies;
     } catch (error) {
-      if (request === this.copiesRequest) this.copyError = serverFileError(error);
+      if (request === this.copiesRequest) this.copyError = serverError(error);
     } finally {
       if (request === this.copiesRequest) this.readingCopies = false;
     }
   }
 
+  async createCopy() {
+    if (this.busy || this.readOnly || this.readingCopies) return;
+    this.copying = true;
+    try {
+      await this.session.track(
+        this.perform(async () => {
+          await local.createBackup(this.session.id);
+          await this.loadCopies();
+          this.status = "workbench.backupCreated";
+        }),
+      );
+    } finally {
+      this.copying = false;
+    }
+  }
+
+  private hasCopy(copy: ServerBackup) {
+    return (
+      copy.engine !== null && !this.readingCopies && !this.copyError && this.copies.includes(copy)
+    );
+  }
+
   askDeleteCopy(copy: ServerBackup, name: string) {
-    if (this.busy || this.readOnly || this.readingCopies || !this.copies.includes(copy)) return;
-    this.ask("workbench.deleteBackup", t("workbench.trashBackup", { name }), async () => {
-      if (!this.alive || !this.confirming || this.readingCopies || !this.copies.includes(copy))
-        return;
+    if (this.busy || this.readOnly || !this.hasCopy(copy)) return;
+    this.ask(t("workbench.deleteBackup"), t("workbench.trashBackup", { name }), async () => {
+      if (!this.hasCopy(copy)) return;
       this.writable();
       await local.deleteBackup(this.session.id, copy.id);
       this.copiesRequest++;
@@ -482,15 +512,10 @@ export class ServerWorkspace {
     });
   }
 
-  selectCopy(copy: ServerBackup) {
-    this.restoring = copy;
-    this.restoreOpen = true;
-  }
-
-  async restoreCopy() {
-    const copy = this.restoring;
-    if (!copy || !this.restoreOpen || !this.copies.includes(copy)) return;
-    await this.confirm(async () => {
+  askRestoreCopy(copy: ServerBackup, name: string) {
+    if (this.busy || this.readOnly || !this.hasCopy(copy)) return;
+    this.ask(serverText("restoreCopy"), `${name}. ${serverText("restoreAsk")}`, async () => {
+      if (!this.hasCopy(copy)) return;
       this.writable();
       const restored = await local.restore(this.session.id, copy.id);
       rememberServer(restored);
@@ -516,7 +541,7 @@ export class ServerWorkspace {
       const label = world ? "workbench.restore" : "workbench.importZip";
       const archive = path.split(/[\\/]/).at(-1) ?? path;
       const message = t(world ? "workbench.restoreAsk" : "workbench.importAsk", { archive });
-      this.ask(label, message, async () => {
+      this.ask(t(label), message, async () => {
         this.writable();
         if (world) await invoke("server_reset_world", { id: this.session.id, template: path });
         else await invoke("server_import_zip", { id: this.session.id, path });
@@ -527,7 +552,7 @@ export class ServerWorkspace {
   }
 
   resetWorld() {
-    this.ask("workbench.reset", t("workbench.resetAsk"), async () => {
+    this.ask(t("workbench.reset"), t("workbench.resetAsk"), async () => {
       this.writable();
       await invoke("server_reset_world", { id: this.session.id, template: null });
       this.refreshAfterArchive();

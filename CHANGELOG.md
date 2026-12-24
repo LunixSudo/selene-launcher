@@ -18,12 +18,42 @@ All notable changes to this project are documented here. The format follows
 - Mod updates, by hand or right before the game starts, and picking any older version.
 - Warnings in the mod list when a mod needs another one or conflicts with one.
 - Changing an instance's game version, with a check of which mods have a matching build.
-- Modpack import and export (`.mrpack` and CurseForge `.zip`).
-- A modpack catalog from Modrinth and CurseForge: search, sorting and installing the newest
-  version of a pack as a new instance in one click.
-- Worlds, servers and screenshots tabs; renaming worlds; joining a server straight from the
-  launcher.
-- Game console, crash analysis, play time and a button that stops a hung game.
+- Drop several `.mrpack` or CurseForge `.zip` files on the window, or pick them together.
+  The import queue shows progress and keeps the remaining manual downloads with each pack.
+- Search, sort and filter packs from Modrinth and CurseForge by game version. Choose the
+  pack version to install as a new instance.
+- Rename worlds, back them up and restore them to separate folders. Join a saved server
+  or open a world directly from Play on game versions that support Quick Play.
+- Local Vanilla, Fabric, Quilt, Forge, NeoForge, Paper and Purpur servers. Manage add-ons,
+  change the server software, edit files in a separate window and create or restore backups.
+- Tab completion in the server console and `.mcfunction` files follows the installed
+  Minecraft version through nested commands, selectors and item components. Argument
+  hints leave the input untouched. The console keeps a separate history for each server.
+- Tab follows particle arguments, common item and entity tags, filtered NBT paths and
+  selectors inside messages. The function editor understands line continuations and
+  macro parameters. Calls to known local functions can suggest their argument names.
+- Color suggestions show swatches for chat text, team colors and dyes. Completing a
+  quoted value in the middle of a command preserves the surrounding fields.
+- Suggestions include saved world names such as teams, objectives and functions, plus
+  online players and declared plugin commands in the console. The file editor suggests
+  server settings, plugin and mod metadata, data pack keys and code snippets.
+- On Paper and Purpur 1.21.4 and later, command suggestions include Paper subcommands
+  and plugin arguments after `execute run`, `return run` and `help`.
+- The console can learn command forms from help you request during a server session.
+  An optional Paper 1.21.4 plugin lets you ask installed plugins for suggestions
+  with Ctrl+Shift+Space. The first request asks for permission.
+- Undo and redo for console input, including completions. The function editor pairs
+  brackets and treats a completed argument with braces as a single edit.
+- Version-specific suggestions for data pack tags, recipes and advancement criteria.
+  Recipes use symbols from the pattern and item predicates follow the selected game version.
+- The server editor completes loot tables, villager trades, predicates, item modifiers
+  and number providers. It follows the server version, including the field changes in
+  26.3, and suggests pack formats in `pack.mcmeta`.
+- Browse screenshots with the arrow keys, zoom to actual size and copy the image.
+- Filter the game console by text, warning or error. Jump to the latest messages, stop a
+  hung game and get help after a crash.
+- Ctrl+F searches installed add-ons and larger skin libraries. Turn the 3D preview with
+  the keyboard.
 - Search, sorting and groups on the home screen; copying an instance.
 - Desktop shortcuts that start an instance.
 - Skins page with a 3D preview, a skin library and cape selection; the player's head in the
@@ -50,8 +80,11 @@ All notable changes to this project are documented here. The format follows
 - Discord status "Playing Selene Launcher".
 - Launcher updates from GitHub Releases, checked against the SHA-256 digest GitHub publishes.
 - Windows notifications, download speed and parallelism limits, custom Java path.
-- Portable mode: a `portable.txt` next to the executable keeps all data beside it.
-- Russian and English interface; light, dark, Mica and glass styles.
+- A `portable.txt` beside the executable gives each portable copy its own data folder,
+  webview profile and window. Refresh tokens stay in the system credential store. Save
+  any open editor drafts and export settings before switching from an older shared profile.
+  Sign out before moving a portable folder and sign back in at its new location.
+- Light, dark, Mica and glass styles.
 - Privacy policy in English and Russian, shown in the installer in the system language and
   linked from the settings. After an update that changes it, the launcher asks to accept it
   again.
@@ -77,21 +110,32 @@ All notable changes to this project are documented here. The format follows
 - Required dependencies of another kind are installed too, for example a mod that a resource
   pack or shader needs goes into `mods`.
 - A "Show beta builds" switch under the mod loader build list; betas are hidden by default.
-- When Mojang, Fabric or Forge cannot be reached, downloads move on to the official mirrors
-  those projects list. Forge and NeoForge libraries are fetched this way before their
-  installer runs.
-- When the official hosts and their mirrors all fail, downloads and version lists come from
-  the public mirror BMCLAPI. Files are still checked against the checksums of the
-  official index, and a host that failed is skipped for five minutes so a blocked one does not
-  cost a timeout per file. A loader file whose checksum cannot be had from anywhere is taken
-  unchecked instead of failing, and checked on a later start. The privacy policy lists BMCLAPI
-  and its download nodes.
+- A slow download can start a backup request after 650 ms. Selene checks the
+  first 32 KiB of a large transfer for progress before choosing a source.
+  It can switch sources after a stalled response or a failed integrity check.
+  Large downloads keep their progress through brief pauses once the first MiB
+  has arrived.
+  A partial file stays separate until the replacement passes verification. Progress
+  counts each byte position once, even when a mirror starts over.
+- If the Maven index stalls, Selene can get the list of compatible loaders from
+  Quilt Meta while the first request is still in progress.
+- Quilt now requests the version record first to get library checksums. Selene
+  downloads verified Quilt libraries for both clients and servers. Forge and NeoForge
+  can reuse libraries that Selene fetched before running their installers.
+  Server downloads show separate stages for the installer, libraries and installation.
+- Paper starts with the latest build record. If it is unavailable or experimental,
+  Selene uses the full index to find the newest stable server.
+- Purpur can download a specific build from Polars or ReviveNode if Selene has
+  an independent SHA-256 for it. Copies must also match Purpur's published MD5.
+- The version lists and files Selene requests from alternative sources are listed
+  in the privacy policy.
 - The mod catalog and mod downloads fall back to MCIM, a public copy of Modrinth and
   CurseForge, when those sites cannot be reached. Mod files keep the catalog checksums, and the
   CurseForge key is never sent to the copy.
 - When Mojang's Java cannot be downloaded, the launcher installs Eclipse Temurin of the same
   version from Adoptium (or its TUNA mirror), then Azul Zulu, each checked against its
-  vendor's SHA-256, and only then tries Mojang's Java on BMCLAPI.
+  vendor's SHA-256, and only then tries Mojang's Java on BMCLAPI. A stalled start
+  gets one short retry before automatic selection moves to the next provider.
 - Importing a modpack, installing from the catalog and updating add-ons show their progress
   on the instance card and the instance page, file by file. Several instances download side by
   side; only background work like fetching Java ahead of time waits for them.
@@ -133,15 +177,12 @@ All notable changes to this project are documented here. The format follows
   notice offers the newer pack version, unchecked by default.
 - The modpack catalog filters by game version, and catalogs load the next page before the
   end of the list.
-- "Report a problem" in the settings: describe what went wrong and GitHub opens with a filled-in
-  bug report, the launcher version and system, and the end of the launcher log. The whole log
-  is saved with the Windows user name hidden, its folder opens, and the file only needs to be
-  dropped into the report. A button opens the log folder too.
-- The launcher log records much more: the system at startup with the processor, cores,
-  graphics cards and their drivers, memory sticks, motherboard and free disk space (no serial
-  numbers), game starts with their Java arguments and exits, every
-  error shown, interface errors, crashes of the launcher itself, failed download sources, and
-  the game's last lines when it crashes.
+- Review the description, system details and an optional log excerpt before opening
+  a GitHub issue. Logs are off by default. If you include the excerpt, Selene saves a
+  filtered copy of the full log for you to attach separately.
+- The launcher log records hardware details, game starts and exits, download failures,
+  interface errors and crash diagnostics. It records the number of custom JVM arguments
+  and filters common credentials and home directory paths.
 - An "Install OptiFine" button for Forge instances opens the official OptiFine site in a
   launcher window, and the jar downloaded there goes straight into the instance's mods.
   The button shows only for game versions OptiFine has a build for, and warns when
@@ -170,7 +211,32 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- Moved the interface to SvelteKit 3, which also clears its security warnings.
+- Instance groups fold in place in both the grid and the list. Resizing the window or
+  switching layouts during a fold keeps the next group in position.
+- Pages and tabs slide into view, including when leaving the server catalog.
+  The file tree, search and replace, version notes and server forms expand in place.
+  All of these transitions respect reduced motion.
+- Returning to an instance's catalog restores the query, categories and sort order.
+  Selene checks the files on disk again and drops categories the provider has retired.
+- Catalog results, installed add-ons, worlds, saved servers and screenshots fade in
+  once the placeholders disappear. Fast loads skip the placeholders. Empty folders
+  follow the same transition. Disabling motion shows the results immediately.
+- The screenshot viewer keeps the selected image and zoom level when the game
+  closes and new files arrive.
+- Windows builds with `local-preview` use the local CurseForge credential at startup
+  even when a key is present in the build environment.
+- Screenshots and add-on icons fade in when the image is ready. Loading an empty
+  folder no longer flashes a scrollbar or moves the text sideways.
+- Lights now shows fireflies over a lake under a crescent moon. Rays and Liquid
+  Glass also have new artwork. Live backgrounds have matching
+  previews and still frames in both themes. Mirroring a scene keeps its animation
+  in sync, and the library header stays readable over bright areas.
+- The skin preview keeps the player in view during flight and blends between poses.
+  Cape slots keep their place while the profile loads. Each texture fades in once ready.
+- The launcher now builds with pnpm 12.30.1, Svelte 5.62 and TypeScript 7.1. Svelte components
+  use declaration tags and conditional class attributes. Updated Rust dependencies include
+  Tokio 1.55 and zip 9.10.
+- Moved the interface to SvelteKit 3.
 - A new look: a deep violet night theme and a soft lavender day theme, rounder panels and
   pill buttons, springier switches and presses. The Modern and Bold fonts are gone; Rounded,
   Pixel and System remain, and a removed choice falls back to Rounded.
@@ -189,16 +255,17 @@ All notable changes to this project are documented here. The format follows
   a link to xbox.com, minecraft.net or Microsoft family settings where that helps.
 - Pressing Play without an account, or with a sign-in that ran out, opens the sign-in and
   starts the game once it is done.
-- The launcher keeps a small log in `logs/launcher.log` in its data folder: which sources
-  answered, which failed and why. It holds no tokens or keys.
-
-- Starting an installed game no longer hashes every asset and library again: files that are
-  in place with the right size are trusted, since they were checked when downloaded.
+- Large libraries, screenshot galleries and skin collections load items near the visible
+  area. Returning to the library restores the search and scroll position.
+- Modern versions normally reuse game files of the expected size. Legacy game resources
+  that used to share hard links with the cache now have independent copies. Selene checks
+  managed virtual assets and preserves custom files inside the instance.
 - The version list, version files, loader profiles and the Java list are kept on disk, so a
   slow or unavailable Mojang server does not hold up starting an installed game.
 - Loader profiles are saved with their library hashes, which spares a dozen requests per launch.
 - The add-ons list hashes files in parallel and remembers hashes of files that did not change.
-- The game console receives output in batches instead of one message per line.
+- Game and server consoles request new lines in batches and keep your place while you
+  read earlier messages.
 - Mods that CurseForge does not allow to download are looked up in one request.
 - The installer puts the program into `%LOCALAPPDATA%\SeleneLauncher`, without a space.
 - The privacy policy mentions that catalog pages load images from the sites their authors
@@ -209,7 +276,6 @@ All notable changes to this project are documented here. The format follows
 - The solid style is the default, so the launcher stays light on slower PCs.
 - The solid style turns blur off completely, and the launcher follows the Windows setting that
   turns animations off.
-- The game console stays light with thousands of lines.
 - Instance cards say "Vanilla" instead of "None" for a game without a loader, and play time
   drops "0 min" from whole hours.
 - The glass and Mica previews in the settings look like a Windows wallpaper instead of a
@@ -222,8 +288,8 @@ All notable changes to this project are documented here. The format follows
 - Live backgrounds draw at most 30 frames a second, fewer when the PC falls behind, and every
   endless animation stops while the launcher window is in the background.
 - "Prettier" now picks Mica and the northern lights.
-- Worlds are no longer started from the launcher, which was unreliable across game versions;
-  joining a server straight from the launcher stays.
+- The world picker beside Play follows renames and falls back to the main menu if you
+  delete the selected world. The data pack destination is a separate choice.
 - An imported modpack shows up in the list right away, while its files download.
 - Fabric and Quilt say when they have no build for an old game version instead of reporting
   a connection error.
@@ -262,6 +328,42 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Dragging across a dialog no longer selects its labels or button text.
+- The server editor keeps the end of long paths visible. Detaching a file while a
+  completion is pending no longer interrupts editing.
+
+- A delayed save cannot apply an old card, memory setting or Java path to a new instance
+  in the same folder. Refreshing the library during creation no longer duplicates cards.
+- On Windows, long game paths and semicolons in the launcher folder no longer break
+  the classpath passed to Java.
+- Ctrl+F brings the catalog search box back into view after scrolling through results.
+  If the browser fails to open a link, the address is available to copy.
+- The server console rejects multiline or oversized pastes instead of sending a partial
+  command. Opening a file brings its name into view in the editor sidebar.
+- A cancelled sign-in can no longer start a game later. An action started under one
+  Microsoft account cannot apply a skin or cape to the account you switch to.
+- Failed launches now show the reason on the card and instance page. Retry remembers the
+  chosen world or server.
+- Downloads with files of unknown size wait for the last file before showing 100%.
+  Interrupted transfers can resume when the source provides a matching partial response.
+- A failed Java update keeps the existing runtime. A damaged native library can be
+  extracted again from the cached archive.
+- A failed pack download leaves the existing version playable. Pack updates preserve
+  disabled add-ons, existing saves, server lists and screenshots.
+- World, add-on and screenshot changes check for replaced files before editing or moving
+  them to the recycle bin. Restoring a backup keeps the original world.
+- Server backups include the separate Nether and End folders on older Paper layouts.
+  Resetting the world checks the configured name before moving any folders.
+- Server editor drafts and launcher settings finish saving before the main window closes.
+  A failed save keeps the window open. The installer waits for open editors to close.
+- Pressing Escape repeatedly no longer dismisses the privacy notice or a busy dialog.
+  Closing a tab during a menu animation removes the menu too.
+
+- First-time setup keeps the first instance choices and the main action visible at 900 × 580.
+  Keyboard focus moves to the first choice. If versions or mod loaders fail to load, you can
+  retry without restarting setup.
+- The account step in first-time setup stays centered as its contents change. Keyboard
+  focus follows the available action while sign-in is pending and when it ends.
 - A sign-in that was removed from Windows Credential Manager now asks to sign in again
   instead of reporting that the credential store failed.
 - Names of worlds, screenshots, mods and instances are checked the same way everywhere and
@@ -269,9 +371,8 @@ All notable changes to this project are documented here. The format follows
   folder that holds them. Only PNG files open from the screenshots tab.
 - A request sent to a catalog's copy carries no credentials at all, not only no CurseForge
   key.
-- A long bug report, or one written in Cyrillic, still opens on GitHub: the log excerpt and
-  then the description shrink to fit, and the user name is hidden in every way paths are
-  written.
+- If a report is too long for the GitHub link, the editor keeps the entire description
+  and asks you to shorten it.
 - An interrupted modpack update no longer holds up preparing the other instances, and a
   stopped one is not started again.
 - After a pack update the player's own mods move along only when the game version or loader
@@ -317,7 +418,8 @@ All notable changes to this project are documented here. The format follows
 - The custom game window width and height fields sit together.
 - The modpack catalog hides Update when the only copy is on the newest version, and Add or
   Install picks the newest version for the game version the catalog is filtered by.
-- Two launcher windows can no longer open at once.
+- Reopening the same copy focuses its window. Independent portable copies keep their
+  own windows.
 - Forge progress no longer jumps from 100% back to 0% between steps.
 - A resumed download starts at the percent it stopped at.
 - A modpack installed while another downloads shows up in the list right away.
@@ -336,7 +438,8 @@ All notable changes to this project are documented here. The format follows
   downloads leave no partial files.
 - A Forge or NeoForge installer that could not be checked is fetched again instead of reused.
 - Clicking a shortcut of a game that is already running keeps its Stop button.
-- The console no longer shows lines twice when opened while the game prints.
+- Opening a console during output no longer loses or duplicates lines. Clearing it also
+  discards pending messages from the previous view.
 - Closing the window during a plain download quits the launcher instead of leaving it hidden.
 - Modrinth packs with extra dependency keys import the same way every time.
 - A dependency pinned to a version for another game version or loader is replaced with one that
@@ -414,7 +517,8 @@ All notable changes to this project are documented here. The format follows
 - Changing the loader build or the game version while the game downloads goes on with the
   download for the new one instead of stopping it.
 - A first start of versions before 1.11 sets the system language too.
-- Uninstalling removes the instance shortcuts from the desktop.
+- The Windows uninstaller checks the target and checksum of each registered instance
+  shortcut, leaving edited shortcuts and links to other copies alone.
 - The lifted instance card's shadow is no longer cut off at the edges of the list.
 - Dialogs settle in from slightly larger, like iOS alerts, instead of a springy jolt.
 - Background downloads use a few connections only, so version lists and the catalog stay
@@ -425,7 +529,7 @@ All notable changes to this project are documented here. The format follows
 - Dropdown lists stay opaque where their scrolled edges fade.
 - After Stop the button says the game is saving and quitting.
 - A NeoForge site that hangs instead of failing no longer keeps the build list loading.
-- Deleting an instance also deletes its desktop shortcut.
+- Removing an instance also removes its unchanged launcher shortcut.
 - The font choices fit in one row.
 - The cape row no longer scrolls up and down.
 - Switching style presets no longer leaves the settings drawn small in the window's corner.

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { editorText } from "#lib/i18n/editor.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
+  import { fold } from "#lib/list-motion.ts";
   import type { EditorSearch } from "#lib/state/editor-search.svelte.ts";
 
   let { controls }: { controls: EditorSearch } = $props();
@@ -74,7 +75,7 @@
       </div>
     </div>
     <div class="actions">
-      <output class={{ empty }} title={results}>{results}</output>
+      <output class={{ empty }}>{results}</output>
       <button
         type="button"
         class="icon"
@@ -107,7 +108,7 @@
     </div>
   </div>
   {#if controls.writable && controls.replacing}
-    <div class="row replacement">
+    <div class="row replacement" transition:fold>
       <div class="field">
         <input
           name="replace"
@@ -137,7 +138,6 @@
 <style>
   .search-panel {
     display: grid;
-    gap: 5px;
     padding: 6px;
     font: 650 12px / 1.3 var(--font-sans);
     color: var(--text-2);
@@ -213,6 +213,9 @@
     stroke-linejoin: round;
     stroke-width: 1.6;
   }
+  [aria-expanded] svg {
+    transition: transform 165ms var(--ease);
+  }
   [aria-expanded="true"] svg {
     transform: rotate(90deg);
   }
@@ -239,6 +242,7 @@
     color: var(--danger-text);
   }
   .replacement {
+    margin-top: 5px;
     padding-left: 30px;
   }
   .replacement button {

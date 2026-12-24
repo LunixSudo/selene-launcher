@@ -4,6 +4,7 @@
 )]
 
 pub mod content;
+pub mod migration;
 pub mod optifine;
 pub mod packs;
 pub mod privacy;
@@ -17,13 +18,13 @@ pub mod update;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use selene_core::crash::{self, CrashReport};
-use selene_core::download::{self, Progress};
+use selene_core::download;
 use selene_core::game::{self, Installed, Stage};
 use selene_core::instance::Instance;
 use selene_core::java;
@@ -36,20 +37,16 @@ use selene_core::names::{NameChange, NameStatus};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
-use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::sync::oneshot;
 
 use crate::account::{Account, AccountList};
 use crate::config::{Config, GameWindow};
 use crate::discord::Presence;
 use crate::error::{CommandError, CommandResult};
-use crate::state::{Launcher, LogSnapshot, Operation, RunningGame};
+use crate::process_output::{self, LogSnapshot};
+use crate::state::{Launcher, Operation, RunningGame};
 use crate::{game_window, gpu};
 
-/// Placeholder tokens like the offline "0" would blank out every matching character.
-const MIN_HIDDEN_TOKEN_LEN: usize = 8;
-/// A game at start-up prints thousands of lines; the console gets them in batches.
-const LOG_FLUSH_INTERVAL: Duration = Duration::from_millis(100);
 /// Between them they run on Java 8, 16, 17 and 21.
 const POPULAR_VERSIONS: [&str; 5] = ["1.8.9", "1.12.2", "1.16.5", "1.20.1", "1.21.1"];
 /// How long a game gets to save and quit after Stop before it is killed.
@@ -60,7 +57,6 @@ const CLOSE_LOG_LINES: usize = 30;
 /// A game still in its menus has nothing to save, but gets a moment to quit on its own.
 const MENU_CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 const UNFIT_LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
-const LOG_DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
 /// How much of the game's output goes into the launcher log when it crashes.
 const CRASH_LOG_LINES: usize = 40;
 
@@ -85,8 +81,64 @@ pub struct MemoryInfo {
 struct LaunchProgress<'a> {
     instance_id: &'a str,
     stage: &'static str,
+    percent: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transfer: Option<LaunchTransfer>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LaunchTransfer {
+    files_done: usize,
+    files_total: usize,
     bytes_done: u64,
     bytes_total: u64,
+}
+
+#[derive(Default)]
+struct LaunchUpdates {
+    last: Option<(Stage, download::Progress, Instant)>,
+}
+
+impl LaunchUpdates {
+    fn update<'a>(
+        &mut self,
+        id: &'a str,
+        stage: Stage,
+        progress: download::Progress,
+    ) -> Option<LaunchProgress<'a>> {
+        let percent = progress.percent();
+        if let Some((_, previous, time)) = self.last.filter(|(last, ..)| *last == stage) {
+            let finishing = progress.files_total.saturating_sub(progress.files_done) <= 10
+                && progress.files_done != previous.files_done;
+            if previous == progress
+                || (previous.bytes_done > 0
+                    && !finishing
+                    && percent == previous.percent()
+                    && time.elapsed() < Duration::from_millis(180))
+            {
+                return None;
+            }
+        } else if percent == 100 {
+            return None;
+        }
+        self.last = Some((stage, progress, Instant::now()));
+        Some(LaunchProgress {
+            instance_id: id,
+            stage: match stage {
+                Stage::Files => "files",
+                Stage::Java => "java",
+                Stage::Loader => "loader",
+            },
+            percent,
+            transfer: (progress.files_total > 0).then_some(LaunchTransfer {
+                files_done: progress.files_done,
+                files_total: progress.files_total,
+                bytes_done: progress.bytes_done,
+                bytes_total: progress.bytes_total,
+            }),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -102,19 +154,11 @@ struct GameExited {
 #[serde(rename_all = "camelCase")]
 struct GameLog<'a> {
     instance_id: &'a str,
-    lines: &'a [LogLine],
-}
-
-/// A line with its number in the log, so a console that read the saved log can skip the lines
-/// it already has.
-#[derive(Debug, Clone, Serialize)]
-struct LogLine {
-    number: u64,
-    text: String,
+    end: u64,
 }
 
 #[tauri::command]
-pub fn accounts(launcher: State<'_, Launcher>) -> AccountList {
+pub fn accounts(launcher: State<'_, Launcher>) -> CommandResult<AccountList> {
     launcher.accounts.list()
 }
 
@@ -156,8 +200,15 @@ pub async fn name_change(launcher: State<'_, Launcher>) -> CommandResult<NameCha
 }
 
 #[tauri::command]
-pub async fn change_name(launcher: State<'_, Launcher>, name: String) -> CommandResult<Account> {
-    launcher.accounts.change_name(&launcher.client, &name).await
+pub async fn change_name(
+    launcher: State<'_, Launcher>,
+    account_id: String,
+    name: String,
+) -> CommandResult<Account> {
+    launcher
+        .accounts
+        .change_name(&launcher.client, &account_id, &name)
+        .await
 }
 
 #[tauri::command]
@@ -195,9 +246,17 @@ pub async fn loader_versions(
     launcher: State<'_, Launcher>,
     loader: Loader,
     game_version: String,
+    refresh: Option<bool>,
 ) -> CommandResult<Vec<LoaderRelease>> {
     let cache = launcher.dirs.versions().join("loaders");
-    Ok(loader::releases(&launcher.client, loader, &game_version, &cache).await?)
+    let options = loader::ReleaseOptions {
+        manifest: launcher.cached_manifest(),
+        refresh: refresh.unwrap_or(false),
+    };
+    Ok(
+        loader::releases_with_options(&launcher.client, loader, &game_version, &cache, options)
+            .await?,
+    )
 }
 
 #[tauri::command]
@@ -236,11 +295,17 @@ pub async fn memory_info(
 pub async fn set_instance_memory(
     launcher: State<'_, Launcher>,
     instance_id: String,
+    created_at: Timestamp,
     max_memory_mb: Option<u32>,
 ) -> CommandResult<Instance> {
     Ok(launcher
         .instances
-        .set_memory(&instance_id, max_memory_mb, launcher.total_memory_mb)
+        .set_memory(
+            &instance_id,
+            created_at,
+            max_memory_mb,
+            launcher.total_memory_mb,
+        )
         .await?)
 }
 
@@ -249,6 +314,7 @@ pub async fn set_instance_memory(
 pub async fn update_instance(
     launcher: State<'_, Launcher>,
     id: String,
+    created_at: Timestamp,
     name: String,
     icon: Option<String>,
     cover: Option<String>,
@@ -256,7 +322,7 @@ pub async fn update_instance(
 ) -> CommandResult<Instance> {
     Ok(launcher
         .instances
-        .update_card(&id, &name, icon, cover, group)
+        .update_card(&id, created_at, &name, icon, cover, group)
         .await?)
 }
 
@@ -264,12 +330,11 @@ pub async fn update_instance(
 pub async fn duplicate_instance(
     launcher: State<'_, Launcher>,
     id: String,
+    created_at: Timestamp,
     name: String,
 ) -> CommandResult<Instance> {
-    if launcher.is_running(&id) {
-        return Err(CommandError::AlreadyRunning(id));
-    }
-    Ok(launcher.instances.duplicate(&id, &name).await?)
+    let _edit = launcher.begin_edit(&id).await?;
+    Ok(launcher.instances.duplicate(&id, created_at, &name).await?)
 }
 
 /// Game window and JVM options for one instance.
@@ -277,13 +342,20 @@ pub async fn duplicate_instance(
 pub async fn set_launch_options(
     launcher: State<'_, Launcher>,
     instance_id: String,
+    created_at: Timestamp,
     auto_java_args: bool,
     java_args: String,
     java_path: Option<PathBuf>,
 ) -> CommandResult<Instance> {
     Ok(launcher
         .instances
-        .set_launch_options(&instance_id, auto_java_args, &java_args, java_path)
+        .set_launch_options(
+            &instance_id,
+            created_at,
+            auto_java_args,
+            &java_args,
+            java_path,
+        )
         .await?)
 }
 
@@ -338,10 +410,25 @@ pub fn open_data_folder(app: AppHandle, launcher: State<'_, Launcher>) -> Comman
 }
 
 #[tauri::command]
-pub async fn delete_instance(launcher: State<'_, Launcher>, id: String) -> CommandResult<()> {
+pub async fn delete_instance(
+    app: AppHandle,
+    launcher: State<'_, Launcher>,
+    id: String,
+    created_at: Timestamp,
+) -> CommandResult<()> {
+    launcher.instances.require_created(&id, created_at).await?;
     launcher.cancel_preparing(&id).await?;
-    shortcut::remove_shortcut(&launcher, &id).await?;
-    Ok(launcher.instances.delete(&id).await?)
+    let edit = launcher.begin_edit(&id).await?;
+    let desktop = app.path().desktop_dir().ok();
+    launcher
+        .instances
+        .recycle(&id, created_at, move |folder| {
+            let _guard = edit;
+            shortcut::recycle_instance(folder, desktop.as_deref(), saves::recycle)
+        })
+        .await?;
+    launcher.forget_instance(&id);
+    Ok(())
 }
 
 /// Downloads whatever the instance is missing and starts the game.
@@ -357,9 +444,7 @@ pub async fn launch_instance(
 ) -> CommandResult<()> {
     // A background download of this instance gives way; the start fetches what is left at
     // full speed.
-    if launcher.is_preparing_in_background(&id) {
-        launcher.cancel_preparing(&id).await?;
-    }
+    launcher.cancel_background(&id).await?;
     let Some(cancelled) = launcher.start_running(&id, Operation::Launch) else {
         return Err(CommandError::AlreadyRunning(id));
     };
@@ -368,9 +453,7 @@ pub async fn launch_instance(
     if result.is_err() {
         launcher.stop_running(&id);
         // The window may have been closed while the game was being prepared.
-        if app.webview_windows().is_empty() && !launcher.any_running() {
-            app.exit(0);
-        }
+        crate::exit_if_unattended(&app);
     }
     result
 }
@@ -387,16 +470,17 @@ pub async fn prepare_instance(
         return Ok(());
     };
     let result = tokio::select! {
+        biased;
+        _ = cancelled => Err(CommandError::Cancelled),
         // Other instances keep downloading meanwhile; only idle work makes way.
         result = download::alongside(async {
             let instance = launcher.instances.require(&id).await?;
             instance.ensure_pack_ready()?;
-            if launcher.accounts.list().active.is_some() {
+            if launcher.accounts.list()?.active.is_some() {
                 install_game(&app, &launcher, &instance).await?;
             }
             Ok(())
         }) => result,
-        _ = cancelled => Err(CommandError::Cancelled),
     };
     launcher.stop_running(&id);
     result
@@ -453,14 +537,17 @@ async fn start_game(
     // Read after reserving the instance: a pack update may have started while waiting.
     let instance = launcher.instances.require(id).await?;
     instance.ensure_pack_ready()?;
-    let account = launcher.accounts.launch_account(&launcher.client).await?;
-    tokio::select! {
-        result = prepare_game(app, launcher, &instance) => {
-            let installed = result?;
-            run_game(app, launcher, instance, account, server, world, installed).await
-        }
-        _ = &mut cancelled => Err(CommandError::Cancelled),
-    }
+    let prepare = async {
+        let account = launcher.accounts.launch_account(&launcher.client).await?;
+        let installed = prepare_game(app, launcher, &instance).await?;
+        Ok::<_, CommandError>((account, installed))
+    };
+    let (account, installed) = tokio::select! {
+        biased;
+        _ = &mut cancelled => return Err(CommandError::Cancelled),
+        result = prepare => result?,
+    };
+    run_game(app, launcher, instance, account, server, world, installed).await
 }
 
 /// Brings the mods up to date if the player wants that, then installs whatever is missing.
@@ -475,8 +562,8 @@ async fn prepare_game(
             LaunchProgress {
                 instance_id: &instance.id,
                 stage: "mods",
-                bytes_done: 0,
-                bytes_total: 0,
+                percent: 0,
+                transfer: None,
             },
         );
         // Being offline should not stop the game from starting with the mods it has.
@@ -547,6 +634,8 @@ async fn run_game(
     let fullscreen_on_start = (game_window == GameWindow::Fullscreen).then_some(!cfg!(windows));
     let command =
         options.prepare_command(&installed.version, language.as_deref(), fullscreen_on_start)?;
+    launcher.accounts.check_player(&options.account.uuid)?;
+    let stopped = launcher.begin_playing(&instance.id)?;
     let child = tokio::process::Command::from(command.to_command())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -568,8 +657,7 @@ async fn run_game(
     };
     launcher.clear_log(&instance.id);
 
-    let (stop, stopped) = oneshot::channel();
-    launcher.set_stopper(&instance.id, stop);
+    log_changed(app, &instance.id, launcher.log_end(&instance.id));
     let _ = app.emit("game-started", &instance.id);
     if cfg!(windows)
         && game_window == GameWindow::Fullscreen
@@ -604,8 +692,7 @@ async fn install_game(
         .get(&instance.version)
         .ok_or_else(|| CommandError::UnknownVersion(instance.version.clone()))?;
 
-    let last_percent = AtomicU32::new(u32::MAX);
-    let last_stage = Mutex::new(None);
+    let updates = Mutex::new(LaunchUpdates::default());
     game::install(
         &launcher.client,
         &launcher.dirs,
@@ -613,33 +700,12 @@ async fn install_game(
         instance.loader.as_ref(),
         instance.java_path.as_deref(),
         |stage, progress| {
-            // A stage whose files are all on disk already would flash 100% before the next one
-            // starts again from zero.
-            let new_stage = last_stage
+            let next = updates
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .replace(stage)
-                != Some(stage);
-            if new_stage && progress.bytes_done >= progress.bytes_total {
-                return;
-            }
-            // One event per percent is plenty for a progress bar; thousands of small files would
-            // otherwise flood the UI.
-            let percent = percent(progress);
-            if last_percent.swap(percent, Ordering::Relaxed) != percent {
-                let _ = app.emit(
-                    "launch-progress",
-                    LaunchProgress {
-                        instance_id: &instance.id,
-                        stage: match stage {
-                            Stage::Files => "files",
-                            Stage::Java => "java",
-                            Stage::Loader => "loader",
-                        },
-                        bytes_done: progress.bytes_done,
-                        bytes_total: progress.bytes_total,
-                    },
-                );
+                .update(&instance.id, stage, progress);
+            if let Some(event) = next {
+                let _ = app.emit("launch-progress", event);
             }
         },
     )
@@ -651,6 +717,7 @@ async fn install_game(
             for line in output.lines() {
                 launcher.push_log(&instance.id, line.to_owned(), false);
             }
+            log_changed(app, &instance.id, launcher.log_end(&instance.id));
         }
     })
     .map_err(Into::into)
@@ -703,38 +770,49 @@ async fn watch_game(
     legacy_forge: bool,
 ) {
     let started = Instant::now();
-    let forward = |output| {
-        tauri::async_runtime::spawn(forward_log(
-            app.clone(),
-            instance_id.clone(),
-            token.clone(),
-            started,
-            output,
-            legacy_forge,
-        ))
-    };
-    let stdout = child.stdout.take().map(|out| forward(Box::new(out)));
-    let stderr = child.stderr.take().map(|err| forward(Box::new(err)));
-
-    let mut killed = false;
-    let status = tokio::select! {
-        status = child.wait() => status,
-        Ok(()) = &mut stopped => {
-            killed = true;
-            if let Some(pid) = child.id() {
-                ask_to_close(pid).await;
+    let launcher = app.state::<Launcher>();
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let wait = async {
+        tokio::select! {
+            status = child.wait() => (status, false),
+            Ok(()) = &mut stopped => {
+                if let Some(pid) = child.id() {
+                    ask_to_close(pid).await;
+                }
+                (close_or_kill(&app, &instance_id, &mut child).await, true)
             }
-            close_or_kill(&app, &instance_id, &mut child).await
         }
     };
+    let loaded = AtomicBool::new(false);
+    let mut sent = launcher.log_end(&instance_id);
+    let (status, killed) = process_output::capture(
+        wait,
+        stdout,
+        stderr,
+        &token,
+        |line| {
+            let at_menu = !loaded.load(Ordering::Relaxed)
+                && game_window::is_loaded_marker(&line, legacy_forge);
+            if at_menu {
+                loaded.store(true, Ordering::Relaxed);
+                log::info!(
+                    "{instance_id} loaded in {:.1} s",
+                    started.elapsed().as_secs_f32()
+                );
+            }
+            launcher.push_log(&instance_id, line, at_menu);
+        },
+        || {
+            let end = launcher.log_end(&instance_id);
+            if sent != end {
+                log_changed(&app, &instance_id, end);
+                sent = end;
+            }
+        },
+    )
+    .await;
     let code = status.ok().and_then(|status| status.code());
-    // Let the readers drain what the game printed last; that is where the error is. A process
-    // the game left behind can hold the pipes open, so the wait is short.
-    for reader in [stdout, stderr].into_iter().flatten() {
-        let _ = tokio::time::timeout(LOG_DRAIN_TIMEOUT, reader).await;
-    }
-    let launcher = app.state::<Launcher>();
-    launcher.stop_running(&instance_id);
     if let Err(err) = launcher
         .instances
         .add_play_time(&instance_id, started.elapsed().as_secs())
@@ -753,7 +831,7 @@ async fn watch_game(
         }
     );
     let mut crash = (!killed && code != Some(0)).then(|| {
-        let lines = launcher.log(&instance_id).lines;
+        let lines = launcher.log(&instance_id, 0).lines;
         let tail = &lines[lines.len().saturating_sub(CRASH_LOG_LINES)..];
         log::warn!(
             "{instance_id} crashed, the game's last lines:\n{}",
@@ -772,6 +850,7 @@ async fn watch_game(
         .await
         .unwrap_or_default();
     }
+    launcher.stop_running(&instance_id);
     if app.get_webview_window(crate::MAIN_WINDOW).is_none() {
         // The player closed the launcher for the game; it opens again now.
         if let Some(crash) = crash {
@@ -858,84 +937,66 @@ async fn ask_to_close(pid: u32) {
         .await;
 }
 
-/// Sends each line the game prints to the UI, with the session token blanked out in case
-/// an old version prints it.
-///
-/// Lines are read as bytes: Java on Windows prints in the system code page, and stopping at
-/// the first non-UTF-8 line would leave the pipe full and freeze the game.
-async fn forward_log(
-    app: AppHandle,
-    instance_id: String,
-    token: String,
-    started: Instant,
-    output: Box<dyn AsyncRead + Send + Unpin>,
-    legacy_forge: bool,
-) {
-    let mut reader = BufReader::new(output);
-    let mut loaded = false;
-    let mut buffer = Vec::new();
-    let mut pending = Vec::new();
-    let mut flush = tokio::time::interval(LOG_FLUSH_INTERVAL);
-    flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
-        tokio::select! {
-            read = reader.read_until(b'\n', &mut buffer) => {
-                // After a flush the read starts over, so a last line without a newline can
-                // come back as zero bytes with the line still in the buffer.
-                let ended = matches!(read, Ok(0) | Err(_));
-                if !buffer.is_empty() {
-                    let line = String::from_utf8_lossy(&buffer);
-                    let line = line.trim_end_matches(['\r', '\n']);
-                    let line = if token.len() < MIN_HIDDEN_TOKEN_LEN {
-                        line.to_owned()
-                    } else {
-                        line.replace(&token, "<hidden>")
-                    };
-                    buffer.clear();
-                    // How long loading takes tells whether changes to the start made it faster.
-                    if !loaded && game_window::is_loaded_marker(&line, legacy_forge) {
-                        loaded = true;
-                        log::info!(
-                            "{instance_id} loaded in {:.1} s",
-                            started.elapsed().as_secs_f32()
-                        );
-                    }
-                    let number = app.state::<Launcher>().push_log(&instance_id, line.clone(), loaded);
-                    pending.push(LogLine { number, text: line });
-                }
-                if ended {
-                    break;
-                }
-            }
-            _ = flush.tick(), if !pending.is_empty() => {
-                emit_log(&app, &instance_id, &mut pending);
-            }
-        }
-    }
-    emit_log(&app, &instance_id, &mut pending);
+fn log_changed(app: &AppHandle, instance_id: &str, end: u64) {
+    let _ = app.emit_to(crate::MAIN_WINDOW, "game-log", GameLog { instance_id, end });
 }
 
-fn emit_log(app: &AppHandle, instance_id: &str, lines: &mut Vec<LogLine>) {
-    if lines.is_empty() {
-        return;
-    }
-    let _ = app.emit(
-        "game-log",
-        GameLog {
-            instance_id,
-            lines: lines.as_slice(),
-        },
-    );
-    lines.clear();
-}
-
-/// What the game printed during its last run.
 #[tauri::command]
-pub fn game_log(launcher: State<'_, Launcher>, instance_id: String) -> LogSnapshot {
-    launcher.log(&instance_id)
+pub fn game_log(launcher: State<'_, Launcher>, instance_id: String, since: u64) -> LogSnapshot {
+    launcher.log(&instance_id, since)
 }
 
-fn percent(progress: Progress) -> u32 {
-    let total = progress.bytes_total.max(1);
-    u32::try_from(progress.bytes_done.min(total) * 100 / total).unwrap_or(100)
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use download::Progress;
+
+    #[test]
+    fn reports_pending_files_and_the_first_bytes_without_repeating_events() {
+        let mut updates = LaunchUpdates::default();
+        let mut p = Progress {
+            files_total: 3,
+            ..Progress::default()
+        };
+        let event = updates.update("test", Stage::Files, p).unwrap();
+        assert_eq!(event.percent, 0);
+        let payload = serde_json::to_value(event).unwrap();
+        assert_eq!(payload["transfer"]["filesTotal"], 3);
+        assert_eq!(payload["transfer"]["bytesTotal"], 0);
+        assert!(updates.update("test", Stage::Files, p).is_none());
+        p.bytes_done = 23_706;
+        assert_eq!(
+            updates
+                .update("test", Stage::Files, p)
+                .unwrap()
+                .transfer
+                .unwrap()
+                .bytes_done,
+            23_706
+        );
+        p.files_done = 1;
+        assert_eq!(updates.update("test", Stage::Files, p).unwrap().percent, 33);
+        let java = updates
+            .update("test", Stage::Java, Progress::default())
+            .unwrap();
+        assert!(java.transfer.is_none());
+    }
+
+    #[test]
+    fn reports_a_change_in_the_last_few_files_at_the_same_percentage() {
+        let mut updates = LaunchUpdates::default();
+        let mut p = Progress {
+            files_total: 3000,
+            files_done: 2998,
+            ..Progress::default()
+        };
+        let first = updates.update("test", Stage::Files, p).unwrap();
+        p.files_done += 1;
+        let second = updates.update("test", Stage::Files, p).unwrap();
+        assert_eq!(first.percent, second.percent);
+        assert_eq!(second.transfer.unwrap().files_done, 2999);
+        p.files_done += 1;
+        assert!(updates.update("test", Stage::Files, p).is_some());
+        assert!(updates.update("test", Stage::Java, p).is_none());
+    }
 }

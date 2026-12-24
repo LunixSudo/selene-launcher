@@ -1,11 +1,14 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { fade } from "svelte/transition";
   import { editorText } from "#lib/i18n/editor.ts";
   import { locale, t } from "#lib/i18n/index.svelte.ts";
   import { serverText } from "#lib/i18n/local-servers.ts";
   import { engines } from "#lib/local-servers.ts";
   import { parentFolder } from "#lib/server-files.ts";
   import { ServerWorkspace, type WorkspaceOptions } from "#lib/state/server-workspace.svelte.ts";
+  import { motionEnabled } from "#lib/state/settings.svelte.ts";
+  import { overflowTooltip, tooltip } from "#lib/tooltip.ts";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Dialog from "./Dialog.svelte";
   import EditorIcon, { fileIcon } from "./EditorIcon.svelte";
@@ -88,7 +91,7 @@
     type="button"
     class={expanded ? "action" : "pill-button new"}
     aria-label={t("workbench.newFile")}
-    title={t("workbench.newFile") + (expanded ? " (Ctrl+N)" : "")}
+    title={expanded ? `${t("workbench.newFile")} (Ctrl+N)` : undefined}
     disabled={busy || readonly || workspace.validating}
     onclick={() => workspace.beginCreate()}
   >
@@ -144,6 +147,15 @@
       <button
         type="button"
         class="pill-button"
+        aria-busy={workspace.copying}
+        disabled={busy || readonly || workspace.readingCopies}
+        onclick={() => workspace.createCopy()}
+      >
+        {workspace.copying ? serverText("busy") : t("workbench.createBackup")}
+      </button>
+      <button
+        type="button"
+        class="pill-button"
         disabled={busy}
         onclick={() => workspace.openBackups()}
       >
@@ -155,30 +167,46 @@
       <button type="button" class="pill-button" onclick={() => workspace.loadCopies()}>
         {t("account.retry")}
       </button>
-    {:else if workspace.readingCopies}
+    {:else if workspace.readingCopies && workspace.copies.length === 0}
       <p class="hint" role="status">{serverText("loading")}</p>
     {:else}
       {#each workspace.copies as copy (copy.id)}
-        {@const name = `${engines[copy.engine]} ${copy.version} · ${date.format(copy.timestamp * 1000)}`}
-        <div class="world-actions snapshot">
-          <strong>{engines[copy.engine]} {copy.version}</strong>
-          <time title={copy.id}>{date.format(copy.timestamp * 1000)}</time>
-          <button
-            type="button"
-            class="pill-button"
-            disabled={busy || readonly}
-            onclick={() => workspace.selectCopy(copy)}
-          >
-            {serverText("restoreCopy")}
-          </button>
-          <TrashButton
-            label={`${t("workbench.deleteBackup")} · ${name}`}
-            disabled={busy || readonly}
-            onclick={() => workspace.askDeleteCopy(copy, name)}
-          />
-        </div>
+        {const created = $derived(
+          copy.timestamp > 0 && copy.timestamp <= 8_640_000_000_000
+            ? date.format(copy.timestamp * 1000)
+            : "—",
+        )}
+        {#if copy.engine === null}
+          <div class="world-actions snapshot unavailable reveal">
+            <strong>{t("workbench.backupUnavailable")}</strong>
+            <time>{created}</time>
+            <span>{copy.id}</span>
+          </div>
+        {:else}
+          {const name = $derived(`${engines[copy.engine]} ${copy.version} · ${created}`)}
+          <div class="world-actions snapshot reveal">
+            <strong>{engines[copy.engine]} {copy.version}</strong>
+            <time title={copy.id}>{created}</time>
+            {#if copy.manual}
+              <span class="manual">{t("workbench.manualBackup")}</span>
+            {/if}
+            <button
+              type="button"
+              class="pill-button"
+              disabled={busy || readonly || workspace.readingCopies}
+              onclick={() => workspace.askRestoreCopy(copy, name)}
+            >
+              {serverText("restoreCopy")}
+            </button>
+            <TrashButton
+              label={`${t("workbench.deleteBackup")} · ${name}`}
+              disabled={busy || readonly || workspace.readingCopies}
+              onclick={() => workspace.askDeleteCopy(copy, name)}
+            />
+          </div>
+        {/if}
       {:else}
-        <p class="hint">{serverText("noCopies")}</p>
+        <p class="hint reveal">{serverText("noCopies")}</p>
       {/each}
     {/if}
   {:else}
@@ -198,7 +226,7 @@
       ]}
     >
       {#if !expanded || workspace.showTree}
-        <aside class="tree">
+        <aside class="tree reveal" out:fade={{ duration: motionEnabled() ? 200 : 0 }}>
           {#if expanded}
             <div class="tree-heading">
               <h2>{t("workbench.title")}</h2>
@@ -216,10 +244,12 @@
               >
                 <EditorIcon name="up" />
               </button>
-              <code title={workspace.folder}>/{workspace.folder}</code>
+              <code class="trail" dir="rtl" {@attach overflowTooltip(workspace.folder)}
+                ><bdi dir="ltr">/{workspace.folder}</bdi></code
+              >
             </div>
           {/if}
-          <div class="branches">
+          <div class="branches" data-file-list>
             <ServerFileTree
               {workspace}
               folder={expanded ? "" : workspace.folder}
@@ -229,7 +259,7 @@
         </aside>
       {/if}
       {#if expanded || file || workspace.loadingFile}
-        <div class="editing-area">
+        <div class="editing-area reveal">
           {#if expanded}
             <div class="tab-row">
               <button
@@ -244,12 +274,12 @@
               </button>
               <nav class="file-tabs" aria-label={t("workbench.openFiles")}>
                 {#each session.tabs as item (item)}
-                  {@const active = session.selected === item}
+                  {const active = $derived(session.selected === item)}
                   <div class={["file-tab", { active }]} {@attach active ? reveal : undefined}>
                     <button
                       type="button"
                       class="select-tab"
-                      title={item}
+                      {@attach item.includes("/") ? tooltip(item) : overflowTooltip(item)}
                       aria-current={active ? "page" : undefined}
                       disabled={busy}
                       onclick={() => workspace.openFile(item)}
@@ -278,27 +308,31 @@
           {/if}
 
           {#if file}
-            <div class="file-heading">
+            <div class="file-heading reveal">
               {#if workspace.dirty}
                 <span class="dot" title={t("workbench.dirty")}
                   ><span class="sr-only">{t("workbench.dirty")}</span></span
                 >
               {/if}
-              <code title={file.path}>
-                {#each file.path.split("/") as part, index (index)}
-                  {#if index}
-                    <EditorIcon name="chevron" size={12} />
-                  {/if}
-                  <span>{part}</span>
-                {/each}
+              <code class="trail" dir="rtl" {@attach overflowTooltip(file.path)}>
+                <bdi dir="ltr">
+                  {#each file.path.split("/") as part, index (index)}
+                    {#if index}
+                      <EditorIcon name="chevron" size={12} />
+                    {/if}
+                    <span>{part}</span>
+                  {/each}
+                </bdi>
               </code>
               {#if !expanded || !props.detached}
-                {@const open = t(expanded ? "workbench.openWindow" : "workbench.openEditor")}
+                {const open = $derived(
+                  t(expanded ? "workbench.openWindow" : "workbench.openEditor"),
+                )}
                 <button
                   type="button"
                   class="action open"
                   aria-label={open}
-                  title={open}
+                  {@attach overflowTooltip(open, "span")}
                   disabled={busy}
                   onclick={() => file && workspace.openEditor(file.path, expanded)}
                 >
@@ -332,6 +366,8 @@
             </div>
             {#key file.path}
               <ServerCodeEditor
+                serverId={props.id}
+                version={props.version}
                 path={file.path}
                 value={file.text}
                 readonly={readonly || busy}
@@ -346,7 +382,7 @@
           {:else if workspace.loadingFile}
             <p class="empty-editor" role="status">{serverText("loading")}</p>
           {:else if expanded}
-            <div class="empty-editor">
+            <div class="empty-editor reveal">
               {#if workspace.error && session.selected}
                 <button
                   type="button"
@@ -389,7 +425,7 @@
   {#if session.failed}
     <p class="error" role="alert">{t("workbench.draftError")}</p>
   {/if}
-  {#if workspace.error}
+  {#if workspace.error && !workspace.confirming}
     <p role="alert" class="error">{workspace.error}</p>
   {/if}
   <p role="status" class={saved || (busy && !!file) ? "sr-only" : "hint"}>
@@ -400,17 +436,6 @@
     <p class="hint">{t("workbench.exportHint")}</p>
   {/if}
 </section>
-
-{#if workspace.restoring}
-  {@const copy = workspace.restoring}
-  <ConfirmDialog
-    bind:open={workspace.restoreOpen}
-    title={serverText("restoreCopy")}
-    message={`${engines[copy.engine]} ${copy.version} · ${date.format(copy.timestamp * 1000)}. ${serverText("restoreAsk")}`}
-    confirmLabel={serverText("restoreCopy")}
-    onconfirm={() => workspace.restoreCopy()}
-  />
-{/if}
 
 <Dialog
   bind:open={workspace.creating}
@@ -445,12 +470,12 @@
   {/snippet}
 </Dialog>
 {#if workspace.pending}
-  {@const action = workspace.pending.action}
+  {const action = $derived(workspace.pending.action)}
   <ConfirmDialog
     bind:open={workspace.confirming}
-    title={t(workspace.pending.label)}
+    title={workspace.pending.label}
     message={workspace.pending.message}
-    confirmLabel={t(workspace.pending.label)}
+    confirmLabel={workspace.pending.label}
     onconfirm={() => workspace.confirm(action)}
   />
 {/if}
@@ -466,10 +491,20 @@
     color: var(--danger-text);
     margin-inline-start: auto;
   }
-  .history {
+  .manual {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .heading.history {
+    flex-wrap: wrap;
+    gap: 8px;
     border-block-start: 1px solid var(--border);
     margin-top: 4px;
     padding-top: 14px;
+  }
+  .snapshot.unavailable {
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
   }
   .snapshot time {
     color: var(--text-muted);
@@ -500,6 +535,9 @@
   h2 {
     flex: 1;
     font: var(--display-weight) 17px / 1.2 var(--font-display);
+  }
+  .history h2 {
+    min-width: max-content;
   }
   .hint,
   .error {
@@ -546,13 +584,19 @@
       monospace;
     color: var(--text-2);
   }
-  code span {
+  .trail {
+    text-align: end;
+  }
+  .trail span {
     vertical-align: middle;
   }
-  code span:last-child {
+  .trail span:not(:last-child) {
+    display: inline-block;
+  }
+  .trail span:last-child {
     color: var(--text);
   }
-  code :global(svg) {
+  .trail :global(svg) {
     margin-inline: 5px;
     vertical-align: middle;
   }
@@ -626,8 +670,8 @@
     background: transparent;
     color: var(--ok);
   }
-  .save:hover:enabled {
-    filter: brightness(1.08);
+  .save:hover:enabled:not(.saved) {
+    background: var(--accent-hover);
   }
 
   .expanded {
@@ -648,11 +692,18 @@
     gap: 0;
     grid-template-columns: clamp(178px, 24%, 290px) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
+    transition:
+      grid-template-columns 250ms cubic-bezier(0.37, 0, 0.63, 1),
+      grid-template-rows 250ms cubic-bezier(0.37, 0, 0.63, 1);
   }
   .expanded .hiddenTree {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: 0px minmax(0, 1fr);
+  }
+  .expanded .editing-area {
+    grid-column: 2;
   }
   .expanded .tree {
+    overflow: clip;
     border-right: 1px solid var(--border);
     background: color-mix(in srgb, var(--background) 48%, var(--surface-solid));
   }
@@ -671,6 +722,9 @@
   .expanded .branches {
     max-height: none;
     padding: 6px;
+  }
+  .expanded .tree > * {
+    min-width: clamp(178px, 24cqw, 290px);
   }
   .tab-row {
     padding: 0 0 0 5px;
@@ -775,9 +829,16 @@
     }
   }
   @container workspace (max-width: 460px) {
-    .expanded .columns:not(.hiddenTree) {
+    .expanded .columns {
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: minmax(0, 29%) minmax(0, 1fr);
+    }
+    .expanded .hiddenTree {
+      grid-template-rows: minmax(0, 0%) minmax(0, 1fr);
+    }
+    .expanded .editing-area {
+      grid-column: 1;
+      grid-row: 2;
     }
     .expanded .tree {
       border-right: 0;

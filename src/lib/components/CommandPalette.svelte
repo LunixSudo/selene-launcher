@@ -1,8 +1,12 @@
 <script lang="ts">
   import { coverOf, iconOf } from "#lib/appearance.ts";
+  import { openModal } from "#lib/dialog.ts";
+  import { instanceHref } from "#lib/history.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
+  import { UI_ICONS } from "#lib/icons.ts";
+  import { LOADER_NAMES } from "#lib/loaders.ts";
   import { sections } from "#lib/navigation.ts";
-  import { popup } from "#lib/popup.ts";
+  import { matchesInstance } from "#lib/state/instance-list.svelte.ts";
   import { library } from "#lib/state/instances.svelte.ts";
   import { ui } from "#lib/state/ui.svelte.ts";
   import { goto } from "$app/navigation";
@@ -25,42 +29,49 @@
     },
   ] as const;
 
+  const id = $props.id();
+  let dialog: HTMLDialogElement;
+  let input: HTMLInputElement;
   let query = $state("");
-  let selected = $state(0);
-  let input = $state<HTMLInputElement>();
+  let cursor = $state(0);
 
   const entries = $derived.by((): Entry[] => {
-    const wanted = query.trim().toLocaleLowerCase();
-    const matches = (text: string) => text.toLocaleLowerCase().includes(wanted);
-    const pages = PAGES.map((entry) => ({
-      id: entry.href,
-      label: t(entry.label),
-      hint: t("palette.page"),
-      href: entry.href,
-      icon: entry.icon,
-    }));
-    const instances = library.instances.map((instance) => ({
-      id: instance.id,
-      label: instance.name,
-      hint: [instance.loader?.loader, instance.version].filter(Boolean).join(" "),
-      href: `/instance/${instance.id}`,
-      icon: iconOf(instance.icon),
-      cover: coverOf(instance.id, instance.cover),
-    }));
-    return [...pages, ...instances].filter((entry) => matches(entry.label)).slice(0, 8);
+    const wanted = query.trim().toLowerCase();
+    const results: Entry[] = [];
+    for (const entry of PAGES) {
+      const label = t(entry.label);
+      if (label.toLowerCase().includes(wanted)) {
+        results.push({ ...entry, id: entry.href, label, hint: t("palette.page") });
+      }
+    }
+    for (const instance of library.instances) {
+      if (results.length >= 8) break;
+      if (wanted && !matchesInstance(instance, wanted)) continue;
+      const loader = instance.loader
+        ? LOADER_NAMES[instance.loader.loader]
+        : t("instances.vanilla");
+      results.push({
+        id: instance.id,
+        label: instance.name,
+        hint: `${loader} ${instance.version}`,
+        href: instanceHref(instance.id),
+        icon: iconOf(instance.icon),
+        cover: coverOf(instance.id, instance.cover),
+      });
+    }
+    return results;
   });
+
+  const selected = $derived(Math.min(cursor, entries.length - 1));
 
   $effect(() => {
     if (ui.paletteOpen) {
       query = "";
-      selected = 0;
-      queueMicrotask(() => input?.focus());
-    }
-  });
-
-  $effect(() => {
-    if (selected >= entries.length) {
-      selected = Math.max(0, entries.length - 1);
+      cursor = 0;
+      openModal(dialog);
+      input.focus();
+    } else {
+      dialog.close();
     }
   });
 
@@ -72,88 +83,112 @@
   }
 
   function onkeydown(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.isComposing) return;
     if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
       ui.paletteOpen = false;
-    } else if (event.key === "ArrowDown") {
+    } else if (event.key === "Tab") {
+      // The results use the input's active descendant. Keep the single tab stop in the dialog.
       event.preventDefault();
-      selected = (selected + 1) % Math.max(1, entries.length);
-    } else if (event.key === "ArrowUp") {
+      input.focus();
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      selected = (selected - 1 + entries.length) % Math.max(1, entries.length);
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      cursor = (selected + step + entries.length) % Math.max(1, entries.length);
     } else if (event.key === "Enter") {
       event.preventDefault();
       choose(entries[selected]);
     }
   }
+
+  function outside(event: PointerEvent) {
+    if (event.target !== dialog || "closedBy" in HTMLDialogElement.prototype) return;
+    const rect = dialog.getBoundingClientRect();
+    if (
+      event.clientX < rect.left ||
+      event.clientX > rect.right ||
+      event.clientY < rect.top ||
+      event.clientY > rect.bottom
+    )
+      ui.paletteOpen = false;
+  }
 </script>
 
-{#if ui.paletteOpen}
-  <div
-    class="scrim"
-    transition:popup={0}
-    aria-hidden="true"
-    onclick={() => (ui.paletteOpen = false)}
-  ></div>
-  <div
-    class="palette"
-    transition:popup={-8}
-    role="dialog"
-    aria-modal="true"
-    aria-label={t("palette.title")}
-  >
-    <label class="field">
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5 20 20" />
-      </svg>
-      <input
-        bind:this={input}
-        bind:value={query}
-        {onkeydown}
-        type="search"
-        placeholder={t("palette.placeholder")}
-        aria-label={t("palette.placeholder")}
+<dialog
+  bind:this={dialog}
+  class="palette"
+  aria-label={t("palette.title")}
+  closedby="any"
+  onclose={(event) => {
+    if (!event.currentTarget.open) ui.paletteOpen = false;
+  }}
+  onpointerup={outside}
+>
+  <label class="field">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d={UI_ICONS.search} />
+    </svg>
+    <input
+      bind:this={input}
+      bind:value={query}
+      oninput={() => (cursor = 0)}
+      {onkeydown}
+      type="search"
+      role="combobox"
+      aria-autocomplete="list"
+      aria-expanded={entries.length > 0}
+      aria-controls={id}
+      aria-activedescendant={selected >= 0 ? `${id}-${selected}` : undefined}
+      autocomplete="off"
+      spellcheck="false"
+      data-search
+      placeholder={t("palette.placeholder")}
+      aria-label={t("palette.placeholder")}
+    >
+    <kbd>Esc</kbd>
+  </label>
+  <div {id} class="results" role="listbox" aria-label={t("palette.title")}>
+    {#each entries as entry, index (entry.id)}
+      <button
+        type="button"
+        role="option"
+        id="{id}-{index}"
+        tabindex="-1"
+        aria-selected={index === selected}
+        class={{ selected: index === selected }}
+        onpointermove={() => (cursor = index)}
+        onpointerdown={(event) => event.preventDefault()}
+        onclick={() => choose(entry)}
       >
-      <kbd>Esc</kbd>
-    </label>
-    <ul aria-label={t("palette.title")}>
-      {#each entries as entry, index (entry.id)}
-        <li>
-          <button
-            type="button"
-            tabindex="-1"
-            class:selected={index === selected}
-            onpointermove={() => (selected = index)}
-            onclick={() => choose(entry)}
-          >
-            <span class="icon" class:cover={entry.cover} style:background={entry.cover}>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d={entry.icon} /></svg>
-            </span>
-            <span class="label">{entry.label}</span>
-            <span class="hint">{entry.hint}</span>
-          </button>
-        </li>
-      {:else}
-        <li class="empty">{t("palette.empty")}</li>
-      {/each}
-    </ul>
+        <span class={["icon", { cover: entry.cover }]} style:background={entry.cover}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d={entry.icon} /></svg>
+        </span>
+        <span class="label">{entry.label}</span>
+        <span class="hint">{entry.hint}</span>
+      </button>
+    {/each}
   </div>
-{/if}
+  {#if !entries.length}
+    <div class="empty" role="status">{t("palette.empty")}</div>
+  {/if}
+</dialog>
 
 <style>
-  .scrim {
-    position: fixed;
-    inset: 0;
-    z-index: 40;
+  .palette::backdrop {
     background: var(--scrim);
+    backdrop-filter: none;
   }
 
   .palette {
     position: fixed;
-    top: calc(var(--titlebar-height) + 40px);
-    left: 50%;
-    z-index: 41;
-    width: min(560px, calc(100vw - 32px));
+    inset: calc(var(--titlebar-height) + 40px) 0 auto;
+    margin: 0 auto;
     padding: 8px;
+    width: min(560px, calc(100vw - 32px));
+    max-height: calc(100dvh - var(--titlebar-height) - 48px);
+    border: none;
+    color: var(--text);
     border-radius: var(--radius-lg);
     background: var(--surface-strong);
     box-shadow:
@@ -161,7 +196,6 @@
       0 0 0 1px var(--border),
       0 30px 60px -20px rgb(0 0 0 / 0.6);
     backdrop-filter: var(--glass);
-    transform: translateX(-50%);
   }
 
   .field {
@@ -201,13 +235,11 @@
     font-weight: 750;
   }
 
-  ul {
+  .results {
     margin: 6px 0 0;
-    padding: 0;
-    list-style: none;
   }
 
-  li button {
+  .results button {
     display: flex;
     align-items: center;
     gap: 12px;
@@ -220,7 +252,7 @@
     text-align: left;
   }
 
-  li button.selected {
+  .results button.selected {
     background: var(--field);
   }
 

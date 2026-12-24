@@ -70,10 +70,14 @@ pub async fn open_optifine(
                 tauri::async_runtime::spawn(async move {
                     let _ = window.hide();
                     let launcher = app.state::<Launcher>();
-                    let result = launcher
-                        .content()
-                        .install_optifine(&instance_id, &version, file)
-                        .await;
+                    let result: CommandResult<()> = async {
+                        let _edit = launcher.begin_edit(&instance_id).await?;
+                        Ok(launcher
+                            .content()
+                            .install_optifine(&instance_id, &version, file)
+                            .await?)
+                    }
+                    .await;
                     let _ = window.destroy();
                     let event = match result {
                         Ok(()) => "optifine-installed",

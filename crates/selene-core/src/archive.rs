@@ -1,15 +1,34 @@
-//! ZIP files imported into a private staging directory.
+//! ZIP limits, entry options and extraction into a private staging directory.
 
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::Path;
 
-use zip::ZipArchive;
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive};
 
 use crate::{Error, Result};
 
 pub(crate) const ARCHIVE_LIMIT: u64 = 64 * 1024 * 1024 * 1024;
 pub(crate) const ENTRY_LIMIT: usize = 250_000;
+
+pub(crate) fn file_options(path: &Path, size: u64) -> SimpleFileOptions {
+    let extension = path.extension().unwrap_or_default();
+    let options = SimpleFileOptions::default().large_file(size >= u64::from(u32::MAX));
+    if ["zip", "jar", "mrpack", "png", "jpg", "jpeg", "webp", "ogg"]
+        .iter()
+        .any(|ext| extension.eq_ignore_ascii_case(ext))
+    {
+        return options.compression_method(CompressionMethod::Stored);
+    }
+    let options = options.compression_method(CompressionMethod::Deflated);
+    if extension.eq_ignore_ascii_case("mca") || extension.eq_ignore_ascii_case("mcr") {
+        // Region chunks are already compressed, but their padding still packs well.
+        options.compression_level(Some(2))
+    } else {
+        options
+    }
+}
 
 pub(crate) fn relative(name: &str) -> Option<&Path> {
     (name.len() <= 4096 && name.split('/').all(crate::fs::portable_name)).then(|| Path::new(name))
@@ -28,6 +47,15 @@ pub(crate) fn open(path: &Path) -> Result<ZipArchive<File>> {
 pub(crate) fn unpack(
     zip: &mut ZipArchive<File>,
     stage: &Path,
+    include: impl Fn(&str) -> Result<bool>,
+) -> Result<()> {
+    unpack_under(zip, stage, "", include)
+}
+
+pub(crate) fn unpack_under(
+    zip: &mut ZipArchive<File>,
+    stage: &Path,
+    prefix: &str,
     include: impl Fn(&str) -> Result<bool>,
 ) -> Result<()> {
     let mut left = ARCHIVE_LIMIT;
@@ -50,7 +78,15 @@ pub(crate) fn unpack(
         {
             return Err(Error::InvalidArchive);
         }
-        if !include(clean)? {
+        let (rel, name_in_project) = if prefix.is_empty() {
+            (rel, clean)
+        } else {
+            let Some(name) = clean.strip_prefix(prefix) else {
+                continue;
+            };
+            (relative(name).ok_or(Error::InvalidArchive)?, name)
+        };
+        if !include(name_in_project)? {
             continue;
         }
         let dest = stage.join(rel);

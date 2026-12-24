@@ -2,6 +2,7 @@
   import { MAX_SPEED, MIN_SPEED, NAME_LENGTH } from "#lib/backdrops/designs.ts";
   import { designLabels } from "#lib/backdrops/labels.ts";
   import { isShader } from "#lib/backdrops.ts";
+  import { openModal } from "#lib/dialog.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import {
     backdropDesign,
@@ -21,7 +22,7 @@
     if (!preview.active || dialog.open) return;
     // Escape preserves the previous submit value when a native dialog is reused.
     dialog.returnValue = "";
-    dialog.showModal();
+    openModal(dialog);
   }
 
   function onkeydown(event: KeyboardEvent) {
@@ -90,6 +91,8 @@
             <span aria-hidden="true">{preview.draft.hue}°</span>
             <input
               type="range"
+              class="range hue"
+              style:--angle={preview.draft.hue}
               bind:value={preview.draft.hue}
               min="-180"
               max="180"
@@ -101,6 +104,8 @@
             <span aria-hidden="true">{preview.draft.speed}%</span>
             <input
               type="range"
+              class="range"
+              style:--fraction={(preview.draft.speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED)}
               bind:value={preview.draft.speed}
               min={MIN_SPEED}
               max={MAX_SPEED}
@@ -109,7 +114,7 @@
             >
           </label>
           <label class="toggle">
-            <input type="checkbox" bind:checked={preview.draft.mirror}>
+            <input class="switch" type="checkbox" bind:checked={preview.draft.mirror}>
             {labels.mirror}
           </label>
           {#if !motionEnabled()}
@@ -244,9 +249,20 @@
     grid-column: 1 / -1;
     width: 100%;
     height: 36px;
-    margin: 0;
-    accent-color: var(--accent);
-    cursor: pointer;
+  }
+
+  .hue {
+    --thumb: hsl(calc(247 + var(--angle)) 76% 57%);
+    --track: linear-gradient(
+      to right,
+      #cdec65,
+      #4adb9d,
+      #5dbffc,
+      #8073ff,
+      #ef69ca,
+      #ff9970,
+      #cdec65
+    );
   }
 
   .paused {

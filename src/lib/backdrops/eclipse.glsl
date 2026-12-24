@@ -8,10 +8,11 @@ void main() {
   float inner = length(p + sun * 0.034) - 0.247;
   vec3 blue = mix(vec3(0.29, 0.43, 0.95), vec3(0.58, 0.69, 1.0), u_light);
   vec3 gold = vec3(1.0, 0.62, 0.38);
-  vec3 sky = mix(vec3(0.031, 0.028, 0.094), vec3(0.88, 0.89, 0.99), u_light);
+  vec3 sky = mix(vec3(0.031, 0.028, 0.094), vec3(0.85, 0.88, 0.99), u_light);
   float side = smoothstep(-0.15, 0.29, dot(p, sun));
   vec3 tint = mix(blue, gold, side);
-  sky += tint * glow(outer, 0.143) * (0.43 - u_light * 0.28);
+  vec3 halo = mix(tint, tint - vec3(0.94), u_light);
+  sky += halo * glow(outer, 0.143) * mix(0.43, 0.27, u_light);
   sky += 0.46 * starfield(p, 14.0, 17.0);
   vec3 rim = mix(tint, vec3(1.0, 0.92, 0.76), side * 0.91);
   vec3 color = mix(sky, rim, edge(outer));
@@ -20,10 +21,11 @@ void main() {
   color = mix(color, moon, edge(inner));
   color += tint * (0.16 * glow(inner, 0.013) + 0.44 * line(inner, 0.0017));
   float rings = line(r - 0.328, 0.00094) + line(r - 0.346, 0.0008);
-  color += mix(blue, vec3(1.0), u_light) * 0.39 * rings;
+  vec3 orbit = mix(blue, vec3(-0.64, -0.56, -0.19), u_light);
+  color += orbit * 0.39 * rings;
   vec2 flare = p - 0.328 * sun;
   vec2 planet = p + 0.346 * sun;
   color = mix(color, vec3(1.0, 0.93, 0.78), sparkle(flare, 0.035));
-  color = mix(color, blue, edge(length(planet) - 0.016));
+  color = mix(color, blue * (1.0 - 0.20 * u_light), edge(length(planet) - 0.016));
   landscape(color, uv);
 }

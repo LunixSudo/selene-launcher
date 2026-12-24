@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { Source } from "#lib/api.ts";
-  import { t } from "#lib/i18n/index.svelte.ts";
-  import Segmented from "./Segmented.svelte";
+  import CatalogSource from "./CatalogSource.svelte";
 
   let {
     query = $bindable(),
@@ -14,14 +13,9 @@
     hint: string;
     maxlength?: number;
   } = $props();
-
-  const sources: { value: Source; label: string }[] = [
-    { value: "modrinth", label: "Modrinth" },
-    { value: "curseforge", label: "CurseForge" },
-  ];
 </script>
 
-<div class="search-bar">
+<div class="search-bar reveal">
   <input
     class="search"
     type="search"
@@ -32,12 +26,7 @@
     {maxlength}
     spellcheck="false"
   >
-  <Segmented
-    bind:value={source}
-    options={sources}
-    name="catalog-source"
-    label={t("instance.source")}
-  />
+  <CatalogSource bind:value={source} name="catalog-source" />
 </div>
 
 <style>

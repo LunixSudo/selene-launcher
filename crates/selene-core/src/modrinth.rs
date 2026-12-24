@@ -5,6 +5,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use jiff::Timestamp;
 use reqwest::Client;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -274,7 +275,7 @@ async fn search_filtered(
     }
     let index = sort_index(query.sort);
 
-    let results = http::send(
+    http::catalog_json(
         client,
         client.get(format!("{API_URL}/search")).query(&[
             ("query", query.text),
@@ -284,11 +285,7 @@ async fn search_filtered(
             ("limit", &query.limit.to_string()),
         ]),
     )
-    .await?
-    .error_for_status()?
-    .json()
-    .await?;
-    Ok(results)
+    .await
 }
 
 /// Modpacks for any game version and loader, since a pack brings its own.
@@ -307,7 +304,7 @@ pub async fn search_modpacks(
     if let Some(version) = game_version {
         facets.push(vec![format!("versions:{version}")]);
     }
-    let results = http::send(
+    http::catalog_json(
         client,
         client.get(format!("{API_URL}/search")).query(&[
             ("query", text),
@@ -317,11 +314,7 @@ pub async fn search_modpacks(
             ("limit", &limit.to_string()),
         ]),
     )
-    .await?
-    .error_for_status()?
-    .json()
-    .await?;
-    Ok(results)
+    .await
 }
 
 fn sort_index(sort: CatalogSort) -> &'static str {
@@ -346,15 +339,12 @@ pub async fn compatible_versions(
     if !target.loaders.is_empty() {
         query.push(("loaders", serde_json::to_string(target.loaders)?));
     }
-    let mut versions: Vec<Version> = http::send(
+    let mut versions: Vec<Version> = http::catalog_json(
         client,
         client
             .get(format!("{API_URL}/project/{project_id}/version"))
             .query(&query),
     )
-    .await?
-    .error_for_status()?
-    .json()
     .await?;
     newest_first(&mut versions);
     Ok(versions)
@@ -362,25 +352,21 @@ pub async fn compatible_versions(
 
 /// Every version of a project, newest first, for picking an older one.
 pub async fn all_versions(client: &Client, project_id: &str) -> Result<Vec<Version>> {
-    let mut versions: Vec<Version> = http::send(
+    let mut versions: Vec<Version> = http::catalog_json(
         client,
         client.get(format!("{API_URL}/project/{project_id}/version")),
     )
-    .await?
-    .error_for_status()?
-    .json()
     .await?;
     newest_first(&mut versions);
     Ok(versions)
 }
 
 pub async fn project(client: &Client, id: &str) -> Result<ProjectDetails> {
-    let project = http::send(client, client.get(format!("{API_URL}/project/{id}")))
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
-    Ok(project)
+    project_info(client, id).await
+}
+
+pub(crate) async fn project_info<T: DeserializeOwned>(client: &Client, id: &str) -> Result<T> {
+    http::catalog_json(client, client.get(format!("{API_URL}/project/{id}"))).await
 }
 
 /// Category tags for one kind of project, without the ones that describe resolution or
@@ -393,11 +379,7 @@ pub async fn categories(client: &Client, kind: ContentKind) -> Result<Vec<Catego
     }
     .as_str();
     let categories: Vec<Category> =
-        http::send(client, client.get(format!("{API_URL}/tag/category")))
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
+        http::catalog_json(client, client.get(format!("{API_URL}/tag/category"))).await?;
     Ok(categories
         .into_iter()
         .filter(|category| category.project_type == project_type && category.header == "categories")
@@ -405,32 +387,24 @@ pub async fn categories(client: &Client, kind: ContentKind) -> Result<Vec<Catego
 }
 
 pub async fn version(client: &Client, version_id: &str) -> Result<Version> {
-    let version = http::send(
+    http::catalog_json(
         client,
         client.get(format!("{API_URL}/version/{version_id}")),
     )
-    .await?
-    .error_for_status()?
-    .json()
-    .await?;
-    Ok(version)
+    .await
 }
 
 pub async fn projects(client: &Client, ids: &[String]) -> Result<Vec<Project>> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let projects = http::send(
+    http::catalog_json(
         client,
         client
             .get(format!("{API_URL}/projects"))
             .query(&[("ids", serde_json::to_string(ids)?)]),
     )
-    .await?
-    .error_for_status()?
-    .json()
-    .await?;
-    Ok(projects)
+    .await
 }
 
 // A successful lookup may return no match. A failed request must leave the hash absent.
@@ -469,15 +443,12 @@ pub async fn versions_by_hash(
     if !unknown.is_empty() {
         unknown.sort_unstable();
         unknown.dedup();
-        let mut found: HashMap<String, Version> = http::send(
+        let mut found: HashMap<String, Version> = http::catalog_json(
             client,
             client
                 .post(format!("{API_URL}/version_files"))
                 .json(&json!({ "hashes": unknown, "algorithm": "sha1" })),
         )
-        .await?
-        .error_for_status()?
-        .json()
         .await?;
         let mut known = KNOWN_VERSIONS
             .lock()
@@ -510,7 +481,7 @@ pub async fn updates_by_hash<S: BuildHasher>(
     }
     let mut updates = HashMap::new();
     for (channels, sha1s) in by_channel {
-        let found: HashMap<String, Version> = http::send(
+        let found: HashMap<String, Version> = http::catalog_json(
             client,
             client
                 .post(format!("{API_URL}/version_files/update"))
@@ -522,9 +493,6 @@ pub async fn updates_by_hash<S: BuildHasher>(
                     "version_types": channels,
                 })),
         )
-        .await?
-        .error_for_status()?
-        .json()
         .await?;
         updates.extend(found);
     }
@@ -644,14 +612,7 @@ async fn project_kind(client: &Client, project_id: &str) -> Result<Option<Conten
     struct ProjectType {
         project_type: String,
     }
-    let project: ProjectType = http::send(
-        client,
-        client.get(format!("{API_URL}/project/{project_id}")),
-    )
-    .await?
-    .error_for_status()?
-    .json()
-    .await?;
+    let project: ProjectType = project_info(client, project_id).await?;
     Ok(match project.project_type.as_str() {
         "mod" => Some(ContentKind::Mod),
         "resourcepack" => Some(ContentKind::ResourcePack),

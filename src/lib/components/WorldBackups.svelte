@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from "#lib/i18n/index.svelte.ts";
+  import { scrollFade } from "#lib/scroll-fade.ts";
   import { backupFormatter, type WorldListState } from "#lib/state/world-list.svelte.ts";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Dialog from "./Dialog.svelte";
@@ -13,6 +14,7 @@
   bind:open={list.backupsOpen}
   title={t("workbench.backups")}
   width={510}
+  busy={list.working}
   onsubmit={() => list.restore()}
 >
   {#if list.backupError}
@@ -23,7 +25,7 @@
     <p>{t("worlds.noBackups")}</p>
   {:else}
     <p>{t("worlds.restoreHint")}</p>
-    <fieldset disabled={list.working} aria-label={t("workbench.backups")}>
+    <fieldset aria-label={t("workbench.backups")} {@attach scrollFade}>
       {#each list.backups as backup (backup.file)}
         <div class="archive">
           <label>

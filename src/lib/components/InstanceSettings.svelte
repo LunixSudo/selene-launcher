@@ -5,6 +5,7 @@
   import { t } from "#lib/i18n/index.svelte.ts";
   import { hasFlag, JAVA_FLAGS } from "#lib/java-args.ts";
   import { LOADER_NAMES } from "#lib/loaders.ts";
+  import { filesBusy } from "#lib/state/instances.svelte.ts";
   import {
     gigabytes,
     matchingFlags,
@@ -13,8 +14,10 @@
   import {
     INSTANCE_BACKDROPS,
     type InstanceBackdrop,
+    instanceBackdrop,
     settings,
   } from "#lib/state/settings.svelte.ts";
+  import { overflowTooltip } from "#lib/tooltip.ts";
   import BackdropPicker from "./BackdropPicker.svelte";
   import ChangeVersionDialog from "./ChangeVersionDialog.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
@@ -25,7 +28,7 @@
     if (backdrop === "app") {
       delete settings.instanceBackdrops[instance.id];
     } else {
-      settings.instanceBackdrops[instance.id] = backdrop;
+      settings.instanceBackdrops = { ...settings.instanceBackdrops, [instance.id]: backdrop };
     }
   }
 
@@ -54,12 +57,17 @@
         <span>
           {instance.version}
           {#if instance.loader}
-            <span class="hint"
+            <span class="hint reveal"
               >· {LOADER_NAMES[instance.loader.loader]} {instance.loader.version}</span
             >
           {/if}
         </span>
-        <button type="button" class="pill-button" onclick={() => (changingVersion = true)}>
+        <button
+          type="button"
+          class="pill-button"
+          disabled={filesBusy(instance.id)}
+          onclick={() => (changingVersion = true)}
+        >
           {t("changeVersion.change")}
         </button>
       </div>
@@ -71,7 +79,9 @@
       <div class="row">
         <div class="java">
           <span>{t("launchOptions.java")}</span>
-          <span class="hint path" title={launch.javaPath ?? undefined}
+          <span
+            class="hint path"
+            {@attach overflowTooltip(launch.javaPath ?? t("launchOptions.javaAuto"))}
             >{launch.javaPath ?? t("launchOptions.javaAuto")}</span
           >
         </div>
@@ -94,8 +104,8 @@
         </div>
       {/if}
       {#if info}
-        {@const recommended = info.recommended}
-        <label class="row">
+        {const recommended = $derived(info.recommended)}
+        <label class="row reveal">
           <span>{t("instance.memoryAuto")}</span>
           <input
             class="switch"
@@ -108,16 +118,18 @@
         </label>
 
         {#if manual === null}
-          <p class="hint">
+          <p class="hint reveal">
             {t("instance.memoryAutoHint", {
               amount: gigabytes(info.recommended),
               total: gigabytes(info.total),
             })}
           </p>
         {:else}
-          <div class="slider">
+          <div class="slider reveal">
             <input
               type="range"
+              class="range"
+              style:--fraction={(manual - MIN_MB) / Math.max(1, info.max - MIN_MB)}
               min={MIN_MB}
               max={info.max}
               step={STEP_MB}
@@ -129,7 +141,7 @@
             >
             <output>{gigabytes(manual)}</output>
           </div>
-          <p class="hint">{t("instance.memoryManualHint")}</p>
+          <p class="hint reveal">{t("instance.memoryManualHint")}</p>
         {/if}
       {/if}
 
@@ -147,9 +159,9 @@
       </label>
 
       {#if launch.autoJavaArgs}
-        <p class="hint">{t("launchOptions.autoArgsHint")}</p>
+        <p class="hint reveal">{t("launchOptions.autoArgsHint")}</p>
       {:else}
-        <label class="form-field">
+        <label class="form-field reveal">
           <span>{t("launchOptions.javaArgs")}</span>
           <input
             bind:value={launch.javaArgs}
@@ -158,7 +170,7 @@
             onchange={launch.save}
           >
         </label>
-        <p class="hint">{t("launchOptions.javaArgsHint")}</p>
+        <p class="hint reveal">{t("launchOptions.javaArgsHint")}</p>
         <input
           class="search"
           type="search"
@@ -178,12 +190,12 @@
               >
               <span>
                 {t(`launchOptions.flags.${flag}`)}
-                <span class="hint">{t(`launchOptions.flagHints.${flag}`)}</span>
+                <span class="hint reveal">{t(`launchOptions.flagHints.${flag}`)}</span>
                 <code>{JAVA_FLAGS[flag].join(" ")}</code>
               </span>
             </label>
           {:else}
-            <p class="hint">{t("launchOptions.flagsEmpty")}</p>
+            <p class="hint reveal">{t("launchOptions.flagsEmpty")}</p>
           {/each}
         </div>
       {/if}
@@ -200,9 +212,9 @@
   </div>
   <section class="group">
     <h2>{t("instance.backdrop")}</h2>
-    <p class="hint">{t("instance.backdropHint")}</p>
+    <p class="hint reveal">{t("instance.backdropHint")}</p>
     <BackdropPicker
-      bind:value={() => settings.instanceBackdrops[instance.id] ?? "app", setBackdrop}
+      bind:value={() => instanceBackdrop(instance.id), setBackdrop}
       options={INSTANCE_BACKDROPS}
       name="instance-backdrop"
       label={t("instance.backdrop")}
@@ -289,7 +301,6 @@
 
   .slider input {
     flex: 1;
-    accent-color: var(--accent);
   }
 
   output {

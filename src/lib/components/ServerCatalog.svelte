@@ -1,15 +1,13 @@
 <script lang="ts">
-  import { fly } from "svelte/transition";
   import { locale, t } from "#lib/i18n/index.svelte.ts";
   import { serverText as s } from "#lib/i18n/local-servers.ts";
   import { engines, type LocalServer, supportsPlugins } from "#lib/local-servers.ts";
   import { projectKey } from "#lib/state/catalog-search.svelte.ts";
   import type { ServerDetails } from "#lib/state/servers-details.svelte.ts";
   import type { ServerForm } from "#lib/state/servers-form.svelte.ts";
-  import { motionEnabled } from "#lib/state/settings.svelte.ts";
-  import CatalogPagination from "./CatalogPagination.svelte";
-  import CatalogPending from "./CatalogPending.svelte";
+  import { overflowTooltip, tooltip } from "#lib/tooltip.ts";
   import CatalogResult from "./CatalogResult.svelte";
+  import CatalogResults from "./CatalogResults.svelte";
   import CatalogSearchBar from "./CatalogSearchBar.svelte";
   import Segmented from "./Segmented.svelte";
   import ServerAddonActions from "./ServerAddonActions.svelte";
@@ -26,17 +24,20 @@
     { value: "fabric", label: engines.fabric },
   ];
   const catalog = $derived(details.catalog);
-  const vanilla = $derived(server.engine === "vanilla");
+  const serverId = $derived(server.id);
+  const engine = $derived(server.engine);
+  const version = $derived(server.version);
+  const vanilla = $derived(engine === "vanilla");
   const locked = $derived(busy || details.running || !!details.listError);
-  const plugins = $derived(supportsPlugins(vanilla ? catalog.preview : server.engine));
+  const plugins = $derived(supportsPlugins(vanilla ? catalog.preview : engine));
   const hint = $derived(s(plugins ? "findPlugin" : "findMod"));
   const numberFormat = $derived(new Intl.NumberFormat(locale(), { notation: "compact" }));
 
-  $effect(() => catalog.schedule(server.id, vanilla));
+  $effect(() => catalog.schedule(serverId, engine, version));
 </script>
 
 {#if vanilla}
-  <div class="preview">
+  <div class="preview reveal">
     <Segmented
       name="preview-engine"
       options={targets}
@@ -55,74 +56,57 @@
 {/if}
 <CatalogSearchBar bind:query={catalog.query} bind:source={catalog.source} {hint} maxlength={160} />
 {#if vanilla || details.running}
-  <p class="notice">{s(vanilla ? "vanillaHint" : "stopToInstall")}</p>
+  <p class="notice reveal">{s(vanilla ? "vanillaHint" : "stopToInstall")}</p>
 {:else if details.listError || details.checkError}
   <div class="notice" role="alert">
     <span class="error">{details.listError || `${s("checkFailed")} · ${details.checkError}`}</span>
-    <button type="button" class="pill-button" onclick={() => details.refreshAddons()}>
+    <button
+      type="button"
+      class="pill-button"
+      disabled={busy || details.checking}
+      onclick={() => details.refreshAddons()}
+    >
       {t("account.retry")}
     </button>
   </div>
 {/if}
 
-{#key catalog.hits[0]}
-  {#if catalog.hits.length}
-    <ul
-      class="catalog-results"
-      aria-busy={catalog.loading}
-      in:fly={{ y: 3, opacity: 0.3, duration: motionEnabled() ? 170 : 0 }}
-    >
-      {#each catalog.hits as hit (projectKey(hit))}
-        {@const key = projectKey(hit)}
-        {@const files = details.installed.get(key)}
-        <CatalogResult {hit} downloads={numberFormat.format(hit.downloads)}>
-          {#if !vanilla && files}
-            {#each files as file (file)}
-              {@const title = files.length > 1 ? file.name : hit.title}
-              {@const version = details.byHash.get(file.sha1)?.version}
-              <div class="managed">
-                <span title={file.name}>
-                  {files.length > 1
-                    ? file.name
-                    : file.enabled
-                      ? t("instance.added")
-                      : s("disabled")}
-                  {#if version && files.length === 1}
-                    · {version}
-                  {/if}
-                </span>
-                <ServerAddonActions {details} {file} {title} {locked} />
-              </div>
-            {/each}
-          {:else if !vanilla}
-            <button
-              type="button"
-              class="pill-button add primary"
-              disabled={locked || details.checking}
-              onclick={() => details.installAddon(hit)}
-            >
-              {catalog.installing === key ? t("instance.adding") : t("project.install")}
-            </button>
-          {/if}
-        </CatalogResult>
-      {/each}
-    </ul>
-  {/if}
-  {#if catalog.error}
-    <div class="status">
-      <p role="alert" class="error">{catalog.error}</p>
-      <button type="button" class="pill-button" onclick={() => catalog.retry()}>
-        {t("account.retry")}
-      </button>
-    </div>
-  {:else if catalog.loading && !catalog.hits.length}
-    <CatalogPending />
-  {:else if !catalog.hits.length}
-    <p class="status" role="status">{t("instance.nothingFound")}</p>
-  {:else if details.tab === "catalog"}
-    <CatalogPagination search={catalog} />
-  {/if}
-{/key}
+<CatalogResults search={catalog} active={details.tab === "catalog"}>
+  {#snippet row(hit)}
+    {const key = $derived(projectKey(hit))}
+    {const files = $derived(details.installed.get(key))}
+    <CatalogResult {hit} downloads={numberFormat.format(hit.downloads)}>
+      {#if !vanilla && files}
+        {#each files as file (file)}
+          {const title = $derived(files.length > 1 ? file.name : hit.title)}
+          {const version = $derived(details.byHash.get(file.sha1)?.version)}
+          <div class="managed">
+            <span {@attach files.length > 1 ? overflowTooltip(file.name) : tooltip(file.name)}>
+              {files.length > 1 ? file.name : file.enabled ? t("instance.added") : s("disabled")}
+              {#if version && files.length === 1}
+                · {version}
+              {/if}
+            </span>
+            <ServerAddonActions {details} {file} {title} {locked} />
+          </div>
+        {/each}
+      {:else if !vanilla}
+        {const label = $derived(
+          catalog.installing === key ? t("instance.adding") : t("project.install"),
+        )}
+        <button
+          type="button"
+          class="add"
+          aria-label={`${label} · ${hit.title}`}
+          disabled={locked || details.checking}
+          onclick={() => details.installAddon(hit)}
+        >
+          {label}
+        </button>
+      {/if}
+    </CatalogResult>
+  {/snippet}
+</CatalogResults>
 
 <style>
   .preview,
@@ -145,14 +129,6 @@
   .add {
     width: 10em;
     padding-inline: 8px;
-  }
-
-  .status {
-    display: grid;
-    justify-items: center;
-    gap: 12px;
-    padding: 32px 16px;
-    text-align: center;
   }
 
   .error {

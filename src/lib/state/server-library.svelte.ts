@@ -1,13 +1,29 @@
 import { listen } from "@tauri-apps/api/event";
 import { serverError } from "#lib/i18n/local-servers.ts";
-import { type LocalServer, local } from "#lib/local-servers.ts";
+import {
+  type InstallProgress,
+  type LocalServer,
+  local,
+  type ServerArchive,
+} from "#lib/local-servers.ts";
 
-type Stage = "engineStage" | "javaStage" | "fabricStage" | "loaderStage" | "backupStage";
+export type NewServer = Pick<LocalServer, "name" | "engine" | "version" | "port" | "memoryMb"> & {
+  archive?: ServerArchive;
+};
+type Installation = NewServer | Pick<LocalServer, "id" | "name" | "engine" | "version">;
+export type ActiveInstall = Pick<LocalServer, "name" | "engine" | "version"> & {
+  id?: string;
+  progress: InstallProgress;
+};
+
+export function installHref(draft: Installation | ActiveInstall) {
+  return "id" in draft && draft.id ? `/servers?server=${encodeURIComponent(draft.id)}` : "/servers";
+}
 
 export const serverLibrary = $state({
   servers: [] as LocalServer[],
-  installing: null as { name: string; stage: Stage; id?: string } | null,
-  installError: "",
+  installing: null as ActiveInstall | null,
+  failure: null as { draft: Installation; message: string } | null,
 });
 
 let revision = 0;
@@ -23,7 +39,14 @@ export function rememberServer(server: LocalServer) {
 export async function removeServer(id: string) {
   await local.remove(id);
   revision++;
-  serverLibrary.servers = serverLibrary.servers.filter((server) => server.id !== id);
+  setServers(serverLibrary.servers.filter((server) => server.id !== id));
+}
+
+function setServers(servers: LocalServer[]) {
+  serverLibrary.servers = servers;
+  const draft = serverLibrary.failure?.draft;
+  if (draft && "id" in draft && !servers.some((server) => server.id === draft.id))
+    serverLibrary.failure = null;
 }
 
 export async function reloadServers(): Promise<void> {
@@ -33,42 +56,50 @@ export async function reloadServers(): Promise<void> {
   if (sequence !== request) return;
   // An installation may finish while the directory is being read.
   if (revision !== start) return reloadServers();
-  serverLibrary.servers = result;
+  setServers(result);
 }
 
 export function installServer(options: Parameters<typeof local.create>[0]) {
-  return runInstallation(options.name, () => local.create(options));
+  const { name, engine, version, port, memoryMb, archive } = options;
+  return runInstallation({ name, engine, version, port, memoryMb, archive }, () =>
+    local.create(options),
+  );
 }
 
 export function changeServer(...args: Parameters<typeof local.change>) {
-  return runInstallation(args[0].name, () => local.change(...args), args[0].id);
+  const [{ id, name }, engine, version] = args;
+  return runInstallation({ id, name, engine, version }, () => local.change(...args));
 }
 
-async function runInstallation(name: string, task: () => Promise<LocalServer>, id?: string) {
+async function runInstallation(draft: Installation, task: () => Promise<LocalServer>) {
   if (serverLibrary.installing) return;
-  serverLibrary.installError = "";
-  serverLibrary.installing = { name, stage: "engineStage", id };
-  const stopListening = await listen<string>("local-server-install-stage", ({ payload }) => {
-    if (
-      serverLibrary.installing &&
-      (payload === "engine" ||
-        payload === "java" ||
-        payload === "fabric" ||
-        payload === "loader" ||
-        payload === "backup")
-    ) {
-      serverLibrary.installing.stage = `${payload}Stage`;
-    }
-  }).catch(() => undefined);
+  serverLibrary.failure = null;
+  const id = "id" in draft ? draft.id : undefined;
+  const { name, engine, version } = draft;
+  serverLibrary.installing = {
+    name,
+    engine,
+    version,
+    id,
+    progress: { stage: "engine", bytesDone: 0, bytesTotal: 0, percent: null },
+  };
+  const installation = serverLibrary.installing;
+  const stopListening = await listen<InstallProgress>(
+    "local-server-install-stage",
+    ({ payload }) => {
+      if (serverLibrary.installing === installation) installation.progress = payload;
+    },
+  ).catch(() => undefined);
   try {
     rememberServer(await task());
   } catch (error) {
-    serverLibrary.installError = serverError(error);
+    serverLibrary.failure = { draft, message: serverError(error) };
   } finally {
+    serverLibrary.installing = null;
     try {
       await stopListening?.();
-    } finally {
-      serverLibrary.installing = null;
+    } catch {
+      // The window may have closed while the installer was running.
     }
   }
 }

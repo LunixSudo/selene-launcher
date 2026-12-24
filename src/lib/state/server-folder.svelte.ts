@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import { type Entry, parentFolder, serverFileError } from "#lib/server-files.ts";
+import { serverError } from "#lib/i18n/local-servers.ts";
+import { type Entry, parentFolder } from "#lib/server-files.ts";
 import type { ServerWorkspace } from "./server-workspace.svelte.ts";
 
 function byName(a: Entry, b: Entry) {
@@ -43,7 +44,7 @@ export function serverFolder(getWorkspace: () => ServerWorkspace, getPath: () =>
         if (!stale) loaded = { path, entries: entries.sort(byName) };
       })
       .catch((err) => {
-        if (!stale) error = serverFileError(err);
+        if (!stale) error = serverError(err);
       })
       .finally(() => {
         if (!stale) loading = false;

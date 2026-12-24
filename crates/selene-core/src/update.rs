@@ -2,33 +2,30 @@
 
 use std::path::{Path, PathBuf};
 
-use futures_util::StreamExt;
 use reqwest::Client;
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use tokio::io::AsyncWriteExt;
+use semver::Version;
+use serde::Deserialize;
+use sha2::Sha256;
 
-use crate::{Error, Result, download};
+use crate::{Result, download};
 
 const LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/LunixSudo/selene-launcher/releases/latest";
 const INSTALLER_PREFIX: &str = "SeleneLauncher-Windows-Setup-";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Update {
     pub version: String,
     pub notes: String,
-    pub url: String,
-    #[serde(skip)]
+    url: String,
     sha256: String,
+    size: u64,
 }
 
 #[derive(Debug, Deserialize)]
 struct Release {
     tag_name: String,
-    #[serde(default)]
-    body: String,
+    body: Option<String>,
     assets: Vec<Asset>,
 }
 
@@ -36,6 +33,7 @@ struct Release {
 struct Asset {
     name: String,
     browser_download_url: String,
+    size: u64,
     /// `sha256:<hex>`, which GitHub computes on upload.
     digest: Option<String>,
 }
@@ -55,81 +53,124 @@ pub async fn check(client: &Client, current: &str) -> Result<Option<Update>> {
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
-    let release: Release = response.error_for_status()?.json().await?;
-    let version = release.tag_name.trim_start_matches('v');
+    let release = serde_json::from_slice(&crate::http::read_metadata(client, response).await?)?;
+    Ok(select_update(release, current))
+}
+
+fn select_update(release: Release, current: &str) -> Option<Update> {
+    let version = release.tag_name.strip_prefix('v')?;
     if !is_newer(version, current) {
-        return Ok(None);
+        return None;
     }
-    let installer = release.assets.into_iter().find_map(|asset| {
-        let sha256 = asset.digest?.strip_prefix("sha256:")?.to_owned();
-        let is_installer = asset.name.starts_with(INSTALLER_PREFIX)
-            && Path::new(&asset.name)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
-        is_installer.then_some((asset.browser_download_url, sha256))
-    });
-    Ok(installer.map(|(url, sha256)| Update {
+    let filename = format!("{INSTALLER_PREFIX}{version}.exe");
+    let url = format!(
+        "https://github.com/LunixSudo/selene-launcher/releases/download/{}/{filename}",
+        release.tag_name
+    );
+    let (size, sha256) = release.assets.into_iter().find_map(|asset| {
+        if asset.name != filename || asset.browser_download_url != url || asset.size == 0 {
+            return None;
+        }
+        let digest = asset.digest?;
+        let hash = digest.strip_prefix("sha256:")?;
+        (hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .then(|| (asset.size, hash.to_owned()))
+    })?;
+    Some(Update {
         version: version.to_owned(),
-        notes: release.body,
+        notes: release.body.unwrap_or_default(),
         url,
         sha256,
-    }))
+        size,
+    })
 }
 
 /// Downloads the installer into `dir` and checks it against the digest GitHub published.
 pub async fn download(client: &Client, update: &Update, dir: &Path) -> Result<PathBuf> {
-    tokio::fs::create_dir_all(dir)
-        .await
-        .map_err(|err| Error::io(dir, err))?;
     let path = dir.join(format!("{INSTALLER_PREFIX}{}.exe", update.version));
-    let mut file = tokio::fs::File::create(&path)
-        .await
-        .map_err(|err| Error::io(&path, err))?;
-    let mut hasher = Sha256::new();
-    let mut body = client
-        .get(&update.url)
-        .send()
-        .await?
-        .error_for_status()?
-        .bytes_stream();
-    while let Some(chunk) = body.next().await {
-        let chunk = chunk?;
-        hasher.update(&chunk);
-        file.write_all(&chunk)
-            .await
-            .map_err(|err| Error::io(&path, err))?;
-    }
-    file.flush().await.map_err(|err| Error::io(&path, err))?;
-    drop(file);
-
-    let actual = download::hex(&hasher.finalize());
-    if !actual.eq_ignore_ascii_case(&update.sha256) {
-        let _ = tokio::fs::remove_file(&path).await;
-        return Err(Error::ChecksumMismatch {
-            url: update.url.clone(),
-            expected: update.sha256.clone(),
-            actual,
-        });
-    }
+    download::verified::<Sha256>(
+        client,
+        &update.url,
+        &update.sha256,
+        update.size,
+        &path,
+        |_| {},
+    )
+    .await?;
     Ok(path)
 }
 
-/// Compares `major.minor.patch`; anything unparsable counts as older.
 fn is_newer(candidate: &str, current: &str) -> bool {
-    let parse = |version: &str| -> Option<(u32, u32, u32)> {
-        let mut parts = version.split(['.', '-']).map(str::parse::<u32>);
-        Some((
-            parts.next()?.ok()?,
-            parts.next()?.ok()?,
-            parts.next()?.ok()?,
-        ))
+    let (Ok(new), Ok(old)) = (Version::parse(candidate), Version::parse(current)) else {
+        return false;
     };
-    matches!((parse(candidate), parse(current)), (Some(new), Some(old)) if new > old)
+    new.pre.is_empty() && new.cmp_precedence(&old).is_gt()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_broken_download_keeps_the_previous_installer() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(format!("{INSTALLER_PREFIX}1.0.0.exe"));
+        std::fs::write(&path, b"previous").unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let update = Update {
+            version: "1.0.0".into(),
+            notes: String::new(),
+            url: format!("http://{}/installer", listener.local_addr().unwrap()),
+            sha256: "0".repeat(64),
+            size: 9,
+        };
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket.read(&mut [0; 1024]).await;
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nabc")
+                .await
+                .unwrap();
+        });
+        let client = Client::builder().no_proxy().build().unwrap();
+        assert!(download(&client, &update, dir.path()).await.is_err());
+        assert_eq!(std::fs::read(path).unwrap(), b"previous");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    fn release_with_installer() -> Release {
+        let name = format!("{INSTALLER_PREFIX}1.0.0.exe");
+        Release {
+            tag_name: "v1.0.0".into(),
+            body: None,
+            assets: vec![Asset {
+                browser_download_url: format!(
+                    "https://github.com/LunixSudo/selene-launcher/releases/download/v1.0.0/{name}"
+                ),
+                name,
+                size: 42,
+                digest: Some(format!("sha256:{}", "ab".repeat(32))),
+            }],
+        }
+    }
+
+    #[test]
+    fn only_offers_the_matching_installer_with_a_complete_digest() {
+        let valid = select_update(release_with_installer(), "0.9.9").unwrap();
+        assert_eq!(valid.version, "1.0.0");
+        assert_eq!(valid.size, 42);
+        assert!(select_update(release_with_installer(), "1.0.0").is_none());
+        let mut wrong = release_with_installer();
+        wrong.assets[0].digest = Some("sha256:abcd".into());
+        assert!(select_update(wrong, "0.9.9").is_none());
+        let mut other = release_with_installer();
+        other.assets[0].browser_download_url = "https://example.com/other.exe".into();
+        assert!(select_update(other, "0.9.9").is_none());
+        let mut older = release_with_installer();
+        older.tag_name = "v1.0.1".into();
+        assert!(select_update(older, "0.9.9").is_none());
+    }
 
     #[test]
     fn compares_versions() {
@@ -137,5 +178,9 @@ mod tests {
         assert!(is_newer("1.0.0", "0.10.0"));
         assert!(!is_newer("0.1.0", "0.1.0"));
         assert!(!is_newer("0.1", "0.0.1"));
+        assert!(!is_newer("1.2.3.4", "1.2.2"));
+        assert!(!is_newer("2.0.0-beta.1", "1.0.0"));
+        assert!(is_newer("1.0.0", "1.0.0-beta.1"));
+        assert!(!is_newer("1.0.0+build2", "1.0.0+build1"));
     }
 }

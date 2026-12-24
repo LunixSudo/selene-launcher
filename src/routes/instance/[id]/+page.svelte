@@ -1,14 +1,18 @@
 <script lang="ts">
   import { api, type ContentKind } from "#lib/api.ts";
+  import BackLink from "#lib/components/BackLink.svelte";
   import ContentCatalog from "#lib/components/ContentCatalog.svelte";
   import ContentList from "#lib/components/ContentList.svelte";
   import CrashNotice from "#lib/components/CrashNotice.svelte";
   import DetailHeader from "#lib/components/DetailHeader.svelte";
   import DetailTabs from "#lib/components/DetailTabs.svelte";
   import GameConsole from "#lib/components/GameConsole.svelte";
+  import GameTransfer from "#lib/components/GameTransfer.svelte";
   import InstanceSettings from "#lib/components/InstanceSettings.svelte";
   import LaunchButton from "#lib/components/LaunchButton.svelte";
   import LaunchTarget from "#lib/components/LaunchTarget.svelte";
+  import LibraryStatus from "#lib/components/LibraryStatus.svelte";
+  import PackDownloads from "#lib/components/PackDownloads.svelte";
   import ReportDialog from "#lib/components/ReportDialog.svelte";
   import ScreenshotGallery from "#lib/components/ScreenshotGallery.svelte";
   import Segmented from "#lib/components/Segmented.svelte";
@@ -17,36 +21,48 @@
   import UpdateNotice from "#lib/components/UpdateNotice.svelte";
   import WorldList from "#lib/components/WorldList.svelte";
   import WorldPicker from "#lib/components/WorldPicker.svelte";
+  import { describeError } from "#lib/errors.ts";
   import { playTime } from "#lib/format.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { UI_ICONS } from "#lib/icons.ts";
   import { LOADER_NAMES } from "#lib/loaders.ts";
+  import { withErrorToast } from "#lib/notify.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
   import { CatalogPreviews } from "#lib/state/catalog-search.svelte.ts";
-  import { DataPackWorlds } from "#lib/state/data-pack-worlds.svelte.ts";
   import { ContentPreviews, InstalledContent } from "#lib/state/installed-content.svelte.ts";
-  import { library, loadInstances } from "#lib/state/instances.svelte.ts";
+  import { InstanceWorlds } from "#lib/state/instance-worlds.svelte.ts";
+  import { activity, filesBusy, library, loadInstances } from "#lib/state/instances.svelte.ts";
   import { tooltip } from "#lib/tooltip.ts";
-  import { page } from "$app/state";
+  import { snapshot } from "$app/navigation";
+  import type { PageProps } from "./$types";
 
   type Tab = "content" | "catalog" | "worlds" | "servers" | "screenshots" | "settings" | "logs";
 
   let chosenTab = $state<Tab | null>(null);
   let refresh = $state(0);
   let chosenKind = $state<ContentKind>("mod");
-  let playWorld = $state("");
   let sharing = $state(false);
   let reporting = $state(false);
   let recheck = $state(0);
   let checking = $state(false);
 
-  const instance = $derived(library.instances.find((entry) => entry.id === page.params.id));
-  const launch = $derived(instance ? library.launches[instance.id] : undefined);
+  let { params }: PageProps = $props();
+  const instanceId = $derived(params.id);
+  const instance = $derived(library.byId.get(instanceId));
+  const launch = $derived(instance ? library.launches.get(instance.id) : undefined);
   const running = $derived(launch?.status === "running");
-  const COMMON_TABS: Tab[] = ["worlds", "servers", "screenshots", "settings", "logs"];
-
-  const tabs: Tab[] = ["content", "catalog", ...COMMON_TABS];
-  const kinds = $derived<ContentKind[]>(
+  const busy = $derived(launch?.status === "preparing" ? activity(instanceId) : null);
+  const packBusy = $derived(!!instance?.pack?.installing || library.updatingPacks.has(instanceId));
+  const tabs: Tab[] = [
+    "content",
+    "catalog",
+    "worlds",
+    "servers",
+    "screenshots",
+    "settings",
+    "logs",
+  ];
+  const kinds = $derived<[ContentKind, ...ContentKind[]]>(
     instance?.loader
       ? ["mod", "resourcePack", "shaderPack", "dataPack"]
       : ["resourcePack", "dataPack"],
@@ -55,17 +71,46 @@
   const kindOptions = $derived(
     kinds.map((value) => ({ value, label: t(`content.kinds.${value}`) })),
   );
-  const crash = $derived(instance ? library.crashes[instance.id] : undefined);
+  const crash = $derived(instance ? library.crashes.get(instance.id) : undefined);
   const panelId = $props.id();
   const tabOptions = $derived(tabs.map((id) => ({ id, label: t(`instance.${id}`) })));
-  const tab = $derived(chosenTab ?? tabs[0]);
-  const instanceId = $derived(page.params.id ?? "");
-  const worlds = $derived(new DataPackWorlds(instanceId));
+  const tab = $derived(chosenTab ?? "content");
+  const worlds = $derived(new InstanceWorlds(instanceId));
   const previews = $derived(new ContentPreviews(instanceId));
-  const catalogPreviews = new CatalogPreviews();
+  let catalogPreviews = $state.raw(new CatalogPreviews());
+  let positions = $state.raw<Partial<Record<Tab | ContentKind, { top: number }>>>({});
+  let filters = $state<Partial<Record<ContentKind, string>>>({});
+  snapshot({
+    id: "instance-detail",
+    capture: () => ({
+      id: instanceId,
+      createdAt: instance?.createdAt,
+      tab,
+      kind,
+      catalog: catalogPreviews.filters,
+      filters: { ...filters },
+      positions,
+    }),
+    restore: (view) => {
+      if (!instance || instance.id !== view.id || instance.createdAt !== view.createdAt) return;
+      catalogPreviews = new CatalogPreviews();
+      catalogPreviews.filters = view.catalog;
+      positions = view.positions;
+      filters = view.filters;
+      chosenKind = view.kind;
+      chosenTab = view.tab;
+    },
+    reset: () => {
+      chosenKind = "mod";
+      chosenTab = null;
+      positions = {};
+      filters = {};
+      catalogPreviews = new CatalogPreviews();
+    },
+  });
   const list = $derived.by(() => {
     if (tab !== "content") return null;
-    const world = kind === "dataPack" ? worlds.folder : null;
+    const world = kind === "dataPack" ? worlds.dataPackFolder : null;
     if (kind === "dataPack" && !world) return null;
     return new InstalledContent(instanceId, kind, world, previews);
   });
@@ -76,14 +121,14 @@
   }
 
   function panelFade(node: HTMLElement) {
-    if (list) node.scrollTop = 0;
-    return scrollFade(node);
+    if (tab === "catalog" || tab === "logs") return scrollFade(node);
+    const key = tab === "content" ? kind : tab;
+    positions[key] ??= { top: 0 };
+    return scrollFade(node, positions[key]);
   }
 
   const pickingWorld = $derived(kind === "dataPack" && (tab === "content" || tab === "catalog"));
-  $effect(() => {
-    if (pickingWorld) return worlds.connect();
-  });
+  $effect(() => (pickingWorld ? worlds.connect() : undefined));
 
   $effect(() => {
     if (!library.loaded) {
@@ -107,14 +152,17 @@
         : instance.version}
     >
       {#snippet facts()}
-        {#if instance.playSeconds >= 60}
+        {#if busy?.background}
+          <GameTransfer {busy} compact />
+        {:else if instance.playSeconds >= 60}
           {t("instances.playTime", { time: playTime(instance.playSeconds) })}
         {/if}
       {/snippet}
+      <PackDownloads instanceId={instance.id} />
       <button
         type="button"
         class={["round", { checking }]}
-        disabled={checking || !!instance.pack?.installing || !!library.updatingPacks[instance.id]}
+        disabled={checking || packBusy}
         aria-label={t("updates.check")}
         {@attach tooltip(t("updates.check"))}
         onclick={() => recheck++}
@@ -128,31 +176,53 @@
         class="round"
         aria-label={t("instances.openFolder")}
         {@attach tooltip(t("instances.openFolder"))}
-        onclick={() => api.openInstanceFolder(instance.id)}
+        onclick={() =>
+          withErrorToast(t("instances.openFolder"), () => api.openInstanceFolder(instance.id))}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.folder} /></svg>
       </button>
       <button
         type="button"
         class="round"
+        disabled={filesBusy(instanceId)}
+        aria-haspopup="dialog"
         aria-label={t("instance.share")}
         {@attach tooltip(t("instance.share"))}
         onclick={() => (sharing = true)}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.share} /></svg>
       </button>
-      <LaunchButton {instance} {launch} variant="detail" world={playWorld} />
+      <LaunchButton
+        {instance}
+        {launch}
+        variant="detail"
+        world={worlds.playFolder}
+        describedBy={launch?.status === "failed" ? `${panelId}-launch-error` : undefined}
+      />
       {#if !instance.pack?.installing}
-        <LaunchTarget {instance} {running} bind:value={playWorld} />
+        <LaunchTarget {instance} {running} {worlds} />
       {/if}
     </DetailHeader>
 
-    {#if crash}
+    {#if launch?.status === "failed"}
+      <div class="launch-error">
+        <p id="{panelId}-launch-error" role="alert">{describeError(launch.error)}</p>
+        <button
+          class="icon-button"
+          type="button"
+          aria-label={t("account.dismiss")}
+          {@attach tooltip(t("account.dismiss"))}
+          onclick={() => library.launches.delete(instance.id)}
+        >
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M5 15 15 5" /></svg>
+        </button>
+      </div>
+    {:else if crash}
       <CrashNotice
         {crash}
         onlogs={() => (chosenTab = "logs")}
         onreport={() => (reporting = true)}
-        ondismiss={() => delete library.crashes[instance.id]}
+        ondismiss={() => library.crashes.delete(instance.id)}
       />
     {/if}
 
@@ -164,7 +234,7 @@
         {list}
         {recheck}
         bind:checking
-        disabled={running || library.tasks[instance.id] !== undefined}
+        disabled={filesBusy(instance.id)}
         onupdated={contentChanged}
       />
 
@@ -177,9 +247,12 @@
       />
     </div>
 
-    {#key tab}
+    {#key `${instanceId}:${tab}`}
       <div
-        class={["content", { files: tab === "worlds" || tab === "screenshots" }]}
+        class={[
+          "content reveal-panel",
+          { catalog: tab === "catalog", files: tab === "worlds" || tab === "screenshots" },
+        ]}
         id={panelId}
         role="tabpanel"
         aria-labelledby={`${panelId}-${tab}`}
@@ -200,7 +273,11 @@
             {/if}
             {#if list}
               {#key list}
-                <ContentList {list} {refresh} />
+                <ContentList
+                  {list}
+                  {refresh}
+                  bind:query={() => filters[kind] ?? "", (value) => (filters[kind] = value)}
+                />
               {/key}
             {/if}
             <button
@@ -222,7 +299,7 @@
             oninstall={contentChanged}
           />
         {:else if tab === "worlds"}
-          <WorldList instanceId={instance.id} />
+          <WorldList {worlds} />
         {:else if tab === "servers"}
           <ServerList instanceId={instance.id} />
         {:else if tab === "screenshots"}
@@ -233,7 +310,7 @@
           {#if !instance.loader}
             <p class="muted">{t("instance.noLoader")}</p>
           {/if}
-          {#key instance.id}
+          {#key JSON.stringify([instance.id, instance.createdAt])}
             <InstanceSettings {instance} />
           {/key}
         {/if}
@@ -242,6 +319,12 @@
   </section>
 
   <ShareDialog {instance} bind:open={sharing} />
+{:else}
+  <section class="page">
+    <BackLink />
+    <h1 class="page-title">{t("instances.title")}</h1>
+    <LibraryStatus />
+  </section>
 {/if}
 
 <style>
@@ -255,6 +338,25 @@
     .page {
       --instance-gap: 10px;
     }
+  }
+
+  .launch-error {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 10px 6px 14px;
+    border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--danger) 8%, var(--surface-solid));
+  }
+
+  .launch-error p {
+    margin: 0;
+    color: var(--danger-text);
+    font-size: 14px;
+    font-weight: 650;
+    overflow-wrap: anywhere;
   }
 
   .navigation {

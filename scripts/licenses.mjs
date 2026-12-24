@@ -93,6 +93,17 @@ function render(packages) {
   ].join("\n");
 }
 
-const packages = [...rustPackages(), ...jsPackages()];
+const packages = [
+  ...rustPackages(),
+  ...jsPackages(),
+  {
+    name: "PrismarineJS/minecraft-data",
+    version: "0472b895985a",
+    license: "MIT",
+    source:
+      "https://github.com/PrismarineJS/minecraft-data/tree/0472b895985a7be903a86dfd8ce814c1edb8d8d2",
+    texts: [readFileSync("scripts/licenses/minecraft-data.txt", "utf8").trim()],
+  },
+];
 writeFileSync(OUTPUT, `${render(packages)}\n`);
 console.log(`${packages.length} packages written to ${OUTPUT}`);

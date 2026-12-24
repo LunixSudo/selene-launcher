@@ -22,9 +22,8 @@ and there is no cracked mode.
 - It runs well on old PCs. Memory, Java and its flags are picked from your RAM, processor and
   mods, the game starts on the discrete graphics card, and the launcher gets out of the way
   while you play. The default style has no blur and no endless animations.
-- Downloads keep working when a site is down. If Mojang, a loader site, Modrinth or
-  CurseForge cannot be reached, files come from their official mirrors and then from public
-  ones, still checked against the official checksums.
+- If a download stalls or the file fails verification, Selene tries another source
+  when one is available. The [privacy policy](PRIVACY.md) lists the services it contacts.
 - Modrinth and CurseForge share one catalog. Dependencies are added for you, and modpack
   updates keep the add-ons you put in yourself.
 - The launcher has no servers of its own, no analytics and no ads.
@@ -44,13 +43,16 @@ and there is no cracked mode.
   downloaded for each.
 - Fabric, Quilt, Forge (from 1.7.10) and NeoForge. Forge and NeoForge run their own
   installer in the background, without windows.
-- A new instance downloads everything right away, so the first start is quick, and an
-  installed game starts without checking all its files again.
+- Selene downloads the game in advance. If the connection drops and the source supports
+  resuming a transfer, Selene can continue where it left off.
 - Automatic memory: from 3 GB for vanilla up to 10 GB for big packs, at most half of the RAM.
   Games on Java 19 and newer keep their loaded classes and start faster the next time.
-- Fallbacks when a site is down: the official mirrors of Mojang, Fabric and Forge, then
-  [BMCLAPI](https://bmclapidoc.bangbang93.com/). Java falls back to Eclipse Temurin from
-  [Adoptium](https://adoptium.net/) and to [Azul Zulu](https://www.azul.com/downloads/).
+- Official mirrors and [BMCLAPI](https://bmclapidoc.bangbang93.com/) cover many game
+  and loader files. Maven Central and Modrinth provide copies of selected libraries.
+  Selene verifies Purpur copies against both the publisher's MD5 and a SHA-256
+  bundled for that exact build. New builds without a SHA-256 use Purpur directly.
+- If Mojang's Java is unavailable, Selene can install Eclipse Temurin from
+  [Adoptium](https://adoptium.net/) or TUNA, or [Azul Zulu](https://www.azul.com/downloads/).
 
 ### Instances
 
@@ -68,31 +70,89 @@ and there is no cracked mode.
 - Updates on the release channel you installed, a warning before turning on something made
   for another version, and a mark on two copies of one mod.
 - On Forge, OptiFine installs from its official site opened inside the launcher.
-- Modpacks by game version, in the version you pick, updated later without losing your own
-  add-ons. Import and export `.mrpack` and CurseForge `.zip`, or drop them on the window.
+- Pick a modpack version and keep your own add-ons when updating. Import and export
+  `.mrpack` and CurseForge `.zip` files. Drop several archives onto the window at once.
+  Each instance lists any files you need to download by hand.
+- In Instances, choose **From other launchers**. All available instances start selected.
+  Clear the ones you want to skip, then choose **Copy**.
+  Selene checks the usual folders for Minecraft Launcher, Prism Launcher, MultiMC, PolyMC,
+  Lunar Client, Modrinth App, CurseForge, ATLauncher and GDLauncher. Close the game first
+  and only import mods and scripts you trust. Each copy includes worlds with player progress
+  and data packs, mods, settings, resource packs, shaders, screenshots and the server list.
+  Profiles that share worlds get independent saves. Launcher accounts and Java installations
+  stay behind. Selene compares the files with the originals. After copying, you can separately
+  confirm moving an eligible standalone Prism Launcher, MultiMC, PolyMC, CurseForge or
+  ATLauncher instance to the trash. Shared folders always stay in place.
+- If an instance or local server name is taken, Selene adds a number such as `(2)`.
+  You can see the new name in the form before you confirm.
+- Find installed add-ons by name or file name with Ctrl+F.
 
 ### Playing
 
-- Worlds with renaming and backups, servers with joining in one click, and screenshots.
-- A game console, crash analysis with advice and a button that stops a hung game.
+- Rename worlds, back them up and restore them to separate folders. In Minecraft 1.20
+  and later, pick a world next to Play to open it directly.
+- Join a server in one click. Run Vanilla, Fabric, Quilt, Forge, NeoForge, Paper or Purpur
+  locally with a console, file editor and backups.
+- Choose **Import ZIP** in **Local servers** or drop a server ZIP onto the window.
+  Import one archive at a time. Selene creates a separate server with its own port.
+  A Selene export includes the server software and Minecraft version in its manifest.
+  For a zipped server folder, include `server.properties` and select the original
+  software and version. Only import archives you trust. Mods and plugins can run
+  code when you start the server. Follow the installation in **Downloads**.
+- In the server console or a `.mcfunction` file, type `effect give Alex ` to see effects
+  for that Minecraft version. Use the arrow keys to choose, Tab to insert and Ctrl+Space
+  to reopen the list. Hints like `<seconds>` stay out of the command. In the console,
+  Ctrl+Z undoes an edit or a completion and Ctrl+Y restores it.
+- Completion also works inside arguments. Try `particle dust{` to choose color and scale
+  on 1.20.5 or later, or `data get entity @s Inventory[0].` for the fields of the first
+  item. On 1.20.2 and later the editor follows `\` line continuations and suggests macro
+  parameter names from the current file. Typing an opening bracket inserts its match.
+- The editor also suggests keys and values in `server.properties`, plugin descriptors
+  and data pack files. In a recipe, Tab can fill in a symbol from the pattern. In an
+  advancement, it follows the selected trigger and suggests criteria from the same file.
+  In a loot table, choose an entry type to see its fields. Tab also works inside
+  nested predicates, item modifiers and number providers.
+- On Paper and Purpur 1.21.4 and later, try `paper playermobcaps ` to see player
+  names or `execute run ` to see commands, including those declared by plugins.
+  Running `help` or `lp help` can add more suggestions for this session. Some
+  commands registered at runtime only appear when the server provides them.
+- The [optional Paper plugin](integrations/paper/) can ask a running Paper 1.21.4
+  server for suggestions. Choose **Paper** or press Ctrl+Shift+Space to share the
+  text up to the cursor with the server and its plugins. Tab alone stays local.
+- Zoom in on screenshots, move between them with the arrow keys and copy them.
+- Switch tabs in an instance and return to the same catalog search, categories and
+  sort order. Selene checks the installed files again when you return.
+- Results and empty folders fade in as they load. Turn off animations to see them
+  immediately.
+- Search the game console or filter by warnings and errors. If the game crashes, Selene
+  suggests a possible cause.
 - A Discord status that can be turned off.
 
 ### Skins
 
-- An animated 3D preview, a library of saved skins and a row of capes to try on.
+- Turn the animated 3D preview with the keyboard, search your saved skins and try on capes.
+  Flight keeps the player close to the camera and adjusts the wings to fit the preview.
 
 ### Launcher
 
-- A three-step guide on the first start: looks or speed (speed is suggested for older
-  graphics), Microsoft sign-in and a first instance, plain or with FPS mods.
+- On first launch, choose a look and create your first instance with or without FPS mods.
+  Selene suggests the faster preset for older graphics cards. You can sign in with Microsoft
+  right away or choose **Sign in later** to set up instances and try on skins before playing.
+  If the version list fails to load, retry from the same screen.
 - Light and dark themes, Mica and glass styles, optional live backgrounds, animations and
   click sounds, a pixel font in the style of Minecraft, and style presets of your own.
+- Preview 11 live backgrounds in either theme. Adjust the hue and speed or mirror the
+  scene. The launcher can show a still frame when WebGL is unavailable.
 - Russian and English, plus machine translations into Ukrainian, German, Spanish, Brazilian
   Portuguese, Polish, Turkish and Chinese, picked from the system language.
 - Settings saved to a file and loaded on another PC.
-- Updates from GitHub Releases checked against SHA-256, and "Report a problem" that fills in
-  a bug report for you.
-- Portable mode: an empty `portable.txt` next to the executable keeps all data beside it.
+- Updates from GitHub Releases checked against SHA-256. Review a problem report and
+  optionally include a log excerpt before opening GitHub, where you decide whether to post it.
+- With `portable.txt` beside the executable, Selene keeps the library and webview data in
+  the adjacent `data` folder. Each portable folder opens its own window. Sign out before
+  moving it because sign-in credentials stay in the system store. Older portable builds
+  shared interface preferences and editor drafts with the installed copy. Save any open
+  drafts and export settings in the old copy before switching.
 
 ## Requirements
 
@@ -129,7 +189,7 @@ again after an update that changes it.
 ## Building
 
 Requirements: Rust (rustup installs the version pinned in `rust-toolchain.toml`), Node.js 26,
-pnpm 10 and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS.
+pnpm 12.30.1 and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS.
 
 ```sh
 pnpm install
@@ -142,13 +202,16 @@ Release build:
 pnpm tauri build
 ```
 
-Release builds take the CurseForge API key from the `CURSEFORGE_API_KEY`
-environment variable at build time. Without it, only Modrinth is available in releases.
+Standard releases embed the value of `CURSEFORGE_API_KEY` at build time. Without it,
+only Modrinth is available. Keep personal keys out of distributed builds.
 
 For local development on Windows, leave that variable unset and add a generic
 credential in Windows Credential Manager. Use `curseforge.io.github.lunixsudo.selene.dev`
 as the address, `curseforge` as the user name and the API key as the password.
-Debug builds read this credential at startup.
+Run `pnpm tauri build --features local-preview` for a Windows preview. The launcher
+reads the credential at startup and ignores the build-time key in this mode. Debug
+builds also read the credential when the variable is unset. Restart Selene after
+adding or replacing the key.
 
 `pnpm build` also writes `static/third-party-licenses.txt` from `cargo metadata` and the
 installed npm packages, which the launcher shows under Settings → Third-party licenses, and

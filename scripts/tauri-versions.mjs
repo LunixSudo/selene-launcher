@@ -2,6 +2,15 @@ import { readFileSync } from "node:fs";
 
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
 const { dependencies } = JSON.parse(read("package.json"));
+const cli = JSON.parse(read("node_modules/@tauri-apps/cli/package.json"));
+const template = read("src-tauri/nsis/installer.nsi");
+if (template.split(/\r?\n/, 1)[0] !== `; @tauri-apps/cli ${cli.version}`) {
+  console.error(
+    `Review the NSIS template and both language files for Tauri CLI ${cli.version} (see CONTRIBUTING.md).`,
+  );
+  process.exitCode = 1;
+}
+
 const lock = read("Cargo.lock");
 const crates = new Map(
   [...lock.matchAll(/^name = "(tauri(?:-plugin-[\w-]+)?)"\r?\nversion = "([^"]+)"/gm)].map(

@@ -1,29 +1,27 @@
-//! Helping players tell us what went wrong: the launcher log, and a bug report on GitHub
-//! filled in from inside the launcher.
-
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, Url};
 use tauri_plugin_opener::OpenerExt;
 
+use crate::diagnostics;
 use crate::error::{CommandError, CommandResult};
 use crate::state::Launcher;
 
 const NEW_ISSUE: &str = "https://github.com/LunixSudo/selene-launcher/issues/new";
-/// GitHub refuses addresses much longer than this, so only as much of the end of the log as
-/// fits goes into the text. The whole log is saved next to it for the player to attach.
 const MAX_URL_LEN: usize = 7500;
 const MAX_LOG_CHARS: usize = 4000;
-const MIN_LOG_CHARS: usize = 200;
 const MAX_DESCRIPTION_CHARS: usize = 2000;
 const REPORT_FILE: &str = "selene-report.log";
 const MAX_UI_ERROR_CHARS: usize = 2000;
 
-/// Errors the interface hit on its own, which would otherwise only reach the dev tools.
 #[tauri::command]
 pub fn log_ui_error(message: String) {
-    let message: String = message.chars().take(MAX_UI_ERROR_CHARS).collect();
-    log::error!("interface: {message}");
+    let end = message
+        .char_indices()
+        .nth(MAX_UI_ERROR_CHARS)
+        .map_or(message.len(), |(i, _)| i);
+    log::error!("interface: {}", &message[..end]);
 }
 
 #[tauri::command(async)]
@@ -33,72 +31,95 @@ pub fn open_logs_folder(app: AppHandle, launcher: State<'_, Launcher>) -> Comman
     super::saves::open_path(&app, &dir)
 }
 
-/// Opens a new bug report on GitHub with the player's words, the launcher version and system.
-/// With the log, the whole of it is saved as a file and shown in its folder, ready to be dropped
-/// into the report, and its end is put into the text in case it is not. Sending stays with them.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportDraft {
+    version: String,
+    system: String,
+    game: String,
+    description: String,
+    log: Option<String>,
+}
+
+impl ReportDraft {
+    fn url(&self) -> CommandResult<Url> {
+        if self.description.trim().is_empty()
+            || self.description.chars().count() > MAX_DESCRIPTION_CHARS
+        {
+            return Err(CommandError::ReportTooLong);
+        }
+        let mut url = Url::parse_with_params(
+            NEW_ISSUE,
+            [
+                ("template", "bug_report.yml"),
+                ("version", &self.version),
+                ("system", &self.system),
+                ("instance", &self.game),
+                ("what", &self.description),
+            ],
+        )
+        .map_err(std::io::Error::other)?;
+        if let Some(log) = self.log.as_deref().filter(|log| !log.is_empty()) {
+            url.query_pairs_mut().append_pair("log", log);
+        }
+        if url.as_str().len() > MAX_URL_LEN {
+            return Err(CommandError::ReportTooLong);
+        }
+        Ok(url)
+    }
+
+    // Only the excerpt can shrink. The player's description must survive URL encoding intact.
+    fn with_log(mut self, log: &str) -> CommandResult<Self> {
+        self.url()?;
+        let mut budget = MAX_LOG_CHARS;
+        loop {
+            self.log = Some(tail(log, budget).to_owned());
+            match self.url() {
+                Ok(_) => return Ok(self),
+                Err(CommandError::ReportTooLong) if budget > 0 => budget /= 2,
+                Err(err) => return Err(err),
+            }
+        }
+    }
+}
+
 #[tauri::command]
-pub async fn report_problem(
+pub async fn preview_report(
     app: AppHandle,
     launcher: State<'_, Launcher>,
     description: String,
     game: String,
     with_log: bool,
-) -> CommandResult<()> {
-    let base = vec![
-        ("template", "bug_report.yml".to_owned()),
-        ("labels", "bug".to_owned()),
-        ("version", app.package_info().version.to_string()),
-        (
-            "system",
-            format!("{}, {}", system(), crate::hardware::summary()),
-        ),
-        ("instance", game.trim().to_owned()),
-    ];
-    let logs = launcher.data_dir.join("logs");
-    // Kept out of the logs folder, so nobody has to tell two logs apart there.
-    let report_dir = std::env::temp_dir().join("SeleneLauncher");
-    let report = report_dir.join(REPORT_FILE);
-    let log = if with_log {
-        tokio::fs::create_dir_all(&report_dir).await?;
-        let log = hide_home(
-            &tokio::fs::read_to_string(logs.join("launcher.log"))
-                .await
-                .unwrap_or_default(),
-        );
-        tokio::fs::write(&report, &log).await?;
-        Some(log)
-    } else {
-        None
+) -> CommandResult<ReportDraft> {
+    let draft = ReportDraft {
+        version: app.package_info().version.to_string(),
+        system: format!("{}, {}", system(), crate::hardware::summary()),
+        game: game.trim().to_owned(),
+        description: description.trim().to_owned(),
+        log: None,
     };
-    // Encoding makes Cyrillic and punctuation several times longer, so the end of the log, and
-    // then the description, shrink until the whole address fits. The full log is in the file.
-    let mut log_chars = if log.is_some() { MAX_LOG_CHARS } else { 0 };
-    let mut description_chars = MAX_DESCRIPTION_CHARS;
-    let url = loop {
-        let mut params = base.clone();
-        params.push((
-            "what",
-            description.trim().chars().take(description_chars).collect(),
-        ));
-        if log.is_some() {
-            params.push(("log", log_section(log.as_deref(), log_chars)));
-        }
-        let url = issue_url(&params)?;
-        if url.as_str().len() <= MAX_URL_LEN || description_chars == 0 {
-            break url;
-        }
-        if log_chars > 0 {
-            log_chars = if log_chars > MIN_LOG_CHARS {
-                log_chars / 2
-            } else {
-                0
-            };
-        } else {
-            description_chars /= 2;
-        }
-    };
-    let opener = app.opener();
     if with_log {
+        draft.with_log(&read_log(&launcher.data_dir).await?)
+    } else {
+        draft.url()?;
+        Ok(draft)
+    }
+}
+
+#[tauri::command]
+pub async fn report_problem(
+    app: AppHandle,
+    launcher: State<'_, Launcher>,
+    draft: ReportDraft,
+) -> CommandResult<()> {
+    let url = draft.url()?;
+    let opener = app.opener();
+    if draft.log.is_some() {
+        let report = std::env::temp_dir()
+            .join("SeleneLauncher")
+            .join(REPORT_FILE);
+        let log = read_log(&launcher.data_dir).await?;
+        selene_core::fs::write_atomic(&report, log.as_bytes()).await?;
         opener.reveal_item_in_dir(&report).map_err(opener_error)?;
     }
     opener
@@ -106,17 +127,12 @@ pub async fn report_problem(
         .map_err(opener_error)
 }
 
-fn log_section(log: Option<&str>, chars: usize) -> String {
-    let note = format!("Full log: drop `{REPORT_FILE}` from the folder the launcher opened here.");
-    match log {
-        Some(log) if chars > 0 => format!("{note}\n\n```\n{}\n```", tail(log, chars)),
-        _ => note,
-    }
-}
-
-fn issue_url(params: &[(&str, String)]) -> CommandResult<Url> {
-    Url::parse_with_params(NEW_ISSUE, params)
-        .map_err(|err| CommandError::Io(std::io::Error::other(err)))
+async fn read_log(data_dir: &Path) -> CommandResult<String> {
+    let file = data_dir.join("logs/launcher.log");
+    tokio::task::spawn_blocking(move || diagnostics::report_log(&file))
+        .await
+        .map_err(std::io::Error::other)?
+        .map_err(|_| CommandError::LogUnavailable)
 }
 
 fn opener_error(err: tauri_plugin_opener::Error) -> CommandError {
@@ -128,65 +144,117 @@ pub(crate) fn system() -> String {
     format!("{os}, {}", std::env::consts::ARCH)
 }
 
-/// The home folder carries the player's account name, which a public report does not need.
-/// Java and mods write it with either slash and in any letter case.
-fn hide_home(log: &str) -> String {
-    match std::env::home_dir().as_deref().and_then(Path::to_str) {
-        Some(home) if !home.is_empty() => hide(log, home),
-        _ => log.to_owned(),
-    }
-}
-
-fn hide(log: &str, home: &str) -> String {
-    let forms = [home.replace('/', "\\"), home.replace('\\', "/")];
-    let mut log = log.to_owned();
-    for form in forms {
-        log = replace_ignoring_case(&log, &form, "~");
-    }
-    log
-}
-
-fn replace_ignoring_case(text: &str, from: &str, to: &str) -> String {
-    // ASCII lowercasing keeps every byte where it was, so positions carry over to `text`.
-    let lower = text.to_ascii_lowercase();
-    let needle = from.to_ascii_lowercase();
-    if needle.is_empty() {
-        return text.to_owned();
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut last = 0;
-    for (start, _) in lower.match_indices(&needle) {
-        if start < last {
-            continue;
-        }
-        out.push_str(&text[last..start]);
-        out.push_str(to);
-        last = start + needle.len();
-    }
-    out.push_str(&text[last..]);
-    out
-}
-
-/// The last `max` characters, starting at a whole line.
 fn tail(log: &str, max: usize) -> &str {
-    let Some((start, _)) = log.char_indices().rev().nth(max) else {
+    let Some((start, previous)) = log.char_indices().rev().nth(max) else {
         return log;
     };
-    let rest = &log[start..];
-    rest.split_once('\n').map_or(rest, |(_, whole)| whole)
+    let rest = &log[start + previous.len_utf8()..];
+    if previous == '\n' {
+        return rest;
+    }
+    rest.split_once('\n')
+        .filter(|(_, whole)| !whole.is_empty())
+        .map_or(rest, |(_, whole)| whole)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn draft(description: &str) -> ReportDraft {
+        ReportDraft {
+            version: "0.1.0".into(),
+            system: "Windows 11 x86_64".into(),
+            game: "1.21.4, Fabric".into(),
+            description: description.into(),
+            log: None,
+        }
+    }
+
     #[test]
-    fn hides_the_home_folder_in_any_form() {
-        let log = "C:\\Users\\Ivan\\x | file:/C:/Users/Ivan/y | c:\\users\\ivan\\z | Ivan";
-        assert_eq!(
-            hide(log, "C:\\Users\\Ivan"),
-            "~\\x | file:/~/y | ~\\z | Ivan"
+    fn report_only_includes_the_reviewed_fields() {
+        let input = "Не запускается + нет кнопки\n&labels=anything #1";
+        let url = draft(input).url().unwrap();
+        assert_eq!(url.as_str().split_once('?').unwrap().0, NEW_ISSUE);
+        assert!(url.fragment().is_none());
+        let params: Vec<_> = url.query_pairs().collect();
+        assert_eq!(params.len(), 5);
+        assert!(
+            params
+                .iter()
+                .any(|(key, value)| key == "what" && value == input)
         );
+        assert!(
+            params
+                .iter()
+                .all(|(key, _)| key != "labels" && key != "log")
+        );
+    }
+
+    #[test]
+    fn a_long_log_makes_room_for_the_whole_description() {
+        let input = "Ошибка при запуске\n".repeat(54);
+        let log = "Длинная строка на русском\r\n".repeat(400);
+        let preview = draft(&input).with_log(&log).unwrap();
+        let excerpt = preview.log.as_deref().unwrap();
+        assert!(!excerpt.is_empty() && log.ends_with(excerpt));
+        let url = preview.url().unwrap();
+        assert!(url.as_str().len() <= MAX_URL_LEN);
+        assert!(
+            url.query_pairs()
+                .any(|(key, value)| key == "what" && value == input)
+        );
+        assert!(
+            url.query_pairs()
+                .any(|(key, value)| key == "log" && value == excerpt)
+        );
+    }
+
+    #[test]
+    fn rejects_oversized_descriptions_instead_of_truncating_them() {
+        for description in ["x".repeat(MAX_DESCRIPTION_CHARS + 1), "界".repeat(1000)] {
+            let problem = draft(&description);
+            assert!(matches!(problem.url(), Err(CommandError::ReportTooLong)));
+            assert!(matches!(
+                problem.with_log("sample"),
+                Err(CommandError::ReportTooLong)
+            ));
+        }
+        let problem = draft(&"x".repeat(MAX_DESCRIPTION_CHARS));
+        assert!(problem.url().is_ok());
+    }
+
+    #[tokio::test]
+    async fn the_log_can_change_after_the_player_reviewed_the_draft() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        assert!(matches!(
+            read_log(root).await,
+            Err(CommandError::LogUnavailable)
+        ));
+        std::fs::create_dir(root.join("logs")).unwrap();
+        let path = root.join("logs/launcher.log");
+        std::fs::write(&path, "preview\n--accessToken sample\nend").unwrap();
+        let preview = draft("problem")
+            .with_log(&read_log(root).await.unwrap())
+            .unwrap();
+        let ipc = serde_json::to_string(&preview).unwrap();
+        std::fs::write(&path, "later").unwrap();
+        let from_ui: ReportDraft = serde_json::from_str(&ipc).unwrap();
+        let url = from_ui.url().unwrap();
+        assert!(
+            url.query_pairs()
+                .any(|(key, value)| key == "log" && value == "preview\n[redacted]\nend")
+        );
+        assert!(!url.as_str().contains("later"));
+        assert!(!ipc.contains("sample"));
+    }
+
+    #[test]
+    fn log_tail_never_exceeds_the_character_budget() {
+        assert_eq!(tail("очень длинная строка", 6), "строка");
+        assert_eq!(tail("a", 0), "");
+        assert_eq!(tail("первая\nвторая", 6), "вторая");
     }
 
     #[test]

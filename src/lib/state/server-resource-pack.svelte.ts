@@ -1,4 +1,5 @@
-import { readServerText, serverFileError, writeServerText } from "#lib/server-files.ts";
+import { serverError } from "#lib/i18n/local-servers.ts";
+import { readServerText, writeServerText } from "#lib/server-files.ts";
 import { packProperties, readResourcePack, supportsRequiredPack } from "#lib/server-properties.ts";
 
 export interface ResourcePackOptions {
@@ -26,20 +27,23 @@ export class ServerResourcePack {
     if (this.original === null) void this.read();
   }
 
+  private loadProperties(text: string) {
+    const pack = readResourcePack(text);
+    this.original = text;
+    this.url = pack.url;
+    this.sha1 = pack.sha1;
+    this.required = pack.required;
+  }
+
   async read() {
     if (this.busy) return;
     this.busy = true;
     this.error = "";
     this.saved = false;
     try {
-      const current = await readServerText(this.options().id, path);
-      const pack = readResourcePack(current);
-      this.original = current;
-      this.url = pack.url;
-      this.sha1 = pack.sha1;
-      this.required = pack.required;
+      this.loadProperties(await readServerText(this.options().id, path));
     } catch (err) {
-      this.error = serverFileError(err);
+      this.error = serverError(err);
     } finally {
       this.busy = false;
     }
@@ -57,10 +61,10 @@ export class ServerResourcePack {
         required: this.required && this.supportsRequired,
       });
       await writeServerText(this.options().id, path, this.original, text);
-      this.original = text;
+      this.loadProperties(text);
       this.saved = true;
     } catch (err) {
-      this.error = serverFileError(err);
+      this.error = serverError(err);
     } finally {
       this.busy = false;
     }

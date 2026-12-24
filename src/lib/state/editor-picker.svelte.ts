@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { serverFileError } from "#lib/server-files.ts";
+import { serverError } from "#lib/i18n/local-servers.ts";
 
 export interface Choice {
   value: string;
@@ -49,8 +49,8 @@ export function matchChoices(choices: Choice[], input: string) {
   if (!query) return choices.slice(0, 60);
   const groups: Choice[][] = [[], [], [], [], []];
   for (const choice of choices) {
-    const group = rank(choice, query);
-    if (group >= 0 && groups[group].length < 60) groups[group].push(choice);
+    const group = groups[rank(choice, query)];
+    if (group && group.length < 60) group.push(choice);
   }
   return groups.flat().slice(0, 60);
 }
@@ -117,7 +117,7 @@ export class FilePicker {
       this.paths = result.paths;
       this.limited = result.truncated;
     } catch (error) {
-      if (request === this.request) this.error = serverFileError(error);
+      if (request === this.request) this.error = serverError(error);
     } finally {
       if (request === this.request) this.loading = false;
     }

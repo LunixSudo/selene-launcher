@@ -1,7 +1,7 @@
 float meteor(vec2 uv) {
   const vec2 direction = vec2(-0.8, -0.6);
   const float trailLength = 0.25;
-  float travel = mod(u_time, 9.0) * 0.72;
+  float travel = mod(u_time, 9.0) * 0.52;
   // Even on an ultrawide display the whole trail has crossed the bottom by then.
   if ((travel - trailLength) * -direction.y > 1.0) return 0.0;
   float entry = mix(0.43, 0.99, hash(vec2(floor(u_time / 9.0), 3.8)));
@@ -35,11 +35,12 @@ void main() {
   vec3 night = vec3(0.027, 0.032, 0.104) + ink * (0.07 + 0.49 * band);
   vec3 day = vec3(0.89, 0.92, 0.99) - (1.0 - ink) * (0.06 + 0.32 * band);
   float stars = 0.77 * starfield(q, 28.0, 43.0) + 1.42 * starfield(p + drift * 1.75, 11.0, 98.0);
-  stars += 0.20 * orbit + edge(length(spark) - 0.009) + 0.31 * glow(length(spark), 0.019);
-  stars += meteor(uv);
+  stars += edge(length(spark) - 0.009) + 0.31 * glow(length(spark), 0.019);
+  stars += meteor(uv) * (1.0 + u_light);
   vec2 nearStars = p + drift * 1.4;
   stars += glint(nearStars, vec2(-0.46, 0.18), 1.0) + glint(nearStars, vec2(0.36, 0.135), 1.18)
     + glint(nearStars, vec2(-0.23, -0.29), 0.59) + glint(nearStars, vec2(0.63, -0.16), 0.74);
   vec3 color = mix(night, day, u_light);
+  color += mix(vec3(0.182, 0.186, 0.20), vec3(-0.15, -0.12, -0.04), u_light) * orbit;
   landscape(color + stars * vec3(0.91, 0.93, 1.0), uv);
 }

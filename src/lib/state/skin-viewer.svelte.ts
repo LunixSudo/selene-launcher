@@ -37,8 +37,9 @@ export function createSkinPreview(read: () => SkinView) {
     const size = new ResizeObserver(() => {
       current?.resize(viewport.clientWidth, viewport.clientHeight);
     });
-    const visibility = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
+    const visibility = new IntersectionObserver((entries) => {
+      const entry = entries.at(-1);
+      if (entry && !disposed) visible = entry.isIntersecting;
     });
 
     void import("#lib/skin-renderer.ts")
@@ -69,6 +70,13 @@ export function createSkinPreview(read: () => SkinView) {
       document.removeEventListener("visibilitychange", focus);
       size.disconnect();
       visibility.disconnect();
+      if (renderer === current) {
+        renderer = undefined;
+        rendered = null;
+        visible = false;
+        foreground = false;
+        pressedAt = null;
+      }
       current?.dispose();
     };
   }
@@ -135,6 +143,9 @@ export function createSkinPreview(read: () => SkinView) {
         session++;
       } else if (skinFailed) skinRetry++;
       else if (capeFailed) capeRetry++;
+    },
+    turn(direction: -1 | 1) {
+      renderer?.turn(direction);
     },
     press(event: PointerEvent) {
       pressedAt = { x: event.clientX, y: event.clientY };

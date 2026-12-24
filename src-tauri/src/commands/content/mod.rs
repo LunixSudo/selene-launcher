@@ -31,8 +31,7 @@ struct ContentProgress<'a> {
     stage: Option<Stage>,
     files_done: usize,
     files_total: usize,
-    bytes_done: u64,
-    bytes_total: u64,
+    percent: u8,
 }
 
 /// Reports an add-on download to the UI while it lives, and that it ended once dropped.
@@ -65,8 +64,7 @@ impl<'a> ContentTask<'a> {
                 stage,
                 files_done: progress.files_done,
                 files_total: progress.files_total,
-                bytes_done: progress.bytes_done,
-                bytes_total: progress.bytes_total,
+                percent: progress.percent(),
             },
         );
     }

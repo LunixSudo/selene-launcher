@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
 import { api, type ContentUpdate, type InstalledFile } from "#lib/api.ts";
 import { ContentPreviews, InstalledContent } from "./installed-content.svelte.ts";
 
@@ -45,7 +45,8 @@ test("local titles appear before the catalog and stay read-only during lookup", 
   const local = { ...file, title: "Just Enough Items" };
   vi.mocked(api.installedContent).mockReturnValueOnce(result.promise);
   const read = list.load();
-  const preview = vi.mocked(api.installedContent).mock.calls[0][3];
+  const preview = vi.mocked(api.installedContent).mock.calls[0]?.[3];
+  assert.isDefined(preview);
   preview([local]);
   expect(list.files).toEqual([local]);
   expect(list.canEdit).toBe(false);
@@ -89,6 +90,8 @@ test("late previews cannot replace a newer read or unlock a failed list", async 
   const old = list.load();
   const next = list.load();
   const [first, second] = vi.mocked(api.installedContent).mock.calls;
+  assert.isDefined(first);
+  assert.isDefined(second);
   second[3]([file]);
   first[3]([]);
   expect(list.files).toEqual([file]);
@@ -192,16 +195,84 @@ test("a failed update can be retried and a double click installs only once", asy
   expect(list.updateVersion(file.fileName)).toBeUndefined();
 });
 
+test("a toggle blocks a second write and defers watcher events until the change completes", async () => {
+  const change = Promise.withResolvers<void>();
+  vi.mocked(api.setContentEnabled).mockReturnValueOnce(change.promise);
+  const list = new InstalledContent("a", "resourcePack", null);
+  await list.load();
+  const first = list.setEnabled(file, false);
+  expect(list.canEdit).toBe(false);
+  list.folderChanged();
+  list.folderChanged();
+  await list.setEnabled(file, false);
+  await list.remove(file);
+  await list.installMissing([{ source: "modrinth", id: "other" }]);
+  expect(api.setContentEnabled).toHaveBeenCalledOnce();
+  expect(api.removeContent).not.toHaveBeenCalled();
+  expect(api.installContent).not.toHaveBeenCalled();
+  expect(api.installedContent).toHaveBeenCalledOnce();
+  change.resolve();
+  await first;
+  expect(api.installedContent).toHaveBeenCalledTimes(2);
+  expect(list.canEdit).toBe(true);
+});
+
+test("a failed switch is retryable without changing the displayed state", async () => {
+  const list = new InstalledContent("a", "resourcePack", null);
+  await list.load();
+  vi.mocked(api.setContentEnabled).mockRejectedValueOnce("busy");
+  await expect(list.setEnabled(file, false)).rejects.toBe("busy");
+  expect(list.files).toEqual([file]);
+  expect(list.canEdit).toBe(true);
+  await list.setEnabled(file, false);
+  expect(api.setContentEnabled).toHaveBeenCalledTimes(2);
+});
+
+test("the list cannot be edited until an update finishes", async () => {
+  const list = new InstalledContent("a", "resourcePack", null);
+  await list.load();
+  await list.checkUpdates();
+  const update = Promise.withResolvers<number>();
+  vi.mocked(api.updateContent).mockReturnValueOnce(update.promise);
+  const pending = list.updateAll();
+  await list.setEnabled(file, false);
+  await list.remove(file);
+  expect(api.setContentEnabled).not.toHaveBeenCalled();
+  expect(api.removeContent).not.toHaveBeenCalled();
+  update.resolve(1);
+  expect(await pending).toBe(1);
+  expect(list.canEdit).toBe(true);
+});
+
+test("removal is tied to the exact file shown to the player", async () => {
+  const list = new InstalledContent("a", "resourcePack", null);
+  await list.load();
+  const change = Promise.withResolvers<void>();
+  vi.mocked(api.removeContent).mockReturnValueOnce(change.promise);
+  const first = list.remove(file);
+  await list.remove(file);
+  expect(api.removeContent).toHaveBeenCalledOnce();
+  expect(api.removeContent).toHaveBeenCalledWith("a", "resourcePack", null, {
+    fileName: file.fileName,
+    sha1: file.sha1,
+  });
+  change.resolve();
+  await first;
+});
+
 test("a failed removal leaves the original data and can be retried", async () => {
   const list = new InstalledContent("a", "dataPack", "world");
   await list.load();
   vi.mocked(api.removeContent).mockRejectedValueOnce("locked");
-  await list.remove(file);
-  expect(list.error).toBe("locked");
+  await expect(list.remove(file)).rejects.toBe("locked");
+  expect(list.canEdit).toBe(true);
   expect(list.files).toEqual([file]);
   vi.mocked(api.installedContent).mockResolvedValueOnce([]);
   await list.remove(file);
-  expect(api.removeContent).toHaveBeenCalledWith("a", "dataPack", "world", "pack.zip");
+  expect(api.removeContent).toHaveBeenCalledWith("a", "dataPack", "world", {
+    fileName: "pack.zip",
+    sha1: file.sha1,
+  });
   expect(list.files).toEqual([]);
   expect(list.error).toBeNull();
 });

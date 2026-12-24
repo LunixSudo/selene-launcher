@@ -48,7 +48,7 @@ test("creating and editing a design preserves its identity for instances and sty
   expect(preview.editing).toBe(true);
   preview.step(1);
   expect(preview.kind).toBe("dunes");
-  expect(settings.customBackdrops[0].shader).toBe("tide");
+  expect(settings.customBackdrops[0]?.shader).toBe("tide");
   preview.close();
   expect(settings.customBackdrops).toEqual([design]);
   preview.open("edit");

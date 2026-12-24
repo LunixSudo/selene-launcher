@@ -10,36 +10,42 @@
   import logo from "#lib/assets/logo.png";
   import Backdrop from "#lib/components/Backdrop.svelte";
   import BackdropPreview from "#lib/components/BackdropPreview.svelte";
+  import BrowserLinkDialog from "#lib/components/BrowserLinkDialog.svelte";
   import CommandPalette from "#lib/components/CommandPalette.svelte";
   import DropOverlay from "#lib/components/DropOverlay.svelte";
   import NavDrawer from "#lib/components/NavDrawer.svelte";
-  import PrivacyDialog from "#lib/components/PrivacyDialog.svelte";
   import TitleBar from "#lib/components/TitleBar.svelte";
   import Toaster from "#lib/components/Toaster.svelte";
+  import UpdateDialog from "#lib/components/UpdateDialog.svelte";
   import WelcomeDialog from "#lib/components/WelcomeDialog.svelte";
+  import { errorLocation, rejectionSummary } from "#lib/diagnostics.ts";
   import { detectGpu } from "#lib/gpu.ts";
   import { trackNavigation } from "#lib/history.ts";
   import { locale, t } from "#lib/i18n/index.svelte.ts";
   import { preloadAccountViewer } from "#lib/navigation.ts";
+  import { changePage } from "#lib/page-motion.ts";
   import { shortcutCode } from "#lib/shortcut-code.ts";
-  import { playClick } from "#lib/sound.ts";
+  import { playClick, prepareClickSound } from "#lib/sound.ts";
   import { loadAccounts } from "#lib/state/accounts.svelte.ts";
   import { backdropPreview } from "#lib/state/backdrop-preview.svelte.ts";
+  import { loadCatalogs } from "#lib/state/catalogs.svelte.ts";
   import { GameEvents } from "#lib/state/game-events.svelte.ts";
   import { discordPresence, library } from "#lib/state/instances.svelte.ts";
   import { Privacy } from "#lib/state/privacy.svelte.ts";
   import {
     applySettings,
+    instanceBackdrop,
     listenToWindowTheme,
     motionEnabled,
     settings,
   } from "#lib/state/settings.svelte.ts";
   import { ui } from "#lib/state/ui.svelte.ts";
   import { checkForUpdate } from "#lib/state/update.svelte.ts";
-  import { afterNavigate, beforeNavigate } from "$app/navigation";
+  import { afterNavigate, beforeNavigate, onNavigate } from "$app/navigation";
   import { page } from "$app/state";
 
   let { children }: { children: Snippet } = $props();
+  let content = $state<HTMLElement>();
   const windowLabel = getCurrentWindow().label;
   const editorWindow = windowLabel.startsWith("editor-server-") || windowLabel === "file-editor";
   const serverScreen = $derived(page.route.id === "/servers" || page.route.id === "/server-editor");
@@ -47,16 +53,19 @@
 
   const privacy = new Privacy();
   onMount(() => {
-    if (!editorWindow) void privacy.check();
+    if (editorWindow) return;
+    void loadCatalogs();
+    void privacy.check();
   });
 
   const instance = $derived(
-    page.route.id === "/instance/[id]"
-      ? library.instances.find((entry) => entry.id === page.params.id)
+    page.route.id === "/instance/[id]" && page.params.id
+      ? library.byId.get(page.params.id)
       : undefined,
   );
-  const own = $derived((instance && settings.instanceBackdrops[instance.id]) ?? "app");
+  const own = $derived(instance ? instanceBackdrop(instance.id) : "app");
   const backdrop = $derived(own === "app" ? settings.backdrop : own);
+  const wallpaper = $derived(backdrop !== "none" && backdrop !== "cover");
   const scene = $derived(instance ? sceneOf(instance.id, instance.cover) : null);
 
   $effect(() => {
@@ -125,6 +134,8 @@
     }
   }
 
+  $effect(() => (settings.clickSound ? prepareClickSound() : undefined));
+
   const CLICKABLE =
     "button:enabled, a[href], [role='tab'], input[type='checkbox'], label:has(input[type='radio'])";
 
@@ -157,19 +168,26 @@
       !privacy.accepted ||
       backdropPreview.kind ||
       event.defaultPrevented ||
+      event.isComposing ||
       (event.target instanceof Element && event.target.closest(".cm-editor"))
     )
       return;
-    if (ctrl && code === "KeyK") {
+    if (!ctrl) return;
+    const modal = event.target instanceof Element ? event.target.closest("dialog[open]") : null;
+    if (code === "KeyK") {
       event.preventDefault();
-      ui.paletteOpen = !ui.paletteOpen;
-    } else if (ctrl && code === "KeyF") {
-      // Every page with a list marks its search field; Ctrl+F jumps there.
-      const search = document.querySelector<HTMLInputElement>("[data-search]:not([hidden] *)");
+      if (!modal || ui.paletteOpen) ui.paletteOpen = !ui.paletteOpen;
+    } else if (code === "KeyF") {
       event.preventDefault();
-      search?.focus();
-      search?.select();
-    } else if (import.meta.env.PROD && ctrl && ["KeyP", "KeyU", "KeyG"].includes(code)) {
+      const scope = modal ?? document;
+      const search = scope.querySelector<HTMLInputElement>(
+        "[data-search]:not(:disabled, [hidden] *, dialog:not([open]) *)",
+      );
+      if (!search) return;
+      search.focus({ preventScroll: true });
+      search.select();
+      search.scrollIntoView({ block: "nearest", inline: "nearest" });
+    } else if (import.meta.env.PROD && ["KeyP", "KeyU", "KeyG"].includes(code)) {
       event.preventDefault();
     }
   }
@@ -177,6 +195,7 @@
   beforeNavigate(({ to }) => {
     if (privacy.accepted && to?.route.id === "/skins") preloadAccountViewer();
   });
+  onNavigate((navigation) => changePage(content, navigation));
   afterNavigate(trackNavigation);
 
   const games = new GameEvents();
@@ -189,14 +208,13 @@
 
   function onerror(event: Event) {
     if (event instanceof ErrorEvent) {
-      void api.logUiError(`${event.message} at ${event.filename}:${event.lineno}`).catch(() => {});
+      const location = errorLocation(event.filename, event.lineno, event.colno);
+      void api.logUiError(`${event.message} at ${location}`).catch(() => {});
     }
   }
 
   function onunhandledrejection(event: PromiseRejectionEvent) {
-    const reason = event.reason;
-    const text =
-      reason instanceof Error ? (reason.stack ?? reason.message) : JSON.stringify(reason);
+    const text = rejectionSummary(event.reason);
     void api.logUiError(`unhandled: ${text}`).catch(() => {});
   }
 </script>
@@ -211,14 +229,37 @@
   {onunhandledrejection}
 />
 
+{#snippet startupLogo()}
+  <img src={logo} alt="Selene" width="56" height="56">
+{/snippet}
+
 {#if editorWindow}
   <main class="editor-host">{@render children()}</main>
 {:else if !privacy.accepted}
   <main class="startup" data-tauri-drag-region>
     {#if privacy.phase === "initial" || privacy.phase === "checking"}
-      <img src={logo} alt="Selene" width="56" height="56">
+      {@render startupLogo()}
     {:else}
-      <PrivacyDialog {privacy} />
+      {#await import("#lib/components/PrivacyDialog.svelte")}
+        {@render startupLogo()}
+      {:then { default: PrivacyDialog }}
+        <PrivacyDialog {privacy} />
+      {:catch}
+        <section class="policy-error">
+          <h1>{t("privacy.title")}</h1>
+          <p role="alert">{t("privacy.loadFailed")}</p>
+          <button type="button" class="pill-button" onclick={() => getCurrentWindow().close()}>
+            {t("window.close")}
+          </button>
+          <button
+            type="button"
+            class="pill-button primary"
+            onclick={() => window.location.reload()}
+          >
+            {t("account.retry")}
+          </button>
+        </section>
+      {/await}
     {/if}
   </main>
 {:else}
@@ -230,12 +271,18 @@
   />
   <BackdropPreview />
   <div
-    class="app"
-    class:pinned={settings.menuPinned}
-    class:previewing={backdropPreview.active}
-    class:shade={!!instance && (backdrop !== "cover" || !scene)}
+    class={[
+      "app",
+      {
+        pinned: settings.menuPinned,
+        previewing: backdropPreview.active,
+        wallpaper,
+        shade: (wallpaper && serverScreen) || (!!instance && (backdrop !== "cover" || !scene)),
+      },
+    ]}
   >
     <TitleBar />
+    <UpdateDialog />
     {#if games.failed}
       <div class="game-events-error" role="alert">
         {t("launch.eventsFailed")}
@@ -244,7 +291,7 @@
         </button>
       </div>
     {/if}
-    <main>
+    <main bind:this={content}>
       {@render children()}
     </main>
   </div>
@@ -256,6 +303,9 @@
     <WelcomeDialog />
   {/if}
 {/if}
+{#if !editorWindow}
+  <BrowserLinkDialog />
+{/if}
 
 <style>
   .startup {
@@ -263,6 +313,25 @@
     height: 100dvh;
     place-items: center;
     background: var(--background);
+  }
+
+  .policy-error {
+    max-width: 430px;
+    padding: 28px;
+    text-align: center;
+  }
+
+  .policy-error h1 {
+    font-size: 22px;
+  }
+
+  .policy-error p {
+    margin: 8px 0 20px;
+    color: var(--text-2);
+  }
+
+  .policy-error button + button {
+    margin-inline-start: 8px;
   }
 
   .game-events-error {
@@ -283,10 +352,17 @@
     background: var(--surface-solid);
   }
 
+  .app.wallpaper {
+    background: linear-gradient(
+      color-mix(in srgb, var(--background) 60%, transparent) 92px,
+      transparent 258px
+    );
+  }
+
   .app.shade {
     background: linear-gradient(
-      color-mix(in srgb, var(--background) 54%, transparent) 180px,
-      transparent 420px
+      color-mix(in srgb, var(--background) 72%, transparent) 180px,
+      transparent 380px
     );
   }
 

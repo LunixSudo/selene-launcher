@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { openUrl } from "@tauri-apps/plugin-opener";
   import type { Snippet } from "svelte";
   import type { CatalogHit } from "#lib/api.ts";
+  import { openExternal } from "#lib/external-links.svelte.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
+  import { imageReady } from "#lib/list-motion.ts";
 
   let {
     hit,
@@ -23,10 +24,11 @@
     {#if hit.iconUrl}
       {#key hit.iconUrl}
         <img
+          class="fade-image"
           src={hit.iconUrl}
           alt=""
           loading="lazy"
-          onload={(event) => event.currentTarget.setAttribute("data-ready", "")}
+          onload={imageReady}
           onerror={(event) => event.currentTarget.setAttribute("hidden", "")}
         >
       {/key}
@@ -48,7 +50,11 @@
     {/if}
     <div class="meta">
       {t("instance.downloads", { count: downloads })}
-      <button type="button" onclick={() => openUrl(hit.pageUrl)}>
+      <button
+        type="button"
+        aria-label={`${t("instance.openPage")} · ${hit.title}`}
+        onclick={() => openExternal(hit.pageUrl)}
+      >
         {t("instance.openPage")}
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12l8-8M5 4h7v7" /></svg>
       </button>
@@ -82,7 +88,6 @@
     place-items: center;
     width: 54px;
     height: 54px;
-    overflow: hidden;
     border-radius: 12px;
     background: var(--field);
     color: var(--text-2);
@@ -101,14 +106,9 @@
     inset: 0;
     width: 100%;
     height: 100%;
+    border-radius: inherit;
     background: var(--surface-solid);
     object-fit: cover;
-    opacity: 0;
-    transition: opacity 160ms var(--ease);
-  }
-
-  img:global([data-ready]) {
-    opacity: 1;
   }
 
   .info {
@@ -187,7 +187,8 @@
     font-weight: 750;
     transition:
       background 140ms var(--ease),
-      color 140ms var(--ease);
+      color 140ms var(--ease),
+      scale 240ms var(--spring);
   }
 
   .actions > :global(button:disabled) {
@@ -197,5 +198,9 @@
   .actions > :global(button:hover:enabled) {
     background: var(--accent);
     color: var(--accent-text);
+  }
+
+  .actions > :global(button:active:enabled) {
+    scale: 0.96;
   }
 </style>

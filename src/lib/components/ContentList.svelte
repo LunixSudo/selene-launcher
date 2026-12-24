@@ -5,27 +5,37 @@
   import { UI_ICONS } from "#lib/icons.ts";
   import { notify } from "#lib/notify.ts";
   import {
-    ContentRows,
     contentGroups,
+    filterContent,
     groupNames,
     hasWarning,
+    PREFETCH_DISTANCE,
     ROW_STEP,
   } from "#lib/state/content-row.svelte.ts";
+  import { DeferredRows } from "#lib/state/deferred-rows.svelte.ts";
   import type { InstalledContent } from "#lib/state/installed-content.svelte.ts";
-  import { library } from "#lib/state/instances.svelte.ts";
+  import { filesBusy, library } from "#lib/state/instances.svelte.ts";
   import { Optifine } from "#lib/state/optifine.svelte.ts";
   import AddonIcon from "./AddonIcon.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import ContextMenu, { closedJustNowBy, type MenuItem } from "./ContextMenu.svelte";
+  import ListSurface from "./ListSurface.svelte";
   import ProjectDialog from "./ProjectDialog.svelte";
+  import QuickFilter from "./QuickFilter.svelte";
 
-  let { list, refresh }: { list: InstalledContent; refresh: number } = $props();
+  let {
+    list,
+    refresh,
+    query = $bindable(""),
+  }: { list: InstalledContent; refresh: number; query?: string } = $props();
 
   const { instanceId, kind, world } = $derived(list);
-  const rows = new ContentRows();
+  const rows = new DeferredRows('[role="tabpanel"]', "li", PREFETCH_DISTANCE);
   const viewportHeight = window.innerHeight;
   const files = $derived(list.visibleFiles);
-  const checkingFiles = $derived(!list.canEdit && !list.readFailed);
+  const matches = $derived(files && filterContent(files, query));
+  const checkingFiles = $derived(list.loading);
+  const pending = $derived(!matches?.length && checkingFiles);
   const sizes = $derived(
     new Intl.NumberFormat(locale(), {
       style: "unit",
@@ -36,7 +46,7 @@
   const updates = $derived(list.updates);
   const details = $derived(list.details);
 
-  const instance = $derived(library.instances.find((entry) => entry.id === instanceId));
+  const instance = $derived(library.byId.get(instanceId));
   const gameVersion = $derived(instance?.version ?? "");
   const forgeVersion = $derived(
     kind === "mod" && instance?.loader?.loader === "forge" ? gameVersion : null,
@@ -51,7 +61,7 @@
     void watchAttempt;
     return list.watch();
   });
-  $effect(() => list.sync(Boolean(library.tasks[instanceId]), refresh));
+  $effect(() => list.sync(filesBusy(instanceId), refresh));
 
   async function toggle(file: InstalledFile, input: HTMLInputElement) {
     if (!file.enabled && file.fitsVersion === false) {
@@ -73,8 +83,12 @@
     const current = list;
     const count = await current.updateAll();
     if (count > 0) {
-      const name = library.instances.find((entry) => entry.id === current.instanceId)?.name ?? "";
-      void notify(t("notify.modsUpdated"), t("notify.modsUpdatedBody", { name, count }));
+      const name = library.byId.get(current.instanceId)?.name ?? "";
+      void notify({
+        kind: "success",
+        title: t("notify.modsUpdated"),
+        body: t("notify.modsUpdatedBody", { name, count }),
+      });
     }
   }
 
@@ -126,13 +140,17 @@
         label: t("instance.remove"),
         icon: UI_ICONS.delete,
         danger: true,
-        action: () => current.remove(file),
+        action: () => {
+          current.removing = file;
+          current.confirmingRemove = true;
+        },
       },
     ];
   });
 </script>
 
-<div class="toolbar">
+<div class="toolbar reveal">
+  <QuickFilter bind:query label={t(`content.kinds.${kind}`)} />
   {#if optifine?.status === "installed"}
     <span class="muted">{t("content.optifineAdded")}</span>
   {:else if optifine?.status === "available" && !optifine.error}
@@ -158,7 +176,7 @@
     </button>
   {/if}
   {#if updates && updates.length > 0}
-    <button type="button" class="pill-button primary" disabled={list.updating} onclick={updateAll}>
+    <button type="button" class="pill-button primary" disabled={!list.canEdit} onclick={updateAll}>
       {list.updating ? t("instance.updating") : t("instance.updateAll", { count: updates.length })}
     </button>
   {:else if updates}
@@ -170,8 +188,8 @@
       disabled={!list.canCheckUpdates}
       onclick={() => list.checkUpdates()}
     >
-      <span class:hidden={list.checking || checkingFiles}>{t("instance.checkUpdates")}</span>
-      <span class:hidden={!list.checking && !checkingFiles}>{t("instance.checking")}</span>
+      <span class={{ hidden: list.checking || checkingFiles }}>{t("instance.checkUpdates")}</span>
+      <span class={{ hidden: !list.checking && !checkingFiles }}>{t("instance.checking")}</span>
     </button>
   {/if}
 </div>
@@ -205,132 +223,137 @@
   </div>
 {/if}
 
-{#if !files && checkingFiles}
-  <div class="rows pending" aria-hidden="true">
-    {#each [8, 12, 10] as width (width)}
-      <div class="row-item">
-        <span class="row-icon"></span>
-        <div class="row-info">
-          <span class="placeholder" style:width={`${width}em`}></span>
-          <span class="placeholder"></span>
-        </div>
-      </div>
-    {/each}
-  </div>
-{:else if files && files.length === 0}
-  <div class="empty-state">
-    <h3>{t(`content.empty.${kind}`)}</h3>
-    <p>{t("content.emptyHint")}</p>
-  </div>
-{:else if files}
-  <ul
-    class="rows"
-    style:--row-step={`${ROW_STEP}px`}
-    aria-busy={checkingFiles}
-    onfocusin={rows.prepareNeighbours}
-  >
-    {#each contentGroups(files, viewportHeight) as group, groupIndex (groupIndex)}
-      {@const deferred = rows.defer(groupIndex)}
-      {#if deferred && !deferred.ready && !group.some(hasWarning)}
-        <li class="deferred" style:--count={group.length} {@attach deferred.observe}>
-          {groupNames(group, checkingFiles)}
-        </li>
-      {:else}
-        {#each group as file (file.sha1 + file.fileName)}
-          {@const name = file.title?.trim() || (checkingFiles ? "" : file.fileName)}
-          {@const hasIssues = hasWarning(file)}
-          {@const unfit = !file.enabled && file.fitsVersion === false}
-          {@const update = list.updateVersion(file.fileName)}
-          {@const iconUrl = file.iconUrl}
-          <li class={["row-item", { disabled: !file.enabled, compact: !hasIssues }]}>
-            <AddonIcon
-              {name}
-              {iconUrl}
-              waiting={checkingFiles || (!!file.project && !list.allowIconRequests)}
-              allowRequests={list.allowIconRequests}
-            />
-            <div class="row-info">
-              {#if !name}
-                <span class="row-title" aria-hidden="true"
-                  ><span class="placeholder name"></span></span
-                >
-              {:else if file.project && list.canEdit}
-                <button
-                  type="button"
-                  class="row-title title"
-                  onclick={() => list.show(file, "about")}
-                >
-                  {name}
-                </button>
-              {:else}
-                <span class="row-title">{name}</span>
-              {/if}
-              <span class="row-meta">
-                {#if file.versionNumber}
-                  {file.versionNumber}
-                {:else if checkingFiles}
-                  <span class="placeholder" aria-hidden="true"></span>
-                {:else}
-                  {file.title ? file.fileName : sizes.format(file.size / 1000)}
-                {/if}
-                {#if update}
-                  → <span class="update">{update}</span>
-                {/if}
-              </span>
-              {#if hasIssues}
-                <span class="issues">
-                  {#if unfit}
-                    <span class="issue requires">
-                      {t("content.notForVersion", { version: gameVersion })}
-                    </span>
-                  {/if}
-                  {#each file.issues as issue, index (index)}
-                    {#if issue.kind === "requires"}
-                      <button
-                        type="button"
-                        class="issue requires"
-                        disabled={list.installingMissing || !list.canEdit}
-                        onclick={() => list.installMissing([issue.project])}
-                      >
-                        {t("content.requiresInstall", { title: issue.title })}
-                      </button>
-                    {:else}
-                      <span class="issue {issue.kind}"
-                        >{t(`content.${issue.kind}`, { title: issue.title })}</span
-                      >
-                    {/if}
-                  {/each}
-                </span>
-              {/if}
-            </div>
-            <input
-              class="switch"
-              type="checkbox"
-              disabled={!list.canEdit}
-              checked={file.enabled}
-              aria-label={t("instance.enabled")}
-              onchange={(event) => toggle(file, event.currentTarget)}
-            >
-            <button
-              type="button"
-              class="icon-button"
-              disabled={!list.canEdit}
-              aria-label={t("instances.actions")}
-              onclick={(event) => openMenu(file, event)}
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.more} /></svg>
-            </button>
+<ListSurface {pending}>
+  {#if matches?.length}
+    <ul
+      class="rows reveal-rows"
+      style:--row-step={`${ROW_STEP}px`}
+      aria-busy={checkingFiles}
+      onfocusin={rows.prepareNeighbours}
+    >
+      {#each contentGroups(matches, viewportHeight) as group, groupIndex (groupIndex)}
+        {const deferred = $derived(groupIndex === 0 ? null : rows.defer())}
+        {#if deferred && !deferred.ready && !group.some(hasWarning)}
+          <li class="deferred" style:--count={group.length} {@attach deferred.observe}>
+            {groupNames(group, checkingFiles)}
           </li>
-        {/each}
-      {/if}
-    {/each}
-  </ul>
-{/if}
+        {:else}
+          {#each group as file (file.sha1 + file.fileName)}
+            {const name = $derived(file.title?.trim() || (checkingFiles ? "" : file.fileName))}
+            {const hasIssues = $derived(hasWarning(file))}
+            {const unfit = $derived(!file.enabled && file.fitsVersion === false)}
+            {const update = $derived(list.updateVersion(file.fileName))}
+            {const iconUrl = $derived(file.iconUrl)}
+            <li class={["row-item", { disabled: !file.enabled, compact: !hasIssues }]}>
+              <AddonIcon
+                {name}
+                {iconUrl}
+                waiting={checkingFiles || (!!file.project && !list.allowIconRequests)}
+                allowRequests={list.allowIconRequests}
+              />
+              <div class="row-info">
+                {#if !name}
+                  <span class="row-title" aria-hidden="true"
+                    ><span class="placeholder name"></span></span
+                  >
+                {:else if file.project && list.canEdit}
+                  <button
+                    type="button"
+                    class="row-title title"
+                    onclick={() => list.show(file, "about")}
+                  >
+                    {name}
+                  </button>
+                {:else}
+                  <span class="row-title">{name}</span>
+                {/if}
+                <span class="row-meta">
+                  {#if file.versionNumber}
+                    {file.versionNumber}
+                  {:else if checkingFiles}
+                    <span class="placeholder" aria-hidden="true"></span>
+                  {:else}
+                    {file.title ? file.fileName : sizes.format(file.size / 1000)}
+                  {/if}
+                  {#if update}
+                    → <span class="update">{update}</span>
+                  {/if}
+                </span>
+                {#if hasIssues}
+                  <span class="issues">
+                    {#if unfit}
+                      <span class="issue requires">
+                        {t("content.notForVersion", { version: gameVersion })}
+                      </span>
+                    {/if}
+                    {#each file.issues as issue, index (index)}
+                      {#if issue.kind === "requires"}
+                        <button
+                          type="button"
+                          class="issue requires"
+                          disabled={list.installingMissing || !list.canEdit}
+                          onclick={() => list.installMissing([issue.project])}
+                        >
+                          {t("content.requiresInstall", { title: issue.title })}
+                        </button>
+                      {:else}
+                        <span class="issue {issue.kind}"
+                          >{t(`content.${issue.kind}`, { title: issue.title })}</span
+                        >
+                      {/if}
+                    {/each}
+                  </span>
+                {/if}
+              </div>
+              <input
+                class="switch"
+                type="checkbox"
+                disabled={!list.canEdit}
+                checked={file.enabled}
+                aria-label={`${t("instance.enabled")} · ${name || file.fileName}`}
+                onchange={(event) => toggle(file, event.currentTarget)}
+              >
+              <button
+                type="button"
+                class="icon-button"
+                disabled={!list.canEdit}
+                aria-label={`${t("instances.actions")} · ${name || file.fileName}`}
+                onclick={(event) => openMenu(file, event)}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.more} /></svg>
+              </button>
+            </li>
+          {/each}
+        {/if}
+      {/each}
+    </ul>
+  {:else if files && files.length === 0}
+    <div class="empty-state">
+      <h3>{t(`content.empty.${kind}`)}</h3>
+      <p>{t("content.emptyHint")}</p>
+    </div>
+  {:else if matches?.length === 0}
+    <div class="empty-state" role="status">
+      <p>{t("instance.nothingFound")}</p>
+    </div>
+  {/if}
+</ListSurface>
 
 <ContextMenu items={menu} bind:position={list.menuAt} />
 
+{#if list.removing}
+  {const file = $derived(list.removing)}
+  <ConfirmDialog
+    bind:open={list.confirmingRemove}
+    title={t("catalog.removeTitle", { name: file.title ?? file.fileName })}
+    message={t("catalog.removeMessage", { file: file.fileName })}
+    confirmLabel={t("catalog.remove")}
+    onconfirm={() => list.remove(file)}
+  />
+{/if}
+
 {#if list.enabling}
-  {@const file = list.enabling}
+  {const file = $derived(list.enabling)}
   <ConfirmDialog
     bind:open={list.warning}
     title={t("content.enableAnyway.title", { name: file.title ?? file.fileName })}
@@ -341,7 +364,7 @@
 {/if}
 
 {#if optifine}
-  {@const current = optifine}
+  {const current = $derived(optifine)}
   <ConfirmDialog
     bind:open={current.clashing}
     title={t("content.optifineClashTitle")}
@@ -367,6 +390,10 @@
 {/if}
 
 <style>
+  .toolbar {
+    flex-wrap: wrap;
+  }
+
   .check {
     display: grid;
     place-items: center;
@@ -401,21 +428,6 @@
     contain-intrinsic-block-size: auto 0px;
   }
 
-  :global(:root[data-motion="on"]) :is(ul.rows, .empty-state) {
-    animation: folder-in 210ms var(--ease);
-  }
-
-  @keyframes folder-in {
-    from {
-      opacity: 0.16;
-      transform: translateY(4px);
-    }
-  }
-
-  .pending {
-    animation: reveal 150ms 120ms var(--ease) backwards;
-  }
-
   .placeholder {
     display: inline-block;
     width: 5em;
@@ -429,12 +441,6 @@
 
   .placeholder.name {
     width: 10em;
-  }
-
-  @keyframes reveal {
-    from {
-      opacity: 0;
-    }
   }
 
   .row-item.disabled {

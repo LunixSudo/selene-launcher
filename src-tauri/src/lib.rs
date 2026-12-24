@@ -2,13 +2,16 @@ mod account;
 mod backdrop;
 mod commands;
 mod config;
+mod diagnostics;
 mod discord;
 mod error;
 mod file_editor;
 mod game_window;
 mod gpu;
 mod hardware;
+mod installation;
 mod local_servers;
+mod process_output;
 mod server_workspace;
 mod state;
 mod watch;
@@ -19,21 +22,16 @@ use std::sync::{Mutex, PoisonError};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewWindowBuilder};
 
 use crate::commands::shortcut::launch_arg;
-use crate::state::Launcher;
+use crate::installation::INSTALLATION;
+use crate::state::{Launcher, OnClose};
 
 pub(crate) const MAIN_WINDOW: &str = "main";
-
-/// A `portable.txt` next to the executable keeps everything in a `data` folder beside it,
-/// so the launcher can live on a USB stick.
-pub(crate) fn portable_data_dir() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    dir.join("portable.txt").is_file().then(|| dir.join("data"))
-}
 
 const WEBVIEW2_URL: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 /// What the uninstaller starts the launcher with when the player deletes everything.
 const FORGET_ACCOUNTS_ARG: &str = "--forget-accounts";
+#[cfg(windows)]
+const REMOVE_SHORTCUTS_ARG: &str = "--remove-instance-shortcuts";
 
 /// Starts the launcher.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -41,13 +39,27 @@ const FORGET_ACCOUNTS_ARG: &str = "--forget-accounts";
 pub fn run() {
     let mut args = std::env::args_os().skip(1);
     let action = args.next();
+    #[cfg(windows)]
+    if action.as_deref() == Some(REMOVE_SHORTCUTS_ARG.as_ref()) {
+        if INSTALLATION.data_dir.is_none()
+            && let (Some(dir), Some(desktop), Ok(exe)) = (
+                installed_data_dir(),
+                dirs::desktop_dir(),
+                std::env::current_exe(),
+            )
+        {
+            commands::shortcut::remove_instance_shortcuts(&dir.join("instances"), &desktop, &exe);
+        }
+        return;
+    }
     if action.as_deref() == Some(FORGET_ACCOUNTS_ARG.as_ref()) {
-        if let Some(dir) = portable_data_dir().or_else(installed_data_dir) {
+        if let Some(dir) = INSTALLATION.data_dir.clone().or_else(installed_data_dir) {
             account::forget_all(&dir.join("accounts.json"));
         }
         return;
     }
-    let context = tauri::generate_context!();
+    let mut context = tauri::generate_context!();
+    INSTALLATION.configure(context.config_mut());
     if action.as_deref() == Some("--edit".as_ref()) {
         if let Some(path) = args.next()
             && args.next().is_none()
@@ -78,9 +90,11 @@ pub fn run() {
             server_workspace::server_write_text,
             server_workspace::server_export_zip,
             server_workspace::server_import_zip,
+            server_workspace::inspect_server_archive,
             server_workspace::server_reset_world,
             server_workspace::server_open_backups,
             server_workspace::server_snapshots,
+            server_workspace::create_server_snapshot,
             server_workspace::delete_server_snapshot,
             server_workspace::restore_server_snapshot,
             local_servers::local_servers,
@@ -97,7 +111,10 @@ pub fn run() {
             local_servers::open_local_server,
             local_servers::start_local_server,
             local_servers::local_server_command,
+            local_servers::local_server_suggestions,
             local_servers::local_server_console,
+            server_workspace::local_server_commands,
+            server_workspace::local_server_resources,
             local_servers::local_server_addons,
             local_servers::inspect_server_addons,
             local_servers::update_server_addon,
@@ -121,6 +138,10 @@ pub fn run() {
             commands::versions,
             commands::loader_versions,
             commands::instances,
+            commands::migration::discover_instances,
+            commands::migration::stop_instance_scan,
+            commands::migration::import_external_instance,
+            commands::migration::recycle_external_instance,
             commands::create_instance,
             commands::prepare_instance,
             commands::prefetch_java,
@@ -143,6 +164,7 @@ pub fn run() {
             commands::skins::reset_skin,
             commands::skins::set_cape,
             commands::skins::saved_skins,
+            commands::skins::skin_image,
             commands::skins::add_skin,
             commands::skins::save_current_skin,
             commands::skins::set_skin_variant,
@@ -155,6 +177,7 @@ pub fn run() {
             commands::launch_instance,
             commands::stop_instance,
             commands::cancel_launch,
+            commands::content::catalog::has_curseforge,
             commands::content::catalog::search_catalog,
             commands::content::catalog::catalog_categories,
             commands::content::installed::installed_projects,
@@ -178,6 +201,7 @@ pub fn run() {
             commands::content::version_change::change_loader_build,
             commands::support::log_ui_error,
             commands::support::open_logs_folder,
+            commands::support::preview_report,
             commands::support::report_problem,
             commands::optifine::optifine_state,
             commands::optifine::open_optifine,
@@ -205,34 +229,25 @@ pub fn run() {
         ])
         .build(context);
     match app {
-        Ok(app) => app.run(keep_alive_while_playing),
+        Ok(app) => app.run(on_event),
         Err(err) => report_startup_error(&err),
     }
 }
 
 /// Where `setup` puts the data without a window to ask: the same folder Tauri names.
 fn installed_data_dir() -> Option<PathBuf> {
-    let base = if cfg!(windows) {
-        std::env::var_os("APPDATA").map(PathBuf::from)
-    } else {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
-            })
-    };
-    base.map(|dir| dir.join("SeleneLauncher"))
+    dirs::data_dir().map(|dir| dir.join("SeleneLauncher"))
 }
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let data_dir = match portable_data_dir() {
+    let data_dir = match INSTALLATION.data_dir.clone() {
         Some(dir) => dir,
         None => app.path().data_dir()?.join("SeleneLauncher"),
     };
-    app.handle().plugin(diagnostics_log(&data_dir))?;
+    app.handle().plugin(diagnostics::plugin(&data_dir))?;
     // Reading the hardware can take a moment on some PCs, and the window need not wait for it.
     let version = app.package_info().version.to_string();
-    let portable = portable_data_dir().is_some();
+    let portable = INSTALLATION.data_dir.is_some();
     let log_dir = data_dir.clone();
     std::thread::spawn(move || {
         log::info!(
@@ -280,27 +295,6 @@ fn show_if_still_hidden(app: &AppHandle) {
     });
 }
 
-/// A log of what the launcher did, kept small, for when a download or a start goes wrong.
-/// Only URLs, sources and errors go in; tokens and keys never do.
-fn diagnostics_log(data_dir: &std::path::Path) -> tauri::plugin::TauriPlugin<tauri::Wry> {
-    use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
-
-    const MAX_LOG_BYTES: u128 = 2 * 1024 * 1024;
-    tauri_plugin_log::Builder::new()
-        .clear_targets()
-        .target(Target::new(TargetKind::Folder {
-            path: data_dir.join("logs"),
-            file_name: Some("launcher".into()),
-        }))
-        .level(log::LevelFilter::Info)
-        // Their own logs repeat each request with its headers.
-        .level_for("reqwest", log::LevelFilter::Warn)
-        .level_for("hyper_util", log::LevelFilter::Warn)
-        .max_file_size(MAX_LOG_BYTES)
-        .rotation_strategy(RotationStrategy::KeepOne)
-        .build()
-}
-
 /// Without a window there is nowhere else to say why the launcher did not open. The usual
 /// cause is a PC without the `WebView2` runtime, which the installer adds but the portable zip
 /// cannot.
@@ -320,15 +314,46 @@ fn report_startup_error(err: &tauri::Error) -> ! {
     std::process::exit(1);
 }
 
-/// Closing the window while a game runs keeps the launcher alive in the background, so play
-/// time is counted and the window comes back afterwards.
-fn keep_alive_while_playing(app: &AppHandle, event: RunEvent) {
+fn on_event(app: &AppHandle, event: RunEvent) {
     if let RunEvent::ExitRequested {
         code: None, api, ..
     } = event
-        && app.state::<Launcher>().any_running()
     {
-        api.prevent_exit();
+        match app.state::<Launcher>().on_close() {
+            OnClose::Exit => {}
+            OnClose::WaitForProcess => api.prevent_exit(),
+            OnClose::FinishWrites => {
+                api.prevent_exit();
+                wait_for_writes(app);
+            }
+        }
+    }
+}
+
+fn wait_for_writes(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            if !app.webview_windows().is_empty() {
+                return;
+            }
+            if app.state::<Launcher>().on_close() != OnClose::FinishWrites {
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || exit_if_unattended(&handle));
+                return;
+            }
+        }
+    });
+}
+
+pub(crate) fn exit_if_unattended(app: &AppHandle) {
+    if app.webview_windows().is_empty() {
+        match app.state::<Launcher>().on_close() {
+            OnClose::Exit => app.exit(0),
+            OnClose::FinishWrites => wait_for_writes(app),
+            OnClose::WaitForProcess => {}
+        }
     }
 }
 

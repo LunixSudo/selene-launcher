@@ -1,7 +1,51 @@
 import type { Messages } from "./index.svelte";
 
 export const de: Messages = {
+  links: {
+    failed: "Link konnte nicht geöffnet werden",
+    help: "Kopiere die Adresse und öffne sie im Browser.",
+    address: "Linkadresse",
+    copyFailed: "Die Adresse ist markiert. Drücke Strg+C, um sie zu kopieren.",
+    unsupported: "Nur HTTP- und HTTPS-Links ohne Benutzernamen oder Passwort werden unterstützt.",
+  },
+  serverErrors: {
+    manualDownload: "Der Autor erlaubt Downloads nur über die CurseForge-Website.",
+    noDowngrade:
+      "Stelle eine Sicherung wieder her, um zu einer älteren Minecraft-Version zurückzukehren.",
+    serverChanged: "Der Server wurde geändert. Öffne ihn erneut und versuche es noch einmal.",
+    worldConflict: "Zwei Ordner enthalten dieselbe Dimension. Dein Server bleibt unverändert.",
+    staleAddon: "Das Add-on wurde geändert. Suche erneut nach Updates.",
+    invalidAddon: "Die Add-on-Datei konnte nicht geprüft werden. Lade sie erneut herunter.",
+    notEnoughMemory:
+      "Das Speicherlimit übersteigt den verfügbaren Arbeitsspeicher. Senke es in den Servereinstellungen.",
+    invalidPackUrl: "Gib einen direkten HTTP- oder HTTPS-Link zum Ressourcenpaket ein.",
+    invalidPackHash: "Gib alle 40 Hexadezimalstellen der SHA-1-Prüfsumme ein.",
+    invalidSettings: "Prüfe Servernamen, Port und Speicherlimit.",
+    portUnavailable: "Dieser Port ist belegt. Wähle einen anderen Port.",
+    noStableBuild: "Für diese Minecraft-Version gibt es keine stabile Serverversion.",
+    incompatibleAddon: "Für diesen Server gibt es keine kompatible Version des Add-ons.",
+    alreadyInstalled: "Dieses Add-on ist bereits installiert.",
+    addonDisabled: "Ein benötigtes Add-on ist deaktiviert. Aktiviere es zuerst.",
+    dependencyConflict: "Die ausgewählten Add-ons benötigen inkompatible Abhängigkeiten.",
+    busy: "Warte, bis der laufende Servervorgang abgeschlossen ist.",
+    consoleClosed: "Die Konsole ist geschlossen. Prüfe, ob der Server läuft.",
+    noServerJar: "Die Server-JAR fehlt. Prüfe die Serverdateien oder wähle eine andere Version.",
+    eulaRequired: "Lies und akzeptiere die Minecraft-EULA, um einen Server zu installieren.",
+    alreadyExists:
+      "Ein Serverordner mit diesem Namen existiert bereits. Wähle einen anderen Namen.",
+    invalidAddonDirectory:
+      "Der Add-on-Ordner konnte nicht geöffnet werden. Prüfe die Serverdateien.",
+    invalidCommand: "Gib den Befehl in einer Zeile mit höchstens 32.768 Byte ein.",
+    invalidDownload: "Die Angaben zum Server-Installer sind ungültig. Versuche es später erneut.",
+    noAddons: "Diese Serversoftware unterstützt keine Add-ons.",
+    noChecksum: "Die Prüfsumme für die Datei fehlt. Versuche es später erneut.",
+    unknownServer: "Server nicht gefunden. Aktualisiere die Serverliste.",
+  },
   workbench: {
+    createBackup: "Sicherung erstellen",
+    backupCreated: "Server gesichert",
+    manualBackup: "Manuell",
+    backupUnavailable: "Sicherung nicht verfügbar",
     deleteBackup: "Sicherung löschen",
     trashBackup: "„{name}“ in den Papierkorb verschieben? Die aktuelle Welt bleibt erhalten.",
     readOnly: "Diese Datei ist schreibgeschützt.",
@@ -46,6 +90,7 @@ export const de: Messages = {
     exportHint: "Exportiert werden die auf der Festplatte gespeicherten Dateien.",
   },
   window: {
+    restore: "Wiederherstellen",
     minimize: "Minimieren",
     maximize: "Maximieren",
     close: "Schließen",
@@ -101,6 +146,43 @@ export const de: Messages = {
       },
     },
   },
+  externalImport: {
+    button: "Aus anderen Launchern",
+    title: "Instanzen nach Selene kopieren",
+    hint: "Schließe das Spiel und kopiere nur vertrauenswürdige Mods. Selene kopiert Welten, Mods, Shader, Ressourcenpakete, Datenpakete und Einstellungen. Konten, Caches und Launcher bleiben außen vor. Die Originale bleiben standardmäßig erhalten.",
+    scanning: "Instanzen auf diesem Computer werden gesucht…",
+    empty: "Keine neuen Instanzen zum Kopieren gefunden",
+    sources: "Die Ordner von {launchers} und weiteren Launchern wurden durchsucht.",
+    skipped: "Nicht verfügbare oder inkompatible Instanzen übersprungen · {count}",
+    all: "Alle auswählen",
+    shared: "Geteilte Welten",
+    sharedHint: "Diese Instanz teilt den Weltenordner mit anderen Profilen.",
+    automatic: "Selene wählt automatisch eine passende Version von {loader}.",
+    imported: "Bereits in Selene",
+    added: "Instanzen hinzugefügt · {count}",
+    failed: "Kopieren fehlgeschlagen · {count}",
+    changed:
+      "Diese Instanz wurde geändert oder ist bereits in Selene. Prüfe, ob es Verknüpfungen zu anderen Ordnern gibt, und suche erneut.",
+    busy: "Schließe Minecraft und versuche erneut zu kopieren.",
+    rescan: "Erneut suchen",
+    copy: "Kopieren",
+    copying: "Kopiere {number} von {total}",
+    inventory: "Welten {worlds} · Mods {mods}",
+    measuring: "Größe wird ermittelt…",
+    unknown: "Größe unbekannt",
+    selected: "{size} ausgewählt",
+    verifying: "Prüfe Dateien · {number} von {total}",
+    compare: "Vergleiche Original und Kopie",
+    remove: "Original entfernen",
+    removeHint:
+      "Schließe Minecraft und {launcher}. Nach dem Vergleich wird der ursprüngliche Instanzordner in den Papierkorb verschoben. Die Kopie in Selene bleibt erhalten.",
+    keep: "Original behalten",
+    recycle: "In den Papierkorb",
+    recycled: "Original im Papierkorb",
+    retained: "Original behalten. Du kannst es in {launcher} verwalten.",
+    recycleFailed:
+      "Das Original konnte nicht entfernt werden. Die Kopie in Selene bleibt erhalten.",
+  },
   instances: {
     pin: "Im Menü anheften",
     unpin: "Aus dem Menü lösen",
@@ -108,7 +190,7 @@ export const de: Messages = {
     create: "Neue Instanz",
     import: "Importieren",
     importing: "Modpack wird importiert…",
-    dropHint: "Lege eine .mrpack- oder .zip-Datei ab, um das Modpack hinzuzufügen",
+    dropHint: "Ziehe .mrpack- oder .zip-Dateien hierher, um Modpacks hinzuzufügen",
     packFiles: "Modpacks (.mrpack, .zip)",
     empty: "Noch keine Instanzen",
     emptyHint: "Erstelle deine erste Instanz oder lege hier eine .mrpack- oder .zip-Datei ab.",
@@ -187,11 +269,12 @@ export const de: Messages = {
     screenshots: "Screenshots",
     share: "Teilen",
     shareTitle: "Instanz teilen",
-    shareHint:
-      "Du erhältst eine .mrpack-Datei, die Freunde in Selene, Prism oder der Modrinth App öffnen können.",
+    shareHint: "Lässt sich in Selene, Prism und der Modrinth App öffnen.",
     shareFormat: "Format",
-    shareZipHint:
-      "Erstellt eine CurseForge-.zip, die CurseForge App, Prism und ATLauncher öffnen können.",
+    shareZipHint: "Lässt sich in Selene, der CurseForge App, Prism und ATLauncher öffnen.",
+    shareContents: "Das Archiv enthält aktive Mods und die ausgewählten Ordner.",
+    sharePrivacy: "Prüfe den Ordner config vor dem Teilen auf persönliche Daten.",
+    shareSaving: "Archiv wird erstellt…",
     shareConfig: "Mod-Einstellungen (config)",
     shareResourcepacks: "Ressourcenpakete",
     shareShaderpacks: "Shader",
@@ -217,7 +300,7 @@ export const de: Messages = {
     source: "Quelle",
     openPage: "Website",
     manualPackDownload:
-      "Diese Dateien des Pakets lassen sich nicht automatisch laden. Lade sie selbst herunter und lege sie unter dem angegebenen Pfad in den Instanzordner:",
+      "Lade die Dateien über die Links herunter und verschiebe sie in die passenden Ordner der Instanz.",
     manualDownload:
       "Der Autor erlaubt Downloads nur über die CurseForge-Website. Lade die Datei herunter und lege sie in den Ordner mods:",
     add: "Hinzufügen",
@@ -231,6 +314,7 @@ export const de: Messages = {
     eventsFailed: "Spielereignisse können gerade nicht empfangen werden.",
     importing: "Wird importiert…",
     importingCount: "Import {done}/{total}",
+    copying: "Kopieren…",
     installing: "Erweiterungen werden installiert…",
     installingCount: "Installation {done}/{total}",
     updating: "Erweiterungen werden aktualisiert…",
@@ -241,6 +325,12 @@ export const de: Messages = {
     loader: "Mod-Loader wird installiert {percent} %",
     starting: "Wird gestartet…",
     preparing: "Wird vorbereitet…",
+    filesCount: "Spieldateien {done}/{total}",
+    javaCount: "Java {done}/{total}",
+    fileLabel: "Dateien",
+    finishing: "Schritt abschließen…",
+    playWhenReady: "Nach der Vorbereitung spielen",
+    retryDownload: "Download wiederholen",
   },
   create: {
     title: "Neue Instanz",
@@ -267,6 +357,7 @@ export const de: Messages = {
     missing: "Die Lizenzliste wird beim Erstellen des Installers erzeugt.",
   },
   privacy: {
+    loadFailed: "Die Datenschutzerklärung konnte nicht geöffnet werden. Versuche es erneut.",
     readFailed:
       "Es konnte nicht geprüft werden, ob Sie dieser Version zugestimmt haben. Versuchen Sie es erneut.",
     saveFailed:
@@ -282,12 +373,7 @@ export const de: Messages = {
     search: "Katalog durchsuchen",
     remove: "Entfernen",
     removeTitle: "{name} entfernen?",
-    removeMessage: {
-      mod: "Der Mod wird aus dieser Instanz entfernt.",
-      resourcePack: "Das Ressourcenpaket wird aus dieser Instanz entfernt.",
-      shaderPack: "Das Shaderpaket wird aus dieser Instanz entfernt.",
-      dataPack: "Das Datenpaket wird aus dieser Welt entfernt.",
-    },
+    removeMessage: "Die Datei „{file}“ wird in den Papierkorb verschoben.",
   },
   install: {
     title: "Mods installieren",
@@ -295,6 +381,7 @@ export const de: Messages = {
     dependencies: "Abhängigkeiten ({count})",
     dependenciesHint:
       "Die gewählten Mods brauchen diese zum Laufen, deshalb werden sie mitinstalliert.",
+    hideFiles: "Aus Liste entfernen",
     manual: "Manuell herunterladen",
     confirm: "Installieren ({count})",
   },
@@ -330,7 +417,7 @@ export const de: Messages = {
   delete: {
     title: "„{name}“ löschen?",
     message:
-      "Die Instanz wird mit ihren Welten, Mods und Einstellungen gelöscht. Das kann nicht rückgängig gemacht werden.",
+      "Die Instanz wird mit ihren Welten, Mods und Einstellungen in den Papierkorb verschoben.",
     confirm: "Löschen",
   },
   settings: {
@@ -386,6 +473,7 @@ export const de: Messages = {
       orange: "Orange",
     },
     language: "Sprache",
+    languageError: "Die Übersetzung konnte nicht geladen werden. Wähle eine andere Sprache.",
     machineTranslation: "Maschinelle Übersetzung: Manche Formulierungen können holprig klingen.",
     fonts: "Schrift",
     fontNames: {
@@ -448,15 +536,28 @@ export const de: Messages = {
     whatHint: "Was du getan hast, was du erwartet hast und was stattdessen passiert ist",
     instance: "Instanz",
     noInstance: "Betrifft keine Instanz",
-    withLog: "Launcher-Log anhängen",
-    hint: "GitHub öffnet sich mit ausgefülltem Bericht, du drückst nur noch Submit. Ein GitHub-Konto ist nötig. Das Log enthält keine Passwörter oder Tokens, dein Windows-Benutzername ist ausgeblendet.",
-    send: "Senden",
-    sent: "Der Bericht ist im Browser geöffnet. Prüfe ihn und drücke Submit.",
+    withLog: "Auszug aus dem Launcher-Protokoll einfügen",
+    hint: "Prüfe zuerst den Entwurf auf diesem Gerät. Zum Veröffentlichen brauchst du ein GitHub-Konto.",
+    logHint:
+      "Prüfe den Auszug auf persönliche Daten. Beim Öffnen von GitHub wird eine vollständige Kopie des Protokolls auf diesem Gerät gespeichert.",
+    review: "Bericht prüfen",
+    preview: "Vorschau des Berichts",
+    system: "System",
+    details: "Details",
+    excerpt: "Protokollauszug",
+    noRoom: "Der Auszug passt nicht in den Link. Das ganze Protokoll bleibt auf diesem Gerät.",
+    disclosure:
+      "Beim Öffnen erhält GitHub diese Daten in der Seitenadresse. Sie kann im Browserverlauf bleiben. Erst wenn du den Bericht auf GitHub abschickst, wird er öffentlich.",
+    edit: "Bearbeiten",
+    open: "Auf GitHub öffnen",
+    sent: "Der Entwurf ist im Browser geöffnet. Prüfe ihn vor der Veröffentlichung auf GitHub.",
     sentWithLog:
-      "Der Bericht ist im Browser geöffnet, daneben ein Ordner mit selene-report.log. Zieh die Datei in das Feld „Launcher log“ und drücke Submit.",
+      "Der Entwurf ist im Browser geöffnet. Die Datei selene-report.log liegt auf diesem Gerät. Prüfe sie auf persönliche Daten, bevor du sie anhängst.",
+    send: "Senden",
     done: "Fertig",
   },
   content: {
+    search: "Suche",
     optifine: "OptiFine installieren",
     optifineAdded: "OptiFine hinzugefügt",
     optifineFailed: "OptiFine konnte nicht geladen werden, versuch es erneut",
@@ -576,8 +677,19 @@ export const de: Messages = {
     copy: "Kopieren",
     copied: "Kopiert",
     delete: "Löschen",
+    moveToTrash: "„{name}“ in den Papierkorb verschieben?",
+    preview: "Vorschau",
+    openInApp: "In anderer App öffnen",
+    previous: "Vorheriger Screenshot",
+    next: "Nächster Screenshot",
+    actualSize: "Originalgröße",
+    fit: "Ans Fenster anpassen",
+    failed: "Das Bild konnte nicht angezeigt werden.",
   },
   logs: {
+    warn: "Warnungen",
+    error: "Fehler",
+    latest: "Zur letzten Zeile",
     readFailed: "Spielprotokoll konnte nicht geladen werden.",
     copyFailed: "Kopieren fehlgeschlagen. Markiere die Zeilen von Hand.",
     noMatch: "Keine passenden Zeilen",
@@ -643,6 +755,7 @@ export const de: Messages = {
     alsoPacks: "Ressourcenpakete für die neue Version aktualisieren",
     alsoShaders: "Shader für die neue Version aktualisieren",
     alsoDownload: "Neue Spielversion herunterladen",
+    incomplete: "{name} – Einige Erweiterungen konnten nicht aktualisiert werden",
     current: "Version",
     change: "Ändern…",
   },
@@ -701,14 +814,19 @@ export const de: Messages = {
     },
   },
   update: {
+    installHint: "Selene startet nach dem Herunterladen und Prüfen des Updates neu.",
+    portableHint:
+      "Die Release-Seite auf GitHub öffnet sich. Wähle die ZIP-Datei für die portable Version.",
+    portable: "{version} auf GitHub",
     available: "Auf {version} aktualisieren",
     installing: "Wird aktualisiert…",
     title: "Launcher-Updates",
     checkOnStart: "Beim Start prüfen",
-    checkOnStartHint: "Neue Versionen kommen von GitHub und werden per Prüfsumme verifiziert.",
+    checkOnStartHint:
+      "Selene sucht beim Start auf GitHub nach Updates. Du entscheidest, wann du sie herunterlädst.",
     checkNow: "Jetzt prüfen",
     checking: "Wird geprüft…",
-    upToDate: "Du hast die neueste Version",
+    upToDate: "Keine Updates verfügbar",
   },
   backdrops: {
     none: "Keiner",
@@ -743,16 +861,16 @@ export const de: Messages = {
     language: "Sprache",
     next: "Weiter",
     skip: "Überspringen",
-    signInTitle: "Melde dich mit deinem Microsoft-Konto an",
-    signInLead:
-      "Du brauchst es zum Spielen. Das Passwort gibst du auf der Seite von Microsoft ein: Selene sieht und speichert es nicht.",
+    signInTitle: "Bei Minecraft anmelden",
+    signInLead: "Die Microsoft-Seite öffnet sich im Browser. Selene sieht dein Passwort nicht.",
     signIn: "Mit Microsoft anmelden",
     waitingTitle: "Schließe die Anmeldung im Browser ab",
     waitingLead:
       "Wir haben die Microsoft-Seite geöffnet. Sobald du angemeldet bist, macht Selene von selbst weiter.",
     cancel: "Abbrechen",
+    signInLater: "Später anmelden",
     skipHint:
-      "Ohne Anmeldung kannst du Instanzen anlegen und Skins anprobieren; zum Spielen brauchst du ein Konto.",
+      "Du kannst schon Instanzen einrichten und Skins anprobieren. Zum Spielen musst du dich anmelden.",
     hello: "Hallo, {name}!",
     helloLead: "Dein Konto ist auf diesem Gerät gespeichert.",
     retry: "Erneut versuchen",
@@ -793,6 +911,8 @@ export const de: Messages = {
     noFpsMods: "Für diese Version gibt es keine FPS-Mods, die Instanz wurde ohne sie erstellt.",
   },
   skins: {
+    turnLeft: "Nach links drehen",
+    turnRight: "Nach rechts drehen",
     dragHint: "Zum Drehen ziehen",
     animation: "Animation",
     animations: { idle: "Stehen", walk: "Gehen", run: "Rennen", fly: "Fliegen", wave: "Winken" },
@@ -815,7 +935,12 @@ export const de: Messages = {
     library: "Meine Skins",
     add: "Skin hinzufügen",
     remove: "Aus der Liste entfernen",
-    libraryHint: "Skin-Dateien im .png-Format, 64×64. Das Armmodell wird automatisch erkannt.",
+    libraryHint:
+      "Wähle eine PNG-Datei mit 64×64 oder 64×32 Pixeln. Selene erkennt das Armmodell automatisch.",
+    removeMessage:
+      "„{name}“ aus der Sammlung entfernen? Die lokale Kopie wird in den Papierkorb verschoben. Dein Skin im Spiel ändert sich dadurch nicht.",
+    forgetMessage: "„{name}“ ist nicht verfügbar. Den Eintrag entfernen und die Dateien behalten?",
+    resetMessage: "Den Standard-Skin für {name} wiederherstellen? Deine Sammlung bleibt erhalten.",
     cape: "Umhang",
     noCape: "Kein Umhang",
     reset: "Standard-Skin",
@@ -836,7 +961,9 @@ export const de: Messages = {
     modsUpdated: "Mods aktualisiert",
     modsUpdatedBody: "Aktualisiert in „{name}“: {count}.",
     imported: "Modpack importiert",
-    importedBody: "„{name}“ ist spielbereit.",
+    importedCount: "{count} von {total} Modpacks zur Bibliothek hinzugefügt.",
+    importedBody: "„{name}“ wurde deiner Bibliothek hinzugefügt.",
+    manualImport: "Für „{name}“ musst du einige Dateien selbst herunterladen.",
   },
   playerName: {
     createTitle: "Spielernamen wählen",
@@ -847,6 +974,7 @@ export const de: Messages = {
       "Der Name ändert sich überall in Minecraft. Danach geht es erst in 30 Tagen wieder.",
     label: "Name",
     rules: "3 bis 16 lateinische Buchstaben, Ziffern oder _.",
+    blocked: "Du kannst deinen Namen gerade nicht ändern.",
     cooldown: "Der Name kann am {date} wieder geändert werden.",
     create: "Erstellen",
     change: "Ändern",
@@ -882,10 +1010,15 @@ export const de: Messages = {
     keyring:
       "Die Anmeldung konnte nicht im Anmeldeinformationsspeicher des Systems gespeichert werden.",
     io: "Dateien konnten nicht gelesen oder geschrieben werden.",
+    reportTooLong:
+      "Der Text ist zu lang für einen GitHub-Link. Kürze ihn und ergänze den Rest im Browser.",
+    logUnavailable:
+      "Das Protokoll konnte nicht gelesen werden. Entferne das Häkchen, um ohne Protokoll fortzufahren.",
     diskFull: "Die Festplatte ist voll. Gib etwas Speicherplatz frei und versuche es erneut.",
     unknownVersion: "Diese Version existiert nicht.",
     unknownInstance: "Instanz nicht gefunden.",
-    invalidPack: "Das ist kein Modrinth-Modpack, oder die Datei ist beschädigt.",
+    invalidPack:
+      "Das Modpack konnte nicht gelesen werden. Prüfe das Archiv von Modrinth oder CurseForge.",
     unsupportedLoader: "Dieser Mod-Loader wird nicht unterstützt.",
     loaderInstaller:
       "Der Mod-Loader konnte nicht installiert werden. Details stehen im Tab „Protokoll“.",
@@ -894,17 +1027,29 @@ export const de: Messages = {
     noLoader: "Diese Instanz hat keinen Mod-Loader.",
     noWorld:
       "Diese Instanz hat noch keine Welten. Erstelle eine im Spiel und füge dann das Datenpaket hinzu.",
+    curseforgeUnavailable:
+      "CurseForge ist in dieser Version nicht verfügbar. Versuche es mit Modrinth.",
     noCompatibleVersion: "Dieser Mod hat keine Version für diese Instanz.",
-    alreadyRunning: "Diese Instanz läuft bereits.",
+    alreadyRunning:
+      "Die Instanz ist beschäftigt. Warte, bis der Vorgang abgeschlossen ist, oder schließe das Spiel.",
     invalidServerList:
       "servers.dat konnte nicht gelesen werden. Prüfe die Datei im Instanzordner und versuche es erneut.",
+    contentChanged:
+      "Eine Datei wurde geändert oder der Name ist bereits vergeben. Aktualisiere die Liste und prüfe sie auf Duplikate.",
+    saveChanged: "Die Datei wurde geändert. Lade die Liste neu und wähle sie erneut aus.",
     serverListChanged:
       "Die Serverliste wurde geändert. Lade sie erneut und wiederhole die Änderung.",
     cancelled: "Der Download wurde abgebrochen.",
-    gameRunning: "Schließe zuerst das Spiel und warte, bis die Downloads fertig sind.",
+    gameRunning:
+      "Schließe das Spiel, beende lokale Server und warte, bis die Downloads fertig sind.",
+    serverEditorOpen: "Schließe die separaten Fenster des Servereditors und versuche es erneut.",
     javaNotFound:
       "Die gewählte Java-Version wurde nicht gefunden. Prüfe den Pfad in den Instanz-Einstellungen.",
+    launchTooLong: "Der Startbefehl ist zu lang. Kürze den Java-Pfad oder die Argumente.",
     spawn: "Das Spiel konnte nicht gestartet werden.",
+    downloadInterrupted: "Der Download wurde unterbrochen. Versuche es später erneut.",
+    fileMismatch: "Die Datei hat die Prüfung nicht bestanden. Lade sie erneut herunter.",
+    serviceBusy: "Der Dienst ist gerade ausgelastet. Versuche es später erneut.",
     network: "Die Server sind nicht erreichbar. Prüfe deine Verbindung.",
     core: "Etwas ist schiefgelaufen.",
   },
@@ -932,6 +1077,7 @@ export const de: Messages = {
     report: "Problem melden",
   },
   downloads: {
+    interruptedAt: "Der Download wurde nach {received} von {total} unterbrochen.",
     title: "Downloads",
     empty: "Gerade wird nichts heruntergeladen",
     ahead: "Im Voraus, {percent} %",
@@ -939,6 +1085,7 @@ export const de: Messages = {
     note: "Jede heruntergeladene Datei wird mit ihrer Prüfsumme verglichen, eine beschädigte wird neu geladen.",
   },
   palette: {
+    commands: "Befehle",
     title: "Suche und Befehle",
     placeholder: "Instanz, Bereich oder Einstellung",
     empty: "Nichts gefunden",

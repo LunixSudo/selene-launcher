@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Write in English or Russian, whichever is easier. "Report a problem" in the launcher
-        settings opens this form with the version, system and log already filled in.
+        lets you preview the report and choose whether to include a log excerpt.
   - type: textarea
     id: what
     attributes:
@@ -36,5 +36,6 @@ body:
     attributes:
       label: Launcher log
       description: >-
-        Optional, but it helps a lot. Attach `logs/launcher.log` from the launcher folder, or
-        the file the launcher showed you. It holds no passwords or tokens.
+        Optional. You can paste the relevant lines or attach the filtered copy
+        `selene-report.log` shown by the launcher. Issues are public. Remove personal
+        details, tokens and keys before sharing a log.

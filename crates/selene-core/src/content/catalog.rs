@@ -141,8 +141,7 @@ pub async fn search_server_addons(
             Ok(CatalogPage::modrinth(results, section, offset))
         }
         Source::Curseforge => {
-            let api =
-                curseforge.ok_or_else(|| Error::Server("curseforgeUnavailable".to_owned()))?;
+            let api = curseforge.ok_or(Error::CurseForgeUnavailable)?;
             let (class, loader) = server.curseforge_target()?;
             let results = api
                 .search_server(
@@ -369,7 +368,7 @@ impl Content<'_> {
                 let api = self.curseforge_api()?;
                 let project_id = curseforge_id(&project.id)?;
                 let file_id = curseforge_id(version_id)?;
-                let fingerprint = self.curseforge_fingerprint(&game_dir, kind, &old).await?;
+                let fingerprint = api.mod_fingerprint(&game_dir, kind, &old).await?;
                 let (installed, files) = tokio::try_join!(
                     api.files_by_fingerprint(std::slice::from_ref(&fingerprint)),
                     api.files(std::slice::from_ref(&file_id))

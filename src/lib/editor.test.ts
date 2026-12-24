@@ -1,3 +1,4 @@
+import { completionStatus, startCompletion } from "@codemirror/autocomplete";
 import { historyField, undo, undoDepth } from "@codemirror/commands";
 import { ensureSyntaxTree, language } from "@codemirror/language";
 import { SearchQuery, search } from "@codemirror/search";
@@ -5,6 +6,7 @@ import { Compartment, EditorState, Text, type TransactionSpec } from "@codemirro
 import type { EditorView } from "@codemirror/view";
 import { classHighlighter, highlightTree } from "@lezer/highlight";
 import { expect, test } from "vitest";
+import { suggestions } from "./completions/bindings.ts";
 import { editorContents, editorDocument } from "./editor-document.ts";
 import { editorLanguage, languageNames, loadEditorLanguage } from "./editor-languages.ts";
 import { documentState, editorStatus } from "./server-code-editor.ts";
@@ -43,7 +45,7 @@ test("syntax is detected by filename and extension in server and system paths", 
     ["v1.2/README", "Text"],
     ["plain.txt", "Text"],
     ["__proto__", "Text"],
-  ])
+  ] as const)
     expect(editorLanguage(path), path).toBe(name);
 });
 
@@ -117,6 +119,35 @@ test("search distinguishes case, words and invalid expressions and caps large co
   expect(
     searchMatches(new SearchQuery({ search: "a" }), Text.of(["a".repeat(20000)])),
   ).toHaveLength(501);
+});
+
+test("a read-only handoff cancels pending completions and keeps the editor field mounted", () => {
+  const permissions = new Compartment();
+  const mode = (readOnly: boolean) => [EditorState.readOnly.of(readOnly), suggestions(readOnly)];
+  const view = {
+    state: EditorState.create({
+      extensions: [
+        permissions.of(mode(false)),
+        EditorState.languageData.of(() => [{ autocomplete: ["difficulty"] }]),
+      ],
+    }),
+    dispatch(spec: TransactionSpec) {
+      this.state = this.state.update(spec).state;
+    },
+  };
+  view.dispatch({
+    changes: { from: 0, insert: "diff" },
+    selection: { anchor: 4 },
+    userEvent: "input.type",
+  });
+  expect(completionStatus(view.state)).toBe("pending");
+  view.dispatch({ effects: permissions.reconfigure(mode(true)) });
+  expect(completionStatus(view.state)).toBeNull();
+  expect(startCompletion(view as EditorView)).toBe(true);
+  expect(completionStatus(view.state)).toBeNull();
+  view.dispatch({ effects: permissions.reconfigure(mode(false)) });
+  expect(startCompletion(view as EditorView)).toBe(true);
+  expect(completionStatus(view.state)).toBe("pending");
 });
 
 test("replace all follows live read-only changes and is a single undo step", () => {

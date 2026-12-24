@@ -2,13 +2,21 @@ use std::future::Future;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
+use futures_util::{FutureExt, StreamExt, TryFutureExt};
 use reqwest::redirect::Policy;
 use reqwest::{Client, Request, RequestBuilder, Response, StatusCode, Url};
 use serde::de::DeserializeOwned;
 
 use crate::{Error, Result};
+
+mod body;
+mod catalog;
+mod mirrors;
+
+pub(crate) use body::{Body, read_body, read_metadata};
+pub(crate) use catalog::catalog_json;
+pub(crate) use mirrors::{cacheable_library, file_sources, quilt_library, with_copies};
 
 /// Modrinth asks API clients to identify themselves with a contactable user agent.
 pub const USER_AGENT: &str = concat!(
@@ -42,6 +50,10 @@ const MIRRORS: &[&[&str]] = &[
     &[
         "https://maven.minecraftforge.net/",
         "https://maven.creeperhost.net/",
+    ],
+    &[
+        "https://repo.maven.apache.org/maven2/",
+        "https://repo1.maven.org/maven2/",
     ],
 ];
 
@@ -104,14 +116,6 @@ const FALLBACKS: &[(&str, &str)] = &[
     ("https://mediafilez.forgecdn.net/", MCIM),
 ];
 
-/// Headers that stay with the official API and are taken off its copy.
-const CREDENTIAL_HEADERS: &[&str] = &[
-    "x-api-key",
-    "authorization",
-    "cookie",
-    "proxy-authorization",
-];
-
 /// A host that failed is skipped for a while, so a blocked one does not cost a timeout for
 /// every file of a download.
 const HOST_RETRY_AFTER: Duration = Duration::from_mins(5);
@@ -128,12 +132,12 @@ tokio::task_local! {
     static ONLY: Only;
 }
 
-/// Runs `future` without BMCLAPI and MCIM, for files that have a better second source.
+/// Limits the transfer to the publisher and its official mirrors.
 pub async fn official_only<F: Future>(future: F) -> F::Output {
     ONLY.scope(Only::Official, future).await
 }
 
-/// Runs `future` against BMCLAPI and MCIM alone, once the official hosts have failed.
+/// Uses only the copies where alternatives are available.
 pub async fn fallbacks_only<F: Future>(future: F) -> F::Output {
     ONLY.scope(Only::Fallbacks, future).await
 }
@@ -143,9 +147,33 @@ fn only() -> Option<Only> {
 }
 
 pub fn client() -> Result<Client> {
-    let client = Client::builder()
+    Ok(client_builder().build()?)
+}
+
+pub(crate) fn fresh_client() -> Result<Client> {
+    Ok(client_builder().http1_only().build()?)
+}
+
+pub(crate) fn recovery_client() -> Result<Client> {
+    Ok(client_builder()
+        .redirect(Policy::none())
+        .pool_max_idle_per_host(0)
+        .http1_only()
+        .build()?)
+}
+
+fn client_builder() -> reqwest::ClientBuilder {
+    Client::builder()
         .user_agent(USER_AGENT)
         .redirect(Policy::custom(|attempt| {
+            if attempt
+                .previous()
+                .last()
+                .is_some_and(|url| url.scheme() == "https")
+                && attempt.url().scheme() != "https"
+            {
+                return attempt.error("refused insecure redirect");
+            }
             if let Some(from) = attempt.previous().last()
                 && crosses_api_origin(from, attempt.url())
             {
@@ -155,8 +183,6 @@ pub fn client() -> Result<Client> {
         }))
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(30))
-        .build()?;
-    Ok(client)
 }
 
 // A custom x-api-key header must stay on the API even if it returns a redirect.
@@ -199,14 +225,74 @@ pub fn bmclapi(path: &str) -> Option<String> {
     (only() != Some(Only::Official)).then(|| format!("{BMCLAPI}{path}"))
 }
 
-fn is_fallback(url: &str) -> bool {
-    url.starts_with(BMCLAPI) || url.starts_with(MCIM)
+fn is_catalog(url: &str) -> bool {
+    url.starts_with("https://api.curseforge.com/v1/")
+        || url.starts_with("https://api.modrinth.com/v2/")
 }
 
-/// Sends a GET to `url`, moving on to its mirrors and then to BMCLAPI while the host is
-/// unreachable or failing. Any answer that says something about the file itself, like 404,
-/// is returned as is.
-pub async fn get(client: &Client, url: &str) -> Result<Response> {
+fn is_fallback(url: &str) -> bool {
+    url.starts_with(BMCLAPI) || url.starts_with(MCIM) || url.starts_with(mirrors::MODRINTH)
+}
+
+pub(crate) fn can_race_file(url: &str) -> bool {
+    !url.starts_with(MCIM) && !is_down(url)
+}
+
+pub(crate) const MAX_RETRY_WAIT: Duration = Duration::from_secs(8);
+
+pub(crate) fn retry_delay(error: &Error) -> Option<Duration> {
+    match error {
+        Error::RetryAfter(delay) if *delay <= MAX_RETRY_WAIT => Some(*delay),
+        Error::SourceStalled
+        | Error::DownloadInterrupted {
+            exhausted: false, ..
+        } => Some(Duration::from_millis(400)),
+        Error::Http(err)
+            if err.is_timeout()
+                || err.is_connect()
+                || err.is_request()
+                || err.is_body()
+                || err.is_decode()
+                || err.status().is_some_and(
+                    |status| matches!(status.as_u16(), 408 | 500 | 502..=504 | 520..=524),
+                ) =>
+        {
+            Some(Duration::from_millis(400))
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn retry_after(response: &Response) -> Option<Duration> {
+    use jiff::fmt::rfc2822::DateTimeParser;
+    use reqwest::header::{DATE, RETRY_AFTER};
+    let headers = response.headers();
+    let value = headers.get(RETRY_AFTER)?.to_str().ok()?.trim();
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let parser = DateTimeParser::new();
+    let retry = parser.parse_timestamp(value).ok()?;
+    let now = headers
+        .get(DATE)
+        .and_then(|date| parser.parse_timestamp(date.as_bytes()).ok())
+        .unwrap_or_else(jiff::Timestamp::now);
+    Some(Duration::try_from(retry - now).unwrap_or_default())
+}
+
+pub(crate) fn requested_wait(response: &Response) -> Option<Duration> {
+    let status = response.status();
+    if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+        retry_after(response)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn sources_for(url: &str) -> Vec<String> {
+    if url.contains(['?', '#', '\\']) {
+        return vec![url.to_owned()];
+    }
     let mut sources = vec![url.to_owned()];
     sources.extend(mirrors_of(url));
     match (only(), fallback_of(url)) {
@@ -214,50 +300,210 @@ pub async fn get(client: &Client, url: &str) -> Result<Response> {
         (Some(Only::Fallbacks), Some(copy)) => sources = vec![copy],
         (_, copy) => sources.extend(copy),
     }
-    // Hosts that failed lately go last, still there in case the others fail too.
-    sources.sort_by_key(|source| is_down(source));
+    sources
+}
 
+pub async fn get(client: &Client, url: &str) -> Result<Response> {
+    checked_get(client, sources_for(url), None, |response| {
+        std::future::ready(Ok(response))
+    })
+    .await
+}
+
+pub(crate) fn with_idle_timeout<T>(
+    timeout: Option<Duration>,
+    action: impl Future<Output = Result<T>>,
+) -> impl Future<Output = Result<T>> {
+    let Some(limit) = timeout else {
+        return action.left_future();
+    };
+    tokio::time::timeout(limit, action)
+        .map(|result| result.unwrap_or(Err(Error::SourceStalled)))
+        .right_future()
+}
+
+/// Validate small responses before choosing a winner. Even after HTTP 200 a
+/// source can stall or send a truncated document instead of the requested data.
+pub(crate) async fn checked_get<T, F: Future<Output = Result<T>>>(
+    client: &Client,
+    mut sources: Vec<String>,
+    timeout: Option<Duration>,
+    check: impl Fn(Response) -> F,
+) -> Result<T> {
+    sources.sort_by_key(|source| is_down(source));
     let sources = sources
         .into_iter()
         .map(|source| (source.clone(), source))
         .collect();
-    race(sources, |url| client.get(url).send()).await
+    let request = |url| {
+        let request = client.get(url);
+        let request = match timeout {
+            Some(limit) => request.timeout(limit),
+            None => request,
+        };
+        request.send().map_err(Error::from)
+    };
+    race_with(sources, request, check).await
+}
+
+pub(crate) async fn metadata<T>(
+    client: &Client,
+    url: &str,
+    validate: impl Fn(Vec<u8>) -> Result<T>,
+) -> Result<T> {
+    fetch_metadata(client, sources_for(url), None, validate).await
+}
+
+/// Loader profiles and version indexes are small. A stalled connection
+/// should not hold up the whole installation for the usual file timeout.
+pub(crate) async fn metadata_from<T>(
+    client: &Client,
+    sources: Vec<String>,
+    validate: impl Fn(Vec<u8>) -> Result<T>,
+) -> Result<T> {
+    fetch_metadata(client, sources, Some(Duration::from_secs(4)), validate).await
+}
+
+async fn fetch_metadata<T>(
+    client: &Client,
+    sources: Vec<String>,
+    timeout: Option<Duration>,
+    validate: impl Fn(Vec<u8>) -> Result<T>,
+) -> Result<T> {
+    let retry = sources.first().cloned();
+    let check = |response| async { validate(read_metadata(client, response).await?) };
+    let result = checked_get(client, sources, timeout, check).await;
+    if let Err(error) = &result
+        && let Some(delay) = retry_delay(error)
+        && let Some(source) = retry
+    {
+        // Two profile URLs may have shared a stalled HTTP/2 connection.
+        // Retry the primary on its own connection without compression.
+        tokio::time::sleep(delay).await;
+        let fresh = fresh_client()?;
+        let response = fresh
+            .get(source)
+            .header(reqwest::header::ACCEPT_ENCODING, "identity");
+        let response = match timeout {
+            Some(_) => response.timeout(Duration::from_secs(10)),
+            None => response,
+        }
+        .send()
+        .await?;
+        if let Some(wait) = requested_wait(&response) {
+            return Err(Error::RetryAfter(wait));
+        }
+        return check(response).await;
+    }
+    result
 }
 
 /// Sends an API request, and the same request to the API's copy when the API cannot be
 /// reached. The copy never gets the CurseForge key or any other credential.
 pub async fn send(client: &Client, request: RequestBuilder) -> Result<Response> {
-    let request = request.build()?;
+    send_request(client, request.build()?).await
+}
+
+async fn send_request(client: &Client, request: Request) -> Result<Response> {
+    race(api_requests(request), |request| {
+        client.execute(request).map_err(Error::from)
+    })
+    .await
+}
+
+fn api_requests(request: Request) -> Vec<(String, Request)> {
+    let source = |request: Request| (request.url().to_string(), request);
     let copy = if only() == Some(Only::Official) {
         None
     } else {
         copy_of(&request)
     };
     let Some(copy) = copy else {
-        return Ok(client.execute(request).await?);
+        return vec![source(request)];
     };
     if only() == Some(Only::Fallbacks) {
-        return Ok(client.execute(copy).await?);
+        return vec![source(copy)];
     }
     let mut requests = [request, copy];
     // Hosts that failed lately go last, still there in case the others fail too.
     requests.sort_by_key(|request| is_down(request.url().as_str()));
 
-    let requests = requests
-        .into_iter()
-        .map(|request| (request.url().to_string(), request))
-        .collect();
-    race(requests, |request| client.execute(request)).await
+    requests.into_iter().map(source).collect()
+}
+
+fn catalog_lookup(url: &Url) -> bool {
+    if !is_catalog(url.as_str()) {
+        return false;
+    }
+    let path = url.path();
+    let allowed: &[&str] = match url.host_str() {
+        Some("api.modrinth.com")
+            if matches!(path, "/v2/search" | "/v2/tag/category" | "/v2/projects")
+                || path.starts_with("/v2/project/")
+                || path.starts_with("/v2/version/") =>
+        {
+            &[
+                "query",
+                "facets",
+                "index",
+                "offset",
+                "limit",
+                "game_versions",
+                "loaders",
+                "ids",
+            ]
+        }
+        Some("api.curseforge.com") if path == "/v1/categories" || path.starts_with("/v1/mods/") => {
+            &[
+                "gameId",
+                "classId",
+                "gameVersion",
+                "searchFilter",
+                "sortField",
+                "sortOrder",
+                "index",
+                "pageSize",
+                "modLoaderType",
+                "categoryIds",
+            ]
+        }
+        _ => return false,
+    };
+    url.query_pairs()
+        .all(|(name, _)| allowed.contains(&name.as_ref()))
 }
 
 /// The same request to the API's copy, without the credentials meant for the API itself.
 fn copy_of(request: &Request) -> Option<Request> {
-    let url = Url::parse(&fallback_of(request.url().as_str())?).ok()?;
+    let original = request.url();
+    let public = match *request.method() {
+        reqwest::Method::GET => request.body().is_none() && catalog_lookup(original),
+        reqwest::Method::POST => matches!(
+            original.as_str(),
+            "https://api.modrinth.com/v2/version_files"
+                | "https://api.modrinth.com/v2/version_files/update"
+                | "https://api.curseforge.com/v1/mods"
+                | "https://api.curseforge.com/v1/mods/files"
+                | "https://api.curseforge.com/v1/fingerprints/432"
+        ),
+        _ => false,
+    };
+    if !public
+        || !original.username().is_empty()
+        || original.password().is_some()
+        || original.fragment().is_some()
+    {
+        return None;
+    }
+    let url = Url::parse(&fallback_of(original.as_str())?).ok()?;
     let mut copy = request.try_clone()?;
     *copy.url_mut() = url;
     let headers = copy.headers_mut();
-    for name in CREDENTIAL_HEADERS {
-        headers.remove(*name);
+    headers.clear();
+    for name in [reqwest::header::ACCEPT, reqwest::header::CONTENT_TYPE] {
+        if let Some(value) = request.headers().get(&name) {
+            headers.insert(name, value.clone());
+        }
     }
     Some(copy)
 }
@@ -265,59 +511,111 @@ fn copy_of(request: &Request) -> Option<Request> {
 /// How long a source may keep us waiting for an answer before the next one is asked too.
 /// Blocked hosts in some countries hang instead of refusing, and waiting out each of them in
 /// turn is what made lists load forever.
-const HEDGE_AFTER: Duration = Duration::from_millis(1500);
+pub(crate) const HEDGE_AFTER: Duration = Duration::from_millis(1500);
 
 /// Sends to the sources in order, asking the next one as well whenever the ones asked so far
 /// stay silent for [`HEDGE_AFTER`] or fail. A source that failed lately is only asked once
 /// the others have failed, not just for being slow. The first good answer wins and the
-/// requests still out are dropped. Returns the last failure if every source fails.
+/// requests still out are dropped. If all fail, preserve any requested backoff.
 async fn race<T, F, Fut>(sources: Vec<(String, T)>, send: F) -> Result<Response>
 where
     F: Fn(T) -> Fut,
-    Fut: Future<Output = reqwest::Result<Response>>,
+    Fut: Future<Output = Result<Response>>,
 {
-    let ask = |(url, item): (String, T)| {
+    race_with(sources, send, |response| std::future::ready(Ok(response))).await
+}
+
+enum Attempt<T> {
+    Accepted(T),
+    Declined(Response),
+}
+
+async fn race_with<S, T, F, RequestFuture, Check, CheckFuture>(
+    sources: Vec<(String, S)>,
+    send: F,
+    check: Check,
+) -> Result<T>
+where
+    F: Fn(S) -> RequestFuture,
+    RequestFuture: Future<Output = Result<Response>>,
+    Check: Fn(Response) -> CheckFuture,
+    CheckFuture: Future<Output = Result<T>>,
+{
+    let ask = |(url, item): (String, S)| {
         let request = send(item);
-        async move { (url, request.await) }
+        let check = &check;
+        async move {
+            let result = match request.await {
+                Ok(response)
+                    if host_failed(response.status())
+                        || (is_fallback(&url) && response.status() == StatusCode::NOT_FOUND) =>
+                {
+                    Ok(Attempt::Declined(response))
+                }
+                Ok(response) => check(response).await.map(Attempt::Accepted),
+                Err(err) => Err(err),
+            };
+            (url, result)
+        }
     };
-    let mut waiting = sources.into_iter().peekable();
+    let mut waiting = std::collections::VecDeque::from(sources);
     let mut asked = FuturesUnordered::new();
     let mut last = None;
+    let mut wait = None;
     loop {
         if asked.is_empty() {
-            match waiting.next() {
+            match waiting.pop_front() {
                 Some(source) => asked.push(ask(source)),
                 None => break,
             }
         }
         tokio::select! {
-            Some((url, response)) = asked.next() => {
-                match &response {
-                    Ok(answer) if !host_failed(answer.status()) => {
-                        // The copies lack some files that may still be upstream.
-                        if !(is_fallback(&url) && answer.status() == StatusCode::NOT_FOUND) {
-                            return response.map_err(Error::from);
+            Some((url, result)) = asked.next() => {
+                match result {
+                    Ok(Attempt::Accepted(value)) => return Ok(value),
+                    Ok(Attempt::Declined(response)) => {
+                        if host_failed(response.status()) {
+                            log::warn!("{} answered {}", host_of(&url), response.status());
+                            if let Some(delay) = requested_wait(&response) {
+                                wait = wait.max(Some(delay));
+                                waiting.retain(|(source, _)| host_of(source) != host_of(&url));
+                            }
+                            mark_down(&url);
+                        }
+                        if last.is_none() || response.status() != StatusCode::NOT_FOUND {
+                            last = Some(Ok(response));
                         }
                     }
-                    Ok(answer) => {
-                        log::warn!("{} answered {}", host_of(&url), answer.status());
-                        mark_down(&url);
-                    }
-                    Err(err) => {
-                        log::warn!("{} did not answer: {}", host_of(&url), failure(err));
-                        mark_down(&url);
+                    Err(error) => {
+                        if is_catalog(&url) && matches!(&error, Error::Http(err) if err.status().is_some_and(|s| s.is_client_error())) {
+                            return Err(error);
+                        }
+                        if matches!(error, Error::SourceStalled) {
+                            mark_down(&url);
+                        }
+                        if let Error::Http(err) = &error && err.status().is_none() {
+                            log::warn!("{} did not answer: {}", host_of(&url), failure(err));
+                            mark_down(&url);
+                        }
+                        if let Error::RetryAfter(delay) = &error {
+                            wait = wait.max(Some(*delay));
+                            waiting.retain(|(source, _)| host_of(source) != host_of(&url));
+                        }
+                        last = Some(Err(error));
                     }
                 }
-                last = Some(response);
             }
-            () = tokio::time::sleep(HEDGE_AFTER), if waiting.peek().is_some_and(|(url, _)| !is_down(url)) => {
-                if let Some(source) = waiting.next() {
+            () = tokio::time::sleep(HEDGE_AFTER), if waiting.front().is_some_and(|(url, _)| !is_down(url)) => {
+                if let Some(source) = waiting.pop_front() {
                     asked.push(ask(source));
                 }
             }
         }
     }
-    last.ok_or(Error::NoDownloadSources)?.map_err(Error::from)
+    if let Some(wait) = wait {
+        return Err(Error::RetryAfter(wait));
+    }
+    check(last.ok_or(Error::NoDownloadSources)??).await
 }
 
 /// What went wrong, down to the cause the system gave, such as a refused certificate.
@@ -341,7 +639,10 @@ fn failure(err: &reqwest::Error) -> String {
 
 fn host_of(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    rest.split('/').next().unwrap_or(rest)
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host)
 }
 
 /// Whether the host of `url` failed in the last few minutes.
@@ -364,9 +665,15 @@ pub fn mark_down(url: &str) {
     down.push((host, Instant::now()));
 }
 
+pub(crate) async fn index_json<T: DeserializeOwned>(client: &Client, url: &str) -> Result<T> {
+    metadata_from(client, sources_for(url), |bytes| {
+        Ok(serde_json::from_slice(&bytes)?)
+    })
+    .await
+}
+
 pub async fn get_json<T: DeserializeOwned>(client: &Client, url: &str) -> Result<T> {
-    let value = get(client, url).await?.error_for_status()?.json().await?;
-    Ok(value)
+    metadata(client, url, |bytes| Ok(serde_json::from_slice(&bytes)?)).await
 }
 
 fn host_failed(status: StatusCode) -> bool {
@@ -420,6 +727,8 @@ mod tests {
         let request = client
             .get("https://api.curseforge.com/v1/mods/search")
             .header("x-api-key", "secret")
+            .header("cookie", "session=private")
+            .header("x-private", "hidden")
             .bearer_auth("token")
             .header("accept", "application/json")
             .build()
@@ -433,7 +742,59 @@ mod tests {
         );
         assert!(copy.headers().get("x-api-key").is_none());
         assert!(copy.headers().get("authorization").is_none());
+        assert_eq!(copy.headers().len(), 1);
         assert_eq!(copy.headers()["accept"], "application/json");
+    }
+
+    #[test]
+    fn only_public_catalog_queries_can_be_repeated() {
+        let client = client().unwrap();
+        for url in [
+            "https://api.modrinth.com/v2/project/foo?access_token=secret",
+            "https://api.modrinth.com/v2/user/me",
+            "https://api.curseforge.com/v1/mods/search?private=personal",
+            "https://api.curseforge.com/v1/mods/search?%61pi_key=secret",
+            "https://api.curseforge.com/v1/mods?%61pi_key=secret",
+            "https://cdn.modrinth.com/data/foo.jar?key=secret",
+            "https://edge.forgecdn.net/files/file.jar?sig=private",
+        ] {
+            let request = client.get(url).build().unwrap();
+            assert!(copy_of(&request).is_none());
+        }
+        let files = "https://api.modrinth.com/v2/version_files";
+        let lookup = client
+            .post(files)
+            .json(&serde_json::json!({"hashes": []}))
+            .build()
+            .unwrap();
+        let copy = copy_of(&lookup).unwrap();
+        assert_eq!(copy.headers()["content-type"], "application/json");
+        assert_eq!(
+            copy.body().unwrap().as_bytes(),
+            lookup.body().unwrap().as_bytes()
+        );
+        for url in [
+            "https://api.modrinth.com/v2/project/test/version?game_versions=1.21.4&loaders=quilt",
+            "https://api.curseforge.com/v1/mods/search?gameId=432&categoryIds=1&pageSize=10",
+        ] {
+            assert!(copy_of(&client.get(url).build().unwrap()).is_some());
+        }
+        assert!(copy_of(&client.delete(files).build().unwrap()).is_none());
+        assert!(
+            copy_of(
+                &client
+                    .post("https://api.modrinth.com/v2/project/foo")
+                    .build()
+                    .unwrap()
+            )
+            .is_none()
+        );
+        assert!(copy_of(&client.post(files).body("[]").build().unwrap()).is_some());
+        let query = client
+            .get("https://api.modrinth.com/v2/search?query=fabric")
+            .build()
+            .unwrap();
+        assert_eq!(copy_of(&query).unwrap().url().query(), Some("query=fabric"));
     }
 
     #[test]
@@ -458,6 +819,28 @@ mod tests {
         assert_eq!(fallback_of("https://example.com/a.jar"), None);
     }
 
+    #[test]
+    fn retry_after_understands_both_seconds_and_server_dates() {
+        let response = |retry: &str| {
+            ::http::Response::builder()
+                .header("Date", "Sun, 06 Nov 1994 08:49:37 GMT")
+                .header("Retry-After", retry)
+                .body(Vec::new())
+                .unwrap()
+                .into()
+        };
+        assert_eq!(retry_after(&response("12")), Some(Duration::from_secs(12)));
+        assert_eq!(
+            retry_after(&response("Sun, 06 Nov 1994 08:49:40 GMT")),
+            Some(Duration::from_secs(3))
+        );
+        assert_eq!(
+            retry_after(&response("Sun, 06 Nov 1994 08:49:00 GMT")),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(retry_after(&response("later")), None);
+    }
+
     fn answer(status: u16) -> Response {
         http::Response::builder()
             .status(status)
@@ -468,6 +851,203 @@ mod tests {
 
     fn sources(urls: &[&'static str]) -> Vec<(String, &'static str)> {
         urls.iter().map(|url| ((*url).to_owned(), *url)).collect()
+    }
+
+    #[tokio::test]
+    async fn retries_a_broken_compressed_index_without_compression() {
+        check_index_retry(
+            "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 3\r\n\r\nbad",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn retries_an_index_when_the_peer_closes_before_response_headers() {
+        check_index_retry("").await;
+    }
+
+    async fn check_index_retry(first_reply: &'static str) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/index", server.local_addr().unwrap());
+        let replies = tokio::spawn(async move {
+            for retry in [false, true] {
+                let (mut socket, _) = server.accept().await.unwrap();
+                let mut bytes = [0; 1024];
+                let read = socket.read(&mut bytes).await.unwrap();
+                let headers = String::from_utf8_lossy(&bytes[..read]).to_ascii_lowercase();
+                assert_eq!(headers.contains("accept-encoding: identity"), retry);
+                let reply = if retry {
+                    "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n[1]"
+                } else {
+                    first_reply
+                };
+                socket.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+        let client = Client::builder().no_proxy().build().unwrap();
+        let versions: Vec<u32> = get_json(&client, &url).await.unwrap();
+        assert_eq!(versions, [1]);
+        replies.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn retries_the_first_profile_after_both_paths_failed() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let replies = tokio::spawn(async move {
+            for (path, result) in [
+                ("/record", "502 Bad Gateway"),
+                ("/server/json", "504 Gateway Timeout"),
+                ("/record", "200 OK"),
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut bytes = [0; 1024];
+                let n = socket.read(&mut bytes).await.unwrap();
+                let request = String::from_utf8_lossy(&bytes[..n]);
+                assert!(request.starts_with(&format!("GET {path} ")));
+                let reply = format!(
+                    "HTTP/1.1 {result}\r\nConnection: close\r\nContent-Length: 3\r\n\r\n[1]"
+                );
+                socket.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+        let client = Client::builder().no_proxy().build().unwrap();
+        let response = metadata_from(
+            &client,
+            vec![format!("{base}/record"), format!("{base}/server/json")],
+            |bytes| Ok(serde_json::from_slice::<Vec<u32>>(&bytes)?),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response, [1]);
+        replies.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_stalled_loader_profile_gets_a_fresh_connection() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/record", listener.local_addr().unwrap());
+        let replies = tokio::spawn(async move {
+            let (mut first, _) = listener.accept().await.unwrap();
+            assert!(first.read(&mut [0; 1024]).await.unwrap() > 0);
+            first
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n[")
+                .await
+                .unwrap();
+            let (mut second, _) = listener.accept().await.unwrap();
+            let mut request = [0; 1024];
+            let n = second.read(&mut request).await.unwrap();
+            assert!(
+                String::from_utf8_lossy(&request[..n])
+                    .to_ascii_lowercase()
+                    .contains("accept-encoding: identity")
+            );
+            second
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n[1]")
+                .await
+                .unwrap();
+        });
+        let client = Client::builder().no_proxy().build().unwrap();
+        let profile = metadata_from(&client, vec![url], |bytes| {
+            Ok(serde_json::from_slice::<Vec<u32>>(&bytes)?)
+        });
+        let result = tokio::time::timeout(Duration::from_secs(8), profile)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result, [1]);
+        replies.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn malformed_metadata_does_not_win_with_http_ok() {
+        let client = Client::builder().no_proxy().build().unwrap();
+        let base = crate::test_http::serve(&[
+            ("/invalid", b"[1,"),
+            ("/different", b"[0]"),
+            ("/valid", b"[1,2]"),
+        ])
+        .await;
+        let sources = ["invalid", "different", "valid"].map(|path| format!("{base}/{path}"));
+        let values = checked_get(&client, sources.to_vec(), None, |response| async {
+            let bytes = read_metadata(&client, response).await?;
+            let values: Vec<u8> = serde_json::from_slice(&bytes)?;
+            if values.len() != 2 {
+                return Err(Error::NotTheFile {
+                    url: base.clone(),
+                    reason: "wrong data",
+                });
+            }
+            Ok(values)
+        })
+        .await
+        .unwrap();
+        assert_eq!(values, [1, 2]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn switches_while_a_successful_response_is_still_being_read() {
+        let start = tokio::time::Instant::now();
+        let data = race_with(
+            sources(&["https://slow-body.test/", "https://complete-body.test/"]),
+            |url| async move { Ok(answer(if url.contains("slow") { 200 } else { 201 })) },
+            |response| async move {
+                if response.status() == StatusCode::OK {
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                }
+                Ok(response.status())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(data, StatusCode::CREATED);
+        assert_eq!(start.elapsed(), HEDGE_AFTER);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_retry_after_applies_to_the_other_path_on_the_same_host() {
+        let result = race(
+            sources(&[
+                "https://quota.test/profile",
+                "https://quota.test/record",
+                "https://other.test/record",
+            ]),
+            |url| async move {
+                match url {
+                    "https://quota.test/profile" => Ok(http::Response::builder()
+                        .status(429)
+                        .header("Retry-After", "90")
+                        .body(Vec::<u8>::new())
+                        .unwrap()
+                        .into()),
+                    "https://other.test/record" => Ok(answer(200)),
+                    _ => panic!("second request to a rate-limiting host"),
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn private_metadata_requests_and_log_origins_do_not_forward_secrets() {
+        let signed = "https://piston-meta.mojang.com/game.json?sig=private";
+        assert_eq!(sources_for(signed), [signed]);
+        assert_eq!(
+            host_of("https://user:pass@example.org?token=private"),
+            "example.org"
+        );
+        assert_eq!(host_of("http://[::1]:8080/a#private"), "[::1]:8080");
     }
 
     #[tokio::test(start_paused = true)]
@@ -533,6 +1113,37 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn remembers_the_longest_requested_wait_when_every_source_fails() {
+        let result = race(
+            sources(&[
+                "https://busy.test/",
+                "https://later.test/",
+                "https://lost.test/",
+            ]),
+            |url| async move {
+                if url == "https://lost.test/" {
+                    return Ok(answer(522));
+                }
+                Ok(http::Response::builder()
+                    .status(429)
+                    .header(
+                        "Retry-After",
+                        if url == "https://busy.test/" {
+                            "120"
+                        } else {
+                            "1"
+                        },
+                    )
+                    .body(Vec::<u8>::new())
+                    .unwrap()
+                    .into())
+            },
+        )
+        .await;
+        assert!(matches!(result, Err(Error::RetryAfter(wait)) if wait.as_secs() == 120));
+    }
+
+    #[tokio::test]
     async fn returns_the_last_failure_when_all_fail() {
         let response = race(
             sources(&["https://a.test/", "https://b.test/"]),

@@ -12,6 +12,8 @@ import type {
 import { shortcutCode } from "#lib/shortcut-code.ts";
 
 export interface CodeEditorProps {
+  serverId?: string;
+  version?: string;
   path: string;
   value: string;
   readonly: boolean;
@@ -92,8 +94,11 @@ export class CodeEditorController {
   }
 
   private options(): EditorOptions {
-    const { value, readonly, label } = this.props();
+    const { path, serverId, version, value, readonly, label } = this.props();
     return {
+      path,
+      serverId,
+      version,
       value,
       readonly,
       label,

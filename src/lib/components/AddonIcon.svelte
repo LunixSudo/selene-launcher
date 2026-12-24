@@ -1,5 +1,6 @@
 <script lang="ts">
   import { addonIcon } from "#lib/addon-icon.ts";
+  import { imageReady } from "#lib/list-motion.ts";
 
   let {
     name,
@@ -29,7 +30,7 @@
     for (const char of name) {
       value = (value * 31 + char.charCodeAt(0)) >>> 0;
     }
-    return LETTER_COLORS[value % LETTER_COLORS.length];
+    return LETTER_COLORS[value % LETTER_COLORS.length] ?? "var(--field)";
   }
 </script>
 
@@ -38,14 +39,18 @@
   style:--tint={name ? letterColor(name) : "var(--field)"}
   aria-hidden="true"
 >
-  {name.charAt(0).toUpperCase()}
+  {Array.from(name)[0]?.toUpperCase()}
   {#if iconUrl}
-    <img
-      alt=""
-      referrerpolicy="no-referrer"
-      onerror={(event) => event.currentTarget.setAttribute("hidden", "")}
-      {@attach addonIcon(iconUrl, allowRequests)}
-    >
+    {#key iconUrl}
+      <img
+        class="fade-image"
+        alt=""
+        referrerpolicy="no-referrer"
+        onload={imageReady}
+        onerror={(event) => event.currentTarget.setAttribute("hidden", "")}
+        {@attach addonIcon(iconUrl, allowRequests)}
+      >
+    {/key}
   {/if}
 </span>
 
@@ -69,7 +74,7 @@
     color: transparent;
   }
 
-  .letter:has(> :global(img[src]:not([hidden]))) {
+  .letter:has(> :global(img[data-ready]:not([hidden]))) {
     background: transparent;
   }
 
@@ -80,11 +85,5 @@
     height: 100%;
     border-radius: inherit;
     object-fit: cover;
-    opacity: 0;
-    transition: opacity 180ms var(--ease);
-  }
-
-  .letter > :global(img[src]) {
-    opacity: 1;
   }
 </style>

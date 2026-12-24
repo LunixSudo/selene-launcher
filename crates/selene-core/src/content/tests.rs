@@ -35,6 +35,19 @@ impl Profile {
     }
 }
 
+#[test]
+fn manual_files_open_their_own_catalog_and_keep_the_target_folder() {
+    let file = ManualDownload::unlinked("resourcepacks/Ice & Wood.zip");
+    assert_eq!(file.folder.as_deref(), Some("resourcepacks"));
+    assert_eq!(file.title, "Ice & Wood.zip");
+    assert_eq!(
+        file.url,
+        "https://modrinth.com/resourcepacks?q=Ice+%26+Wood"
+    );
+    let file = ManualDownload::unlinked("shaderpacks/Water.zip");
+    assert_eq!(file.url, "https://modrinth.com/shaders?q=Water");
+}
+
 #[tokio::test]
 async fn a_data_pack_requires_a_selected_world_inside_an_existing_instance() {
     let profile = Profile::new();
@@ -63,6 +76,32 @@ async fn a_data_pack_requires_a_selected_world_inside_an_existing_instance() {
 }
 
 #[tokio::test]
+async fn local_import_checks_catalog_access_before_creating_an_instance() {
+    use std::io::Write;
+    let profile = Profile::new();
+    let path = profile.root.path().join("pack.zip");
+    let content = profile.content();
+    for required in [true, false] {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        zip.start_file("manifest.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        let index = json!({
+            "manifestType":"minecraftModpack","manifestVersion":1,"name":"Archive",
+            "minecraft":{"version":"1.21.4"},
+            "files":[{"fileID":2,"projectID":1,"required":required}],
+        });
+        zip.write_all(index.to_string().as_bytes()).unwrap();
+        zip.finish().unwrap();
+        let pack = content.read_import(&path).await;
+        if required {
+            assert!(matches!(pack, Err(Error::CurseForgeUnavailable)));
+        } else {
+            assert!(matches!(pack, Ok(Pack::Curseforge(_))));
+        }
+    }
+}
+
+#[tokio::test]
 async fn installed_projects_only_needs_the_requested_catalog() {
     let profile = Profile::new();
     let content = profile.content();
@@ -77,7 +116,7 @@ async fn installed_projects_only_needs_the_requested_catalog() {
     assert!(list(Some(Source::Modrinth)).await.unwrap().is_empty());
     assert!(matches!(
         list(Some(Source::Curseforge)).await,
-        Err(Error::NoCompatibleVersion)
+        Err(Error::CurseForgeUnavailable)
     ));
 }
 
@@ -206,7 +245,9 @@ async fn a_loader_change_is_saved_without_touching_other_instance_settings() {
         .await
         .unwrap();
     assert!(matches!(
-        content.change_loader_build(&instance.id, "1".into()).await,
+        content
+            .change_loader_build(&instance.id, instance.created_at, "1".into())
+            .await,
         Err(Error::NoCompatibleVersion)
     ));
     instance.loader = Some(LoaderVersion {
@@ -222,7 +263,7 @@ async fn a_loader_change_is_saved_without_touching_other_instance_settings() {
         .await
         .unwrap();
     let updated = content
-        .change_loader_build(&instance.id, "2".into())
+        .change_loader_build(&instance.id, instance.created_at, "2".into())
         .await
         .unwrap();
     instance.loader.as_mut().unwrap().version = "2".into();
@@ -263,23 +304,71 @@ async fn an_interrupted_update_keeps_its_target_and_blocks_a_different_release()
         Err(Error::PackIncomplete)
     ));
     assert!(matches!(
-        content.update_pack(&instance.id, Some("v3"), |_| {}).await,
-        Err(Error::PackIncomplete)
-    ));
-    assert!(matches!(
         content
-            .change_version(&instance.id, "1.21.5".into(), None, |_| {})
+            .update_pack(&instance.id, instance.created_at, Some("v3"), |_| {})
             .await,
         Err(Error::PackIncomplete)
     ));
     assert!(matches!(
-        content.change_loader_build(&instance.id, "2".into()).await,
+        content
+            .change_version(
+                &instance.id,
+                instance.created_at,
+                "1.21.5".into(),
+                None,
+                |_| {}
+            )
+            .await,
         Err(Error::PackIncomplete)
     ));
+    assert!(matches!(
+        content
+            .change_loader_build(&instance.id, instance.created_at, "2".into())
+            .await,
+        Err(Error::PackIncomplete)
+    ));
+    let path = profile.root.path().join("incomplete.mrpack");
+    assert!(matches!(
+        content
+            .export_pack(
+                &instance.id,
+                instance.created_at,
+                &path,
+                vec![],
+                PackFormat::Mrpack
+            )
+            .await,
+        Err(Error::PackIncomplete)
+    ));
+    assert!(!path.exists());
     assert_eq!(
         profile.instances.require(&instance.id).await.unwrap(),
         instance
     );
+}
+
+#[tokio::test]
+async fn export_does_not_read_a_replacement_instance() {
+    let profile = Profile::new();
+    let instance = profile
+        .instances
+        .create("Test", "1.21.4", None)
+        .await
+        .unwrap();
+    let path = profile.root.path().join("pack.mrpack");
+    std::fs::write(&path, "original").unwrap();
+    let result = profile
+        .content()
+        .export_pack(
+            &instance.id,
+            jiff::Timestamp::UNIX_EPOCH,
+            &path,
+            vec![],
+            PackFormat::Mrpack,
+        )
+        .await;
+    assert!(matches!(result, Err(Error::UnknownInstance(_))));
+    assert_eq!(std::fs::read(&path).unwrap(), b"original");
 }
 
 #[tokio::test]

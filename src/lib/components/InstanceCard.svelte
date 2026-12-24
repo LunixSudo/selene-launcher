@@ -2,13 +2,19 @@
   import type { Instance } from "#lib/api.ts";
   import { coverOf, iconOf } from "#lib/appearance.ts";
   import { closedJustNowBy } from "#lib/components/ContextMenu.svelte";
+  import DisplayName from "#lib/components/DisplayName.svelte";
+  import GameTransfer from "#lib/components/GameTransfer.svelte";
   import LaunchButton from "#lib/components/LaunchButton.svelte";
   import LaunchTarget from "#lib/components/LaunchTarget.svelte";
+  import { describeError } from "#lib/errors.ts";
   import { playTime, relativeTime } from "#lib/format.ts";
+  import { instanceHref } from "#lib/history.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { UI_ICONS } from "#lib/icons.ts";
   import { LOADER_NAMES } from "#lib/loaders.ts";
-  import { type LaunchState, library } from "#lib/state/instances.svelte.ts";
+  import { InstanceWorlds } from "#lib/state/instance-worlds.svelte.ts";
+  import { activity, type LaunchState, library } from "#lib/state/instances.svelte.ts";
+  import { overflowTooltip } from "#lib/tooltip.ts";
 
   let {
     instance,
@@ -23,21 +29,27 @@
     variant?: "card" | "wide" | "row";
   } = $props();
 
+  const titleId = $props.id();
   const running = $derived(launch?.status === "running");
-  const href = $derived(`/instance/${instance.id}`);
-  let worldTarget = $state("");
+  const busy = $derived(launch?.status === "preparing" ? activity(instance.id) : null);
+  const href = $derived(instanceHref(instance.id));
+  const worlds = $derived(new InstanceWorlds(instance.id));
   const loaderName = $derived(
     instance.loader ? LOADER_NAMES[instance.loader.loader] : t("instances.vanilla"),
   );
   const error = $derived(
-    instance.pack?.installing && !library.tasks[instance.id] && !library.updatingPacks[instance.id]
+    instance.pack?.installing &&
+      !library.tasks.has(instance.id) &&
+      !library.updatingPacks.has(instance.id)
       ? t("errors.packIncomplete")
       : launch?.status === "failed"
-        ? t(`errors.${launch.error.kind}`)
-        : library.crashes[instance.id]
+        ? describeError(launch.error)
+        : library.crashes.get(instance.id)
           ? t("crash.title")
           : null,
   );
+
+  const playDescription = $derived(error ? `${titleId} ${titleId}-error` : titleId);
 
   function lastPlayed(): string {
     return instance.lastPlayed
@@ -45,15 +57,14 @@
       : t("instances.neverPlayed");
   }
 
-  function summary(): string {
-    return instance.playSeconds >= 60
-      ? `${lastPlayed()} · ${t("instances.playTime", { time: playTime(instance.playSeconds) })}`
-      : lastPlayed();
-  }
-
   function openMenu(event: MouseEvent) {
     event.preventDefault();
-    onmenu(event.clientX, event.clientY);
+    if (!event.clientX && !event.clientY && event.target instanceof Element) {
+      const rect = event.target.getBoundingClientRect();
+      onmenu(rect.left, rect.bottom + 6);
+    } else {
+      onmenu(event.clientX, event.clientY);
+    }
   }
 
   function openMenuFromButton(event: MouseEvent) {
@@ -64,11 +75,21 @@
   }
 </script>
 
+{#snippet summary()}
+  <p class="summary">
+    <span>{lastPlayed()}</span>
+    {#if instance.playSeconds >= 60}
+      <span>{t("instances.playTime", { time: playTime(instance.playSeconds) })}</span>
+    {/if}
+  </p>
+{/snippet}
+
 {#snippet moreButton()}
   <button
     type="button"
     class="more"
     aria-haspopup="menu"
+    aria-describedby={titleId}
     aria-label={t("instances.actions")}
     onclick={openMenuFromButton}
   >
@@ -77,30 +98,37 @@
 {/snippet}
 
 {#snippet meta()}
-  <span class="chip">{loaderName}</span>
-  <span class="version">{instance.version}</span>
+  {#if error}
+    <span id="{titleId}-error" class="error" role="alert">{error}</span>
+  {:else if busy?.background && variant === "card"}
+    <span class="preparing reveal"><GameTransfer {busy} compact /></span>
+  {:else}
+    <span class="chip">{loaderName}</span>
+    <span class="version">{instance.version}</span>
+  {/if}
 {/snippet}
 
 {#snippet title()}
-  <h2><a {href} title={instance.name}>{instance.name}</a></h2>
+  <h2 id={titleId} {@attach overflowTooltip(instance.name)}>
+    <a {href}><DisplayName name={instance.name} /></a>
+  </h2>
 {/snippet}
 
-<article class="card {variant}" oncontextmenu={openMenu}>
+<article class="card {variant}" aria-labelledby={titleId} oncontextmenu={openMenu}>
   {#if variant === "row"}
     <span class="mini" style:background={coverOf(instance.id, instance.cover)}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d={iconOf(instance.icon)} /></svg>
     </span>
     <div class="info">
       {@render title()}
-      <p class="meta">
-        {@render meta()}
-        {#if error}
-          <span class="error" role="alert">{error}</span>
-        {/if}
-      </p>
+      <p class="meta">{@render meta()}</p>
     </div>
-    <p class="summary">{summary()}</p>
-    <LaunchButton {instance} {launch} {variant} />
+    {#if !error && busy?.background}
+      <span class="preparing reveal"><GameTransfer {busy} compact /></span>
+    {:else if !error && !busy}
+      {@render summary()}
+    {/if}
+    <LaunchButton {instance} {launch} {variant} describedBy={playDescription} />
     {@render moreButton()}
   {:else if variant === "wide"}
     <div class="cover" style:background={coverOf(instance.id, instance.cover)}></div>
@@ -110,21 +138,26 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={iconOf(instance.icon)} /></svg>
       </span>
       <div class="titles">
-        <p class="summary">{summary()}</p>
+        {#if busy?.background}
+          <span class="preparing reveal"><GameTransfer {busy} compact /></span>
+        {:else}
+          {@render summary()}
+        {/if}
         {@render title()}
       </div>
     </div>
-    <p class="meta">
-      {@render meta()}
-      {#if error}
-        <span class="error" role="alert">{error}</span>
-      {/if}
-    </p>
+    <p class="meta">{@render meta()}</p>
     <div class="actions">
-      <LaunchButton {instance} {launch} {variant} world={worldTarget} />
-      <LaunchTarget {instance} {running} bind:value={worldTarget}>
+      <LaunchButton
+        {instance}
+        {launch}
+        {variant}
+        describedBy={playDescription}
+        world={worlds.playFolder}
+      />
+      <LaunchTarget {instance} {running} {worlds}>
         {#snippet fallback()}
-          <a class="open" {href}>{t("instances.open")}</a>
+          <a class="open" {href} aria-describedby={titleId}>{t("instances.open")}</a>
         {/snippet}
       </LaunchTarget>
     </div>
@@ -139,15 +172,14 @@
       {@render title()}
       <p class="meta">
         {@render meta()}
-        <span class="when">
-          {instance.lastPlayed ? relativeTime(instance.lastPlayed) : t("instances.fresh")}
-        </span>
+        {#if !error && !busy}
+          <span class="when">
+            {instance.lastPlayed ? relativeTime(instance.lastPlayed) : t("instances.fresh")}
+          </span>
+        {/if}
       </p>
-      {#if error}
-        <p class="error" role="alert">{error}</p>
-      {/if}
     </div>
-    <LaunchButton {instance} {launch} {variant} />
+    <LaunchButton {instance} {launch} {variant} describedBy={playDescription} />
   {/if}
 </article>
 
@@ -186,12 +218,11 @@
     overflow: hidden;
     isolation: isolate;
     border-radius: var(--radius-lg);
-    background: var(--panel-bg);
+    background: var(--list-bg);
     box-shadow:
       inset 0 1px 0 var(--edge-top),
       0 0 0 1px var(--border);
-    backdrop-filter: var(--glass);
-    transition: translate 310ms var(--spring);
+    transition: translate 220ms var(--spring);
   }
 
   .card:is(:hover, :focus-within) {
@@ -304,6 +335,7 @@
 
   .body .meta {
     flex-wrap: wrap;
+    column-gap: 7px;
     row-gap: 4px;
   }
 
@@ -330,19 +362,44 @@
     overflow: hidden;
     color: var(--text-muted);
     font-size: 12.5px;
-    font-weight: 650;
+    font-weight: 550;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
+  .preparing {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    color: var(--text-2);
+  }
+
+  .row .preparing {
+    flex: 0 1 232px;
+  }
+
+  .wide .preparing {
+    width: min(226px, 100%);
+    margin-bottom: 4px;
+    color: #fff;
+  }
+
   .error {
-    margin-top: 6px;
-    overflow: hidden;
     color: var(--danger-text);
     font-size: 12.5px;
     font-weight: 700;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    line-height: 1.32;
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
+  }
+
+  .card:where(:not(.row, .wide):has(.error)) .cover {
+    flex: 1;
+    min-height: 58px;
+  }
+
+  .card:where(:not(.row, .wide):has(.error)) .body {
+    flex: none;
   }
 
   /* The last played instance takes two columns and shows its cover across the whole tile. */
@@ -401,17 +458,22 @@
   }
 
   .wide .summary {
+    margin-bottom: 3px;
     overflow: hidden;
-    color: rgb(255 255 255 / 0.78);
+    color: rgb(255 255 255 / 0.86);
     font-size: 13px;
-    font-weight: 700;
+    font-weight: 600;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
+  .wide .summary span + span::before {
+    content: " · ";
+  }
+
   .wide h2 {
     font-family: var(--font-display);
-    font-size: clamp(23px, 2.5cqi, 28px);
+    font-size: clamp(25px, 2.4cqi, 29px);
     font-weight: var(--display-weight);
     line-height: 1.1;
   }
@@ -426,7 +488,6 @@
   }
 
   .wide .error {
-    margin: 0;
     color: #ff9a9e;
   }
 
@@ -437,7 +498,8 @@
     flex-wrap: wrap;
     gap: 10px;
     padding: 14px 20px 18px;
-    --target-width: clamp(180px, 51%, 260px);
+    --target-width: clamp(180px, 43%, 214px);
+    --target-radius: var(--radius-md);
     --target-fill: rgb(255 255 255 / 0.14);
     --target-edge: rgb(255 255 255 / 0.22);
     --target-hover: rgb(255 255 255 / 0.22);
@@ -450,7 +512,7 @@
     padding: 0 16px;
     height: 42px;
     border: none;
-    border-radius: 999px;
+    border-radius: var(--radius-md);
     background: var(--target-fill);
     box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22);
     color: #ffffff;
@@ -474,8 +536,8 @@
     flex-direction: row;
     align-items: center;
     gap: 14px;
-    height: 66px;
-    padding: 0 10px 0 12px;
+    min-height: 66px;
+    padding: 8px 10px 8px 12px;
     border-radius: var(--radius-md);
   }
 
@@ -502,20 +564,35 @@
     margin-top: 4px;
   }
 
-  .row .error {
-    margin: 0;
-  }
-
   .row .summary {
-    flex: 0 1 240px;
+    display: grid;
+    gap: 2px;
+    flex: 0 1 180px;
     min-width: 0;
-    overflow: hidden;
     color: var(--text-muted);
     font-size: 12.5px;
-    font-weight: 650;
+    font-weight: 600;
     text-align: right;
+  }
+
+  .row .summary span {
+    overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  @media (height <= 680px) {
+    .card:not(.wide) .cover {
+      height: 86px;
+    }
+
+    .card:not(.wide) .body {
+      padding: 10px 14px 0;
+    }
+
+    .wide {
+      min-height: 218px;
+    }
   }
 
   @container collection (width < 700px) {

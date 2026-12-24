@@ -1,6 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import { t } from "#lib/i18n/index.svelte.ts";
-import { serverError } from "#lib/i18n/local-servers.ts";
 
 export interface Entry {
   name: string;
@@ -33,23 +31,4 @@ export function validateNewServerFile(id: string, path: string) {
 
 export function writeServerText(id: string, path: string, original: string | null, text: string) {
   return invoke<void>("server_write_text", { id, path, original, text });
-}
-
-export function serverFileError(err: unknown) {
-  const message =
-    typeof err === "object" && err !== null && "message" in err ? String(err.message) : String(err);
-  const code = message.replace(/^local server: /, "");
-  switch (code) {
-    case "io":
-      return t("errors.io");
-    case "readOnly":
-    case "editConflict":
-    case "fileTooLarge":
-    case "invalidPath":
-    case "incompatibleArchive":
-    case "noWorlds":
-      return t(`workbench.${code}`);
-    default:
-      return serverError(err);
-  }
 }

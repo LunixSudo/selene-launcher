@@ -1,14 +1,17 @@
+import { availableName } from "#lib/available-name.ts";
 import { serverError } from "#lib/i18n/local-servers.ts";
 import {
   type Engine,
   engines,
   type LocalServer,
   local,
+  type ServerArchive,
   supportsPlugins,
 } from "#lib/local-servers.ts";
 import {
   changeServer,
   installServer,
+  type NewServer,
   rememberServer,
   serverLibrary,
 } from "./server-library.svelte.ts";
@@ -24,6 +27,7 @@ const pendingSettings = new Map<string, symbol>();
 export class ServerForm {
   open = $state(false);
   editing = $state<string>();
+  archive = $state.raw<ServerArchive>();
   changing = $state.raw<LocalServer>();
   engine = $state<Engine>("vanilla");
   version = $state("");
@@ -56,6 +60,12 @@ export class ServerForm {
         : `${engines[this.engine]} ${this.version}`
       : "",
   );
+  requestedName = $derived(this.name.trim() || (this.editing ? "" : this.defaultName));
+  resolvedName = $derived(
+    this.open && !this.changing
+      ? availableName(this.requestedName, serverLibrary.servers, this.editing)
+      : "",
+  );
   versionOptions = $derived(this.versions.map((value) => ({ value, label: value })));
   canSubmit = $derived(
     this.changing
@@ -66,10 +76,17 @@ export class ServerForm {
           (!this.downgrade || this.consent)
       : this.editing
         ? !!this.name.trim()
-        : this.consent && this.versions.includes(this.version) && !serverLibrary.installing,
+        : this.consent &&
+          !this.versionsLoading &&
+          this.versions.includes(this.version) &&
+          (!this.archive?.engine ||
+            (this.engine === this.archive.engine && this.version === this.archive.version)) &&
+          !serverLibrary.installing,
   );
 
   private request = 0;
+  private defaultMemory = false;
+  private keepVersion = false;
   private memoryRequest?: Promise<void>;
   private disposed = false;
 
@@ -90,7 +107,7 @@ export class ServerForm {
       .then((total) => {
         if (this.disposed || total <= 0) return;
         this.maxMemory = Math.min(65536, total);
-        if (this.open && !this.editing && this.maxMemory <= 4096 && this.memoryMb === 2048)
+        if (this.open && this.defaultMemory && this.maxMemory <= 4096 && this.memoryMb === 2048)
           this.memoryMb = 1024;
       })
       .catch(() => {
@@ -98,11 +115,24 @@ export class ServerForm {
       });
   }
 
-  change(server: LocalServer, engine: Engine = server.engine) {
+  retryInstallation() {
+    const draft = serverLibrary.failure?.draft;
+    if (!draft || this.disposed || this.open || this.saving || serverLibrary.installing) return;
+    if (!("id" in draft)) return this.show(draft);
+    const current = serverLibrary.servers.find((item) => item.id === draft.id);
+    if (!current) return;
+    return this.change(current, draft.engine, draft.version);
+  }
+
+  change(server: LocalServer, engine: Engine = server.engine, retryVersion?: string) {
     if (serverLibrary.installing || this.saving) return;
     this.changing = server;
+    this.archive = undefined;
     this.editing = undefined;
-    this.version = server.version;
+    this.defaultMemory = false;
+    this.engine = engine;
+    this.keepVersion = retryVersion !== undefined;
+    this.version = retryVersion ?? server.version;
     this.error = "";
     this.open = true;
     return this.loadVersions(engine);
@@ -113,22 +143,37 @@ export class ServerForm {
     this.version = version;
   }
 
-  show(server?: LocalServer) {
+  importArchive(archive: ServerArchive) {
+    return this.show(undefined, archive);
+  }
+
+  show(server?: LocalServer | NewServer, archive?: ServerArchive) {
     this.changing = undefined;
     this.older = [];
     this.request++;
+    this.defaultMemory = !server;
     this.readMemoryLimit();
-    this.editing = server?.id;
-    this.name = server?.name ?? "";
+    this.editing = server && "id" in server ? server.id : undefined;
+    this.archive = server && "archive" in server ? server.archive : archive;
+    this.keepVersion = (!!server && !this.editing) || !!this.archive;
+    this.name = server?.name ?? archive?.name ?? "";
     this.port = server?.port ?? 25565;
     this.memoryMb = server?.memoryMb ?? (this.maxMemory <= 4096 ? 1024 : 2048);
     this.consent = false;
     this.error = "";
-    serverLibrary.installError = "";
     this.open = true;
-    if (server) return;
+    if (this.editing) return;
+    if (server) {
+      this.engine = server.engine;
+      this.version = server.version;
+      return this.loadVersions(server.engine);
+    }
     while (this.port < 65535 && serverLibrary.servers.some((item) => item.port === this.port))
       this.port++;
+    if (archive) {
+      this.engine = archive.engine ?? "vanilla";
+      this.version = archive.version ?? "";
+    }
     return this.loadVersions(this.engine);
   }
 
@@ -136,6 +181,10 @@ export class ServerForm {
     const request = ++this.request;
     const server = this.changing;
     if (server) this.consent = false;
+    if (chosen !== this.engine) {
+      this.keepVersion = !!this.archive;
+      if (this.archive) this.version = "";
+    }
     this.engine = chosen;
     this.versions = [];
     this.versionsLoading = true;
@@ -147,7 +196,7 @@ export class ServerForm {
       if (request !== this.request || !this.open) return;
       this.versions = result;
       this.older = older;
-      if (!result.includes(this.version))
+      if (!this.keepVersion && !result.includes(this.version))
         this.version =
           server && result.includes(server.version) ? server.version : (result[0] ?? "");
     } catch (err) {
@@ -166,17 +215,18 @@ export class ServerForm {
       await changeServer(server, engine, version, downgrade);
       return;
     }
-    const name = this.name.trim();
+    const name = this.resolvedName;
     if (!this.editing) {
       this.open = false;
       // The library owns installation so it can finish after navigation.
       await installServer({
-        name: name || this.defaultName,
+        name,
         engine: this.engine,
         version: this.version,
         port: this.port,
         memoryMb: this.memoryMb,
         acceptEula: this.consent,
+        ...(this.archive && { archive: this.archive }),
       });
       return;
     }

@@ -8,22 +8,26 @@
   import DetailTabs from "#lib/components/DetailTabs.svelte";
   import Dialog from "#lib/components/Dialog.svelte";
   import LaunchControl from "#lib/components/LaunchControl.svelte";
+  import NameField from "#lib/components/NameField.svelte";
   import Select from "#lib/components/Select.svelte";
   import ServerAddons from "#lib/components/ServerAddons.svelte";
   import ServerCatalog from "#lib/components/ServerCatalog.svelte";
+  import ServerCommand from "#lib/components/ServerCommand.svelte";
+  import ServerProgress from "#lib/components/ServerProgress.svelte";
   import ServerResourcePack from "#lib/components/ServerResourcePack.svelte";
   import ServerWorkspace from "#lib/components/ServerWorkspace.svelte";
-  import { externalLinks } from "#lib/external-links.ts";
+  import { externalLinks } from "#lib/external-links.svelte.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { serverText as s } from "#lib/i18n/local-servers.ts";
   import { UI_ICONS } from "#lib/icons.ts";
   import { engines, type LocalServer } from "#lib/local-servers.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
+  import { chooseServerArchive, serverImports } from "#lib/state/server-imports.svelte.ts";
   import { serverLibrary } from "#lib/state/server-library.svelte.ts";
   import { engineOptions } from "#lib/state/servers-form.svelte.ts";
   import { ServersPage } from "#lib/state/servers-page.svelte.ts";
   import { tooltip } from "#lib/tooltip.ts";
-  import { goto } from "$app/navigation";
+  import { goto, snapshot } from "$app/navigation";
   import { page } from "$app/state";
 
   const screen = new ServersPage();
@@ -40,11 +44,25 @@
     { id: "pack", label: s("pack") },
   ] as const);
   const running = $derived(details.running);
+  const phase = $derived(details.output.phase ?? "loading");
   const servers = $derived(serverLibrary.servers);
   const requested = $derived(page.url.searchParams.get("server"));
   const selected = $derived(servers.find((item) => item.id === requested));
   const selectedId = $derived(selected?.id);
   const selectedEngine = $derived(selected?.engine);
+  const selectedVersion = $derived(selected?.version);
+  const failure = $derived.by(() => {
+    const failed = serverLibrary.failure;
+    if (!selected || (failed && "id" in failed.draft && failed.draft.id === selected.id))
+      return failed;
+    return null;
+  });
+
+  snapshot({
+    id: "server-detail",
+    capture: () => details.capture(),
+    restore: (view) => details.restore(view),
+  });
   let menuFor = $state<LocalServer>();
   let menuPosition = $state<{ x: number; y: number } | null>(null);
 
@@ -57,8 +75,15 @@
     const target = requested;
     const id = selectedId;
     const engine = selectedEngine;
-    const version = selected?.version;
+    const version = selectedVersion;
     untrack(() => void screen.select(target, id, engine, version));
+  });
+
+  $effect(() => {
+    const archive = serverImports.pending;
+    if (!archive || requested || screen.loading || busy || form.open) return;
+    serverImports.pending = null;
+    untrack(() => void form.importArchive(archive));
   });
 
   function actionsFor(item: LocalServer, trigger: HTMLButtonElement) {
@@ -69,7 +94,7 @@
   }
 </script>
 
-<section class="page server-page" class:library={!selected}>
+<section class={["page server-page", { library: !selected }]}>
   {#if selected}
     <DetailHeader
       href="/servers"
@@ -80,7 +105,7 @@
       version={selected.version}
     >
       {#snippet facts()}
-        <span class="status" role="status" data-phase={details.phase}>{s(details.phase)}</span>
+        <span class="status" role="status" data-phase={phase}>{s(phase)}</span>
       {/snippet}
       <button
         type="button"
@@ -115,9 +140,9 @@
       <LaunchControl
         variant="detail"
         {running}
-        disabled={busy || details.phase === "stopping"}
+        disabled={busy || phase === "stopping"}
         label={running
-          ? t(details.phase === "stopping" ? "instances.stopping" : "instances.stop")
+          ? t(phase === "stopping" ? "instances.stopping" : "instances.stop")
           : s("start")}
         onclick={() => (running ? details.stop() : details.start())}
       />
@@ -146,16 +171,31 @@
       {/if}
       <div class="heading">
         <h1 class="page-title">{s("title")}</h1>
-        {#if servers.length}
+        <div class="library-actions">
           <button
-            class="pill-button primary"
+            class="pill-button"
             type="button"
-            disabled={busy}
-            onclick={() => form.show()}
+            aria-haspopup="dialog"
+            disabled={busy || serverImports.checking || screen.loading}
+            onclick={chooseServerArchive}
+            {@attach tooltip(s("archiveFormat"))}
           >
-            {s("create")}
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 4.5v10M8 10.5l4 4 4-4M5 19.5h14" />
+            </svg>
+            {serverImports.checking ? s("loading") : t("workbench.importZip")}
           </button>
-        {/if}
+          {#if servers.length || failure}
+            <button
+              class="pill-button primary"
+              type="button"
+              disabled={busy}
+              onclick={() => form.show()}
+            >
+              {s("create")}
+            </button>
+          {/if}
+        </div>
       </div>
     </header>
   {/if}
@@ -170,19 +210,42 @@
   {#if details.error && !form.open}
     <p class="error" role="alert">{details.error}</p>
   {/if}
-  {#if serverLibrary.installing}
-    <div class="panel install-progress" role="status">
-      <strong>{serverLibrary.installing.name}</strong>
-      <span>{s(serverLibrary.installing.stage)}</span>
+  {#if serverLibrary.installing && (!selected || serverLibrary.installing.id === selected.id)}
+    <div class="panel install-progress reveal">
+      <ServerProgress installation={serverLibrary.installing} />
+    </div>
+  {:else if failure}
+    {const { name, engine, version } = $derived(failure.draft)}
+    {const software = $derived(`${engines[engine]} ${version}`)}
+    <div class={servers.length ? "panel install-failure" : "empty-state reveal"}>
+      <div class="failure-message" role="alert">
+        <h2>{name === software || name === version ? software : `${name} · ${software}`}</h2>
+        <p>{failure.message}</p>
+      </div>
+      <div class="failure-actions">
+        <button
+          type="button"
+          class="pill-button primary"
+          aria-haspopup="dialog"
+          disabled={busy || (selected && running) || screen.loading}
+          onclick={() => form.retryInstallation()}
+        >
+          {t("account.retry")}
+        </button>
+        <button
+          type="button"
+          class="pill-button dismiss"
+          onclick={() => (serverLibrary.failure = null)}
+        >
+          {t("account.dismiss")}
+        </button>
+      </div>
     </div>
   {/if}
-  {#if serverLibrary.installError}
-    <p class="error" role="alert">{serverLibrary.installError}</p>
-  {/if}
-  {#if screen.loading && !servers.length}
-    <p>{s("loading")}</p>
-  {:else if !servers.length && !serverLibrary.installing && !screen.libraryError}
-    <div class="empty-state">
+  {#if screen.loading && !servers.length && !failure && !serverLibrary.installing}
+    <p role="status">{s("loading")}</p>
+  {:else if !servers.length && !failure && !serverLibrary.installing && !screen.libraryError}
+    <div class="empty-state reveal">
       <h2>{s("empty")}</h2>
       <p>{s("hint")}</p>
       <button class="pill-button primary" type="button" onclick={() => form.show()}>
@@ -211,7 +274,7 @@
         {#key details.tab}
           <div
             id={panelId}
-            class="server-content"
+            class="server-content reveal-panel"
             role="tabpanel"
             aria-labelledby={`${panelId}-${details.tab}`}
             {@attach scrollFade}
@@ -243,44 +306,19 @@
                     {/if}
                   </span>
                 </div>
-                {#if running || details.lines.length}
+                {#if running || details.output.lines.length}
                   <textarea
                     class="console-output"
-                    bind:this={details.output}
+                    bind:this={details.output.element}
+                    bind:offsetHeight={details.output.height}
                     aria-label={s("console")}
                     readonly
                     rows="8"
-                    value={details.lines.join("\n")}
+                    value={details.output.lines.join("\n")}
                   ></textarea>
-                  <form
-                    class="command-row"
-                    onsubmit={(event) => {
-                      event.preventDefault();
-                      void details.sendCommand();
-                    }}
-                  >
-                    <input
-                      bind:value={details.command}
-                      onkeydown={(event) => details.complete(event)}
-                      aria-label={s("command")}
-                      placeholder={s("command")}
-                      maxlength="2048"
-                      disabled={!running || details.phase === "stopping"}
-                      spellcheck="false"
-                    >
-                    <button
-                      class="pill-button"
-                      disabled={busy ||
-                        !running ||
-                        !details.command.trim() ||
-                        details.phase === "stopping"}
-                      type="submit"
-                    >
-                      {t("report.send")}
-                    </button>
-                  </form>
+                  <ServerCommand {details} {busy} />
                 {:else}
-                  <p>{s("consoleIdle")}</p>
+                  <p class="reveal">{s("consoleIdle")}</p>
                 {/if}
               </section>
             {:else if details.tab === "addons"}
@@ -293,6 +331,7 @@
               />
             {:else}
               <ServerWorkspace
+                version={selected.version}
                 id={selected.id}
                 running={running || busy}
                 worlds={details.tab === "worlds"}
@@ -305,7 +344,7 @@
       {#if details.catalog.opened}
         <div
           id={details.tab === "catalog" ? panelId : undefined}
-          class="server-content"
+          class="server-content catalog reveal-panel"
           role="tabpanel"
           aria-labelledby={`${panelId}-catalog`}
           hidden={details.tab !== "catalog"}
@@ -316,7 +355,7 @@
       {/if}
     {/key}
   {:else if servers.length}
-    <ul class="library-list" aria-label={s("title")}>
+    <ul class="library-list reveal-rows" aria-label={s("title")}>
       {#each servers as item (item.id)}
         <li class="server-row">
           <a class="server-link" href={`/servers?server=${encodeURIComponent(item.id)}`}>
@@ -358,7 +397,7 @@
 {/snippet}
 
 {#if menuFor}
-  {@const target = menuFor}
+  {const target = $derived(menuFor)}
   <ContextMenu
     bind:position={menuPosition}
     items={[
@@ -426,7 +465,13 @@
 
 <Dialog
   bind:open={form.open}
-  title={form.changing ? s("changeEngine") : form.editing ? t("instances.edit") : s("create")}
+  title={form.changing
+    ? s("changeEngine")
+    : form.editing
+      ? t("instances.edit")
+      : form.archive
+        ? s("importTitle")
+        : s("create")}
   width={460}
   onsubmit={() => form.submit()}
 >
@@ -436,17 +481,29 @@
       {form.changing.version}
     </p>
   {:else}
-    <label class="form-field">
-      <span>{t("create.name")}</span>
-      <input
-        bind:value={form.name}
-        placeholder={form.editing ? "" : form.defaultName || t("create.namePlaceholder")}
-        required={!!form.editing}
-        maxlength="64"
-      >
-    </label>
+    <NameField
+      label={t("create.name")}
+      requested={form.requestedName}
+      resolved={form.resolvedName}
+      bind:value={form.name}
+      placeholder={form.editing ? "" : form.defaultName || t("create.namePlaceholder")}
+      required={!!form.editing}
+    />
   {/if}
-  {#if !form.editing}
+  {#if form.archive?.engine}
+    <p class="current-engine">{engines[form.engine]} · Minecraft {form.version}</p>
+    {#if form.versionsLoading}
+      <span role="status">{s("loading")}</span>
+    {:else if !form.versions.includes(form.version)}
+      <p class="error" role="alert">{form.versionError || t("workbench.incompatibleArchive")}</p>
+      <button type="button" class="retry-version" onclick={() => form.loadVersions(form.engine)}>
+        {t("account.retry")}
+      </button>
+    {/if}
+  {:else if !form.editing}
+    {#if form.archive}
+      <p class="archive-note">{s("matchVersion")}</p>
+    {/if}
     <div class="form-pair">
       <div class="form-field">
         <label for="server-engine">{s("engine")}</label>
@@ -462,6 +519,7 @@
           <Select
             id="server-version"
             bind:value={() => form.version, (value) => form.chooseVersion(value)}
+            placeholder={form.version || s("chooseVersion")}
             options={form.versionOptions}
           />
         {:else if form.versionsLoading}
@@ -479,18 +537,20 @@
     </div>
     {#if !form.versionsLoading && !form.versions.length}
       <p class="error" role="alert">{form.versionError || t("modpacks.noVersions")}</p>
+    {:else if form.version && form.versions.length && !form.versions.includes(form.version)}
+      <p class="error" role="alert">{s("versionUnavailable")}</p>
     {/if}
   {/if}
   {#if form.changing}
     {#if form.downgrade}
-      <p class="error">{s("olderVersion")}</p>
+      <p class="error reveal">{s("olderVersion")}</p>
       <label class="toggle"
         ><input type="checkbox" required bind:checked={form.consent}>{s("cleanWorld")}</label
       >
     {:else}
-      <p class="switch-note">{s("engineHint")}</p>
+      <p class="switch-note reveal">{s("engineHint")}</p>
       {#if form.replacesAddons}
-        <p class="switch-note">{s("keepAddons")}</p>
+        <p class="switch-note reveal">{s("keepAddons")}</p>
       {/if}
     {/if}
   {:else}
@@ -504,6 +564,9 @@
         <input type="number" bind:value={form.memoryMb} min="512" max={form.maxMemory} required>
       </label>
     </div>
+    {#if form.archive}
+      <p class="archive-note">{s("archiveTrust")}</p>
+    {/if}
     {#if !form.editing}
       <div class="agreement">
         <label class="toggle"
@@ -640,8 +703,7 @@
     padding: 18px 20px;
   }
   .heading,
-  .agreement,
-  .command-row {
+  .agreement {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -649,6 +711,33 @@
   }
   .heading {
     justify-content: space-between;
+  }
+  .library-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-left: auto;
+  }
+  .library-actions .pill-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+  }
+  .library-actions svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .archive-note {
+    margin: 0;
+    color: var(--text-2);
+    font-size: 13px;
+    line-height: 1.45;
   }
   .empty-state button {
     min-height: 40px;
@@ -743,17 +832,6 @@
     line-height: 1.5;
     color: var(--text-muted);
   }
-  @media (prefers-reduced-motion: no-preference) {
-    :global(:root[data-motion="on"]) .server-content {
-      animation: pane-in 160ms var(--ease);
-    }
-    @keyframes pane-in {
-      from {
-        opacity: 0.68;
-        transform: translateY(3px);
-      }
-    }
-  }
   h2,
   p {
     margin: 0;
@@ -847,23 +925,40 @@
     background: var(--surface-hover);
   }
   .install-progress {
-    display: grid;
-    gap: 6px;
     padding: 16px 20px;
+  }
+  .install-failure,
+  .failure-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .install-failure {
+    padding: 14px 18px;
+    flex-wrap: wrap;
+  }
+  .failure-message {
+    display: grid;
+    min-width: 0;
+    gap: 10px;
     overflow-wrap: anywhere;
   }
-  .install-progress span {
-    color: var(--text-muted);
+  .install-failure .failure-message {
+    flex: 1 1 280px;
+    gap: 4px;
   }
-  .command-row input {
-    flex: 1 1 150px;
-    min-width: 0;
-    padding: 7px 10px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--field);
-    color: var(--text);
-    font: inherit;
+  .install-failure h2 {
+    font-size: 15px;
+  }
+  .install-failure p {
+    color: var(--danger-text);
+  }
+  .empty-state .dismiss {
+    color: white;
+    background: rgb(255 255 255 / 0.1);
+  }
+  .empty-state .dismiss:hover {
+    background: rgb(255 255 255 / 0.18);
   }
   .console-output {
     margin: 0;

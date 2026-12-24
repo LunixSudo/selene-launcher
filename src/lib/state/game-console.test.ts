@@ -17,81 +17,115 @@ beforeEach(() => {
   });
 });
 
-test("merges live output with a delayed snapshot without duplicating lines", async () => {
-  const snapshot = Promise.withResolvers<LogSnapshot>();
-  vi.mocked(api.gameLog).mockReturnValue(snapshot.promise);
+test("interleaved stderr and stdout keep the earlier error line", async () => {
+  vi.mocked(api.gameLog)
+    .mockResolvedValueOnce({ first: 0, end: 0, lines: [] })
+    .mockResolvedValueOnce({ first: 0, end: 2, lines: ["ERROR stderr", "stdout"] });
   const state = new GameConsoleState("a");
   const stop = state.connect();
-  emit({ instanceId: "b", lines: [{ number: 9, text: "other game" }] });
-  emit({
-    instanceId: "a",
-    lines: [
-      { number: 7, text: "two" },
-      { number: 8, text: "WARN" },
-    ],
-  });
-  snapshot.resolve({ lines: ["one", "two"], end: 8 });
-  await snapshot.promise;
-  expect(state.groups.map((group) => group.text)).toEqual(["one\ntwo", "WARN"]);
-  emit({
-    instanceId: "a",
-    lines: [
-      { number: 8, text: "WARN" },
-      { number: 9, text: "ERROR" },
-    ],
-  });
-  expect(state.lines.map((line) => line.number)).toEqual([6, 7, 8, 9]);
-  state.filter = "w";
-  expect(state.visible.map((line) => line.text)).toEqual(["two", "WARN"]);
-  state.filter = "";
-  expect(state.lines[0].text).toBe("one");
-  state.clear();
-  expect(state.groups).toEqual([]);
-  emit({
-    instanceId: "a",
-    lines: [
-      { number: 9, text: "ERROR" },
-      { number: 10, text: "new" },
-    ],
-  });
-  expect(state.lines.map((line) => line.text)).toEqual(["new"]);
+  await Promise.resolve();
+  emit({ instanceId: "b", end: 3 });
+  emit({ instanceId: "a", end: 2 });
+  emit({ instanceId: "a", end: 1 });
+  await Promise.resolve();
+  emit({ instanceId: "a", end: 2 });
+  expect(state.lines.map(({ text }) => text)).toEqual(["ERROR stderr", "stdout"]);
+  expect(api.gameLog).toHaveBeenCalledTimes(2);
   stop();
   expect(detach).toHaveBeenCalledTimes(1);
 });
 
-test("a failed read leaves live output available during retry", async () => {
+test("coalesces updates while the first snapshot is in flight", async () => {
   const snapshot = Promise.withResolvers<LogSnapshot>();
   vi.mocked(api.gameLog)
-    .mockRejectedValueOnce(new Error("offline"))
-    .mockReturnValueOnce(snapshot.promise);
+    .mockReturnValueOnce(snapshot.promise)
+    .mockResolvedValueOnce({ first: 6, end: 10, lines: ["WARN", "ERROR"] });
   const state = new GameConsoleState("a");
   const stop = state.connect();
+  for (const end of [7, 8, 8, 9, 10]) emit({ instanceId: "a", end });
+  expect(api.gameLog).toHaveBeenCalledTimes(1);
+  snapshot.resolve({ first: 6, end: 8, lines: ["one", "two"] });
+  await snapshot.promise;
   await Promise.resolve();
-  expect(state.failed).toBe(true);
-  emit({ instanceId: "a", lines: [{ number: 1, text: "live" }] });
-  expect(state.lines[0].text).toBe("live");
-  const retry = state.load();
-  snapshot.resolve({ lines: ["first"], end: 1 });
-  await retry;
-  expect(state.failed).toBe(false);
-  expect(state.lines.map((line) => line.text)).toEqual(["first", "live"]);
+  expect(state.lines.map(({ number }) => number)).toEqual([6, 7, 8, 9]);
+  expect(state.groups.map(({ text }) => text)).toEqual(["one\ntwo", "WARN", "ERROR"]);
+  expect(api.gameLog).toHaveBeenLastCalledWith("a", 8);
+  state.filter = "w";
+  expect(state.visible.map(({ text }) => text)).toEqual(["two", "WARN"]);
+  state.filter = "";
+  expect(state.lines[0]?.text).toBe("one");
   stop();
 });
 
-test("limits the live tail even when the initial query has not returned", async () => {
+test("an older snapshot cannot restore a cleared log over newer messages", async () => {
   const snapshot = Promise.withResolvers<LogSnapshot>();
-  vi.mocked(api.gameLog).mockReturnValue(snapshot.promise);
+  vi.mocked(api.gameLog)
+    .mockReturnValueOnce(snapshot.promise)
+    .mockResolvedValueOnce({ first: 1, end: 4, lines: ["live"] });
   const state = new GameConsoleState("a");
   const stop = state.connect();
-  emit({
-    instanceId: "a",
-    lines: Array.from({ length: 5010 }, (_, number) => ({ number, text: String(number) })),
-  });
-  expect(state.lines).toHaveLength(5000);
-  expect(state.lines[0].number).toBe(10);
-  expect(state.groups).toHaveLength(1);
-  stop();
-  snapshot.resolve({ lines: ["old"], end: 5100 });
+  emit({ instanceId: "a", end: 3 });
+  state.clear();
+  emit({ instanceId: "a", end: 4 });
+  snapshot.resolve({ first: 1, end: 3, lines: ["earlier", "cleared"] });
   await snapshot.promise;
+  expect(api.gameLog).toHaveBeenLastCalledWith("a", 3);
+  expect(state.lines.map(({ text }) => text)).toEqual(["live"]);
+  expect(state.loading).toBe(false);
+  stop();
+});
+
+test("a failed read recovers from the next update and keeps its cursor", async () => {
+  vi.mocked(api.gameLog)
+    .mockResolvedValueOnce({ first: 0, end: 1, lines: ["first"] })
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ first: 0, end: 3, lines: ["missed", "live"] });
+  const state = new GameConsoleState("a");
+  const stop = state.connect();
+  await Promise.resolve();
+  emit({ instanceId: "a", end: 2 });
+  await Promise.resolve();
+  expect(state.failed).toBe(true);
+  emit({ instanceId: "a", end: 3 });
+  await Promise.resolve();
+  expect(api.gameLog).toHaveBeenLastCalledWith("a", 1);
+  expect(state.failed).toBe(false);
+  expect(state.lines.map(({ text }) => text)).toEqual(["first", "missed", "live"]);
+  stop();
+});
+
+test("follows native retention and drops the previous run even before any output", async () => {
+  const lines = Array.from({ length: 5000 }, (_, i) => String(i));
+  vi.mocked(api.gameLog)
+    .mockResolvedValueOnce({ first: 0, end: 5000, lines })
+    .mockResolvedValueOnce({ first: 10, end: 5010, lines: Array(10).fill("next") })
+    .mockResolvedValueOnce({ first: 5011, end: 5011, lines: [] })
+    .mockResolvedValueOnce({ first: 5011, end: 5012, lines: ["new game"] });
+  const state = new GameConsoleState("a");
+  const stop = state.connect();
+  await Promise.resolve();
+  emit({ instanceId: "a", end: 5010 });
+  await Promise.resolve();
   expect(state.lines).toHaveLength(5000);
+  expect(state.lines[0]?.number).toBe(10);
+  expect(state.groups).toHaveLength(1);
+  emit({ instanceId: "a", end: 5011 });
+  await Promise.resolve();
+  expect(state.lines).toEqual([]);
+  emit({ instanceId: "a", end: 5012 });
+  await Promise.resolve();
+  expect(state.lines.map(({ text }) => text)).toEqual(["new game"]);
+  stop();
+});
+
+test("leaving the console discards a pending response", async () => {
+  const snapshot = Promise.withResolvers<LogSnapshot>();
+  vi.mocked(api.gameLog).mockReturnValueOnce(snapshot.promise);
+  const state = new GameConsoleState("a");
+  const stop = state.connect();
+  stop();
+  snapshot.resolve({ first: 0, end: 1, lines: ["old"] });
+  await snapshot.promise;
+  expect(state.lines).toEqual([]);
+  expect(state.loading).toBe(false);
 });

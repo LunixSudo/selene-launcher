@@ -1,6 +1,7 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { api, type World, type WorldBackup } from "#lib/api.ts";
-import { WorldListState, worldTitle } from "./world-list.svelte.ts";
+import { InstanceWorlds } from "./instance-worlds.svelte.ts";
+import { backupFormatter, WorldListState, worldTitle } from "./world-list.svelte.ts";
 
 vi.mock("#lib/errors.ts", () => ({ describeError: String }));
 vi.mock("#lib/i18n/index.svelte.ts", () => ({
@@ -20,17 +21,31 @@ vi.mock("#lib/api.ts", () => ({
   },
 }));
 
-const home: World = { name: "Home", folder: "Home", lastPlayed: null, icon: null, gameMode: null };
+const home: World = {
+  revision: "a1",
+  name: "Home",
+  folder: "Home",
+  lastPlayed: null,
+  icon: null,
+  gameMode: null,
+};
 const backup: WorldBackup = { file: "Home.zip", size: 125, modified: null };
 
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(api.worlds).mockResolvedValue([home]);
   vi.mocked(api.worldBackups).mockResolvedValue([backup]);
+  vi.mocked(api.renameWorld).mockResolvedValue("Castle");
+});
+
+test("a missing or invalid backup date still shows the size", () => {
+  const format = backupFormatter();
+  expect(format({ ...backup, modified: "unknown" })).toBe(format(backup));
+  expect(format(backup)).toContain("125");
 });
 
 test("a late list error cannot hide newer saves and a failed reload clears old rows", async () => {
-  const list = new WorldListState("one", false);
+  const list = new WorldListState(new InstanceWorlds("one"), false);
   const old = Promise.withResolvers<World[]>();
   vi.mocked(api.worlds).mockReturnValueOnce(old.promise);
   const pending = list.load();
@@ -50,7 +65,7 @@ test("a late list error cannot hide newer saves and a failed reload clears old r
 });
 
 test("deleting an archive requires a current selection and preserves the other backups", async () => {
-  const list = new WorldListState("one", false);
+  const list = new WorldListState(new InstanceWorlds("one"), false);
   const next = { ...backup, file: "next.zip" };
   vi.mocked(api.worldBackups).mockResolvedValue([backup, next]);
   await list.showBackups();
@@ -69,20 +84,20 @@ test("deleting an archive requires a current selection and preserves the other b
   expect(list.backups).toEqual([next]);
   list.askDeleteBackup(next);
   vi.mocked(api.deleteWorldBackup).mockRejectedValueOnce("denied");
-  await list.removeBackup();
-  expect(list.restoreError).toBe("denied");
+  await expect(list.removeBackup()).rejects.toBe("denied");
+  expect(list.deleteBackupOpen).toBe(true);
   expect(list.backups).toEqual([next]);
 });
 
 test("dialogs from a previous instance cannot change a world with the same folder", async () => {
-  const previous = new WorldListState("one", false);
+  const previous = new WorldListState(new InstanceWorlds("one"), false);
   const stop = previous.connect();
   await previous.load();
   previous.askDelete(home);
   previous.askRename(home);
   await previous.showBackups();
   stop();
-  const next = new WorldListState("two", false);
+  const next = new WorldListState(new InstanceWorlds("two"), false);
   await next.load();
   await previous.remove(home);
   await previous.rename();
@@ -95,7 +110,7 @@ test("dialogs from a previous instance cannot change a world with the same folde
 });
 
 test("reopening backups ignores an older response and retry only allows a listed file", async () => {
-  const list = new WorldListState("one", false);
+  const list = new WorldListState(new InstanceWorlds("one"), false);
   const slow = Promise.withResolvers<WorldBackup[]>();
   vi.mocked(api.worldBackups).mockReturnValueOnce(slow.promise).mockRejectedValueOnce("locked");
   const pending = list.showBackups();
@@ -113,7 +128,7 @@ test("reopening backups ignores an older response and retry only allows a listed
 });
 
 test("a failed restore can be retried once without replacing the original", async () => {
-  const list = new WorldListState("one", false);
+  const list = new WorldListState(new InstanceWorlds("one"), false);
   await list.load();
   await list.showBackups();
   const copy = Promise.withResolvers<string>();
@@ -127,7 +142,7 @@ test("a failed restore can be retried once without replacing the original", asyn
   await list.backUp(home);
   expect(api.backUpWorld).not.toHaveBeenCalled();
   expect(api.restoreWorld).toHaveBeenCalledTimes(2);
-  expect(api.restoreWorld).toHaveBeenLastCalledWith("one", "Home.zip");
+  expect(api.restoreWorld).toHaveBeenLastCalledWith("one", backup);
   vi.mocked(api.worlds).mockResolvedValueOnce([home, { ...home, folder: "Home (2)" }]);
   copy.resolve("Home (2)");
   await pending;
@@ -137,7 +152,7 @@ test("a failed restore can be retried once without replacing the original", asyn
 });
 
 test("a running instance allows browsing but refuses writes", async () => {
-  const list = new WorldListState("one", true);
+  const list = new WorldListState(new InstanceWorlds("one"), true);
   await list.load();
   await list.showBackups();
   list.askDelete(home);
@@ -150,18 +165,32 @@ test("a running instance allows browsing but refuses writes", async () => {
 });
 
 test("a completed copy after leaving the view never refreshes another instance", async () => {
-  const first = new WorldListState("one", false);
+  const first = new WorldListState(new InstanceWorlds("one"), false);
   const stop = first.connect();
   await first.showBackups();
   const copy = Promise.withResolvers<string>();
   vi.mocked(api.restoreWorld).mockReturnValueOnce(copy.promise);
   const pending = first.restore();
   stop();
-  const next = new WorldListState("two", false);
+  const next = new WorldListState(new InstanceWorlds("two"), false);
   await next.showBackups();
   copy.resolve("Home");
   await pending;
   expect(api.worlds).toHaveBeenCalledTimes(1);
   expect(next.backupsOpen).toBe(true);
   expect(next.notice).toBe("");
+});
+
+test("each change refers to the selected world, including the loaded revision", async () => {
+  const list = new WorldListState(new InstanceWorlds("one"), false);
+  await list.load();
+  await list.backUp(home);
+  expect(api.backUpWorld).toHaveBeenCalledWith("one", home);
+  list.askRename(home);
+  list.newName = "Castle";
+  await list.rename();
+  expect(api.renameWorld).toHaveBeenCalledWith("one", home, "Castle");
+  list.askDelete(home);
+  await list.remove(home);
+  expect(api.deleteWorld).toHaveBeenCalledWith("one", home);
 });

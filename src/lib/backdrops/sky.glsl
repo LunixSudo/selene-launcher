@@ -38,14 +38,23 @@ float line(float d, float width) {
   return edge(abs(d) - max(width, 0.52 / u_resolution.y));
 }
 
-void landscape(vec3 color, vec2 uv) {
+void landscape(vec3 color, vec2 uv, float topShade) {
   // Leave the title bar and the page heading quiet, even under a bright sky.
   vec3 shade = mix(vec3(0.028, 0.038, 0.105), vec3(0.93, 0.94, 0.99), u_light);
   float top = smoothstep(0.70, 1.0, uv.y);
   float vignette = 0.14 * dot(uv - 0.5, uv - 0.5);
-  color = mix(color, shade, 0.62 * top + vignette);
+  color = mix(color, shade, topShade * top + vignette);
   float alpha = mix(0.93, 1.0, u_background.a);
   float grain = (hash(gl_FragCoord.xy) - 0.5) / 255.0;
   color = u_hue * clamp(color, 0.0, 1.0);
   gl_FragColor = vec4(clamp(color + grain, 0.0, 1.0) * alpha, alpha);
+}
+
+
+void landscape(vec3 color, vec2 uv) {
+  landscape(color, uv, 0.62);
+}
+
+void illuminated(vec3 color, vec2 uv) {
+  landscape(clamp(color, 0.0, 1.0), uv, 0.71);
 }

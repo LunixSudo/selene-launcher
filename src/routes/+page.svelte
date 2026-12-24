@@ -1,39 +1,49 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
-  import { openUrl } from "@tauri-apps/plugin-opener";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
+  import { innerHeight, innerWidth } from "svelte/reactivity/window";
   import { api, type Instance } from "#lib/api.ts";
   import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
   import ContextMenu, { type MenuItem } from "#lib/components/ContextMenu.svelte";
   import CreateInstanceDialog from "#lib/components/CreateInstanceDialog.svelte";
   import EditInstanceDialog from "#lib/components/EditInstanceDialog.svelte";
+  import ExternalImportDialog from "#lib/components/ExternalImportDialog.svelte";
+  import ImportStatus from "#lib/components/ImportStatus.svelte";
   import InstanceCard from "#lib/components/InstanceCard.svelte";
+  import LibraryStatus from "#lib/components/LibraryStatus.svelte";
+  import PackDownloads from "#lib/components/PackDownloads.svelte";
   import Select from "#lib/components/Select.svelte";
   import ShareDialog from "#lib/components/ShareDialog.svelte";
+  import { instanceHref } from "#lib/history.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { UI_ICONS } from "#lib/icons.ts";
+  import { fold } from "#lib/list-motion.ts";
+  import { revealView } from "#lib/page-motion.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
   import { selectionMotion } from "#lib/selection-motion.ts";
   import { shortcutIcon } from "#lib/shortcut-icon.ts";
+  import { DeferredRows } from "#lib/state/deferred-rows.svelte.ts";
   import { InstanceList } from "#lib/state/instance-list.svelte.ts";
   import {
     deleteInstance,
     duplicateInstance,
-    importPack,
+    filesBusy,
     library,
     loadInstances,
     play,
     stop,
   } from "#lib/state/instances.svelte.ts";
+  import { importArchives, serverImports } from "#lib/state/server-imports.svelte.ts";
   import {
     type InstanceView,
     SORT_ORDERS,
     settings,
     togglePinned,
   } from "#lib/state/settings.svelte.ts";
-  import { tooltip } from "#lib/tooltip.ts";
-  import { goto } from "$app/navigation";
+  import { overflowTooltip, tooltip } from "#lib/tooltip.ts";
+  import { goto, snapshot } from "$app/navigation";
 
+  let choosing = $state(false);
   let creating = $state(false);
   let selected = $state<Instance | null>(null);
   let menuAt = $state<{ x: number; y: number } | null>(null);
@@ -41,14 +51,30 @@
   let sharing = $state(false);
   let deleting = $state(false);
   const list = new InstanceList();
+  const cards = new DeferredRows(".scroll", "article", 500);
+  let scroll = $state<HTMLDivElement>();
+  const firstScreen = $derived.by(() => {
+    const height = innerHeight.current ?? 580;
+    if (settings.instanceView === "list") return Math.ceil(height / 74) + 2;
+    return Math.ceil((innerWidth.current ?? 900) / 240) * Math.ceil(height / 205);
+  });
+
+  snapshot({
+    id: "instance-library",
+    capture: () => ({ query: list.query, top: scroll?.scrollTop ?? 0 }),
+    restore: ({ query, top }) => {
+      list.query = query;
+      void tick().then(() => scroll?.scrollTo(0, top));
+    },
+  });
 
   const menu = $derived.by((): MenuItem[] => {
     const instance = selected;
     if (!instance) {
       return [];
     }
-    const status = library.launches[instance.id]?.status;
-    const busy = status === "preparing" || status === "running";
+    const status = library.launches.get(instance.id)?.status;
+    const busy = filesBusy(instance.id);
     return [
       status === "running"
         ? {
@@ -65,7 +91,7 @@
       {
         label: t("instances.open"),
         icon: UI_ICONS.open,
-        action: () => goto(`/instance/${instance.id}`),
+        action: () => goto(instanceHref(instance.id)),
       },
       {
         label: t("instances.openFolder"),
@@ -82,14 +108,18 @@
         label: t("instances.duplicate"),
         icon: UI_ICONS.copy,
         disabled: busy,
-        action: () =>
-          duplicateInstance(instance.id, t("instances.copyName", { name: instance.name })),
+        action: () => duplicateInstance(instance, t("instances.copyName", { name: instance.name })),
       },
-      { label: t("instance.share"), icon: UI_ICONS.share, action: () => (sharing = true) },
+      {
+        label: t("instance.share"),
+        icon: UI_ICONS.share,
+        disabled: busy,
+        action: () => (sharing = true),
+      },
       {
         label: t("instances.shortcut"),
         icon: UI_ICONS.shortcut,
-        action: async () => api.createShortcut(instance.id, await shortcutIcon(instance)),
+        action: async () => api.createShortcut(instance, await shortcutIcon(instance)),
       },
       {
         label: t("instances.delete"),
@@ -104,6 +134,12 @@
   const sortOptions = $derived(
     SORT_ORDERS.map((value) => ({ value, label: t(`instances.sorts.${value}`) })),
   );
+
+  function changeView(view: InstanceView) {
+    if (settings.instanceView === view) return;
+    settings.instanceView = view;
+    if (scroll) revealView(scroll, { distance: 6, duration: 240 });
+  }
 
   const slideView = selectionMotion();
   const VIEWS: { value: InstanceView; icon: string }[] = [
@@ -121,11 +157,18 @@
   });
 
   async function chooseImport() {
-    const path = await open({
-      filters: [{ name: t("instances.packFiles"), extensions: ["mrpack", "zip"] }],
-    });
-    if (path) {
-      await importPack(path);
+    if (choosing) return;
+    choosing = true;
+    try {
+      const paths = await open({
+        multiple: true,
+        filters: [{ name: t("instances.packFiles"), extensions: ["mrpack", "zip"] }],
+      });
+      if (paths) void importArchives(paths, (files) => library.imports.fromFiles(files));
+    } catch (error) {
+      library.imports.fail(t("instances.import"), error);
+    } finally {
+      choosing = false;
     }
   }
 </script>
@@ -140,14 +183,36 @@
     <div class="heading">
       <h1 class="page-title">{t("instances.title")}</h1>
       {#if list.played}
-        <p class="played">
-          <span class="full">{t("instances.totalPlayTime", list.played)}</span>
-          <span class="short">{t("instances.playTime", { time: list.played.time })}</span>
+        {const total = $derived(t("instances.playTime", { time: list.played.time }))}
+        {const summary = $derived(
+          library.instances.length > 1 ? t("instances.totalPlayTime", list.played) : total,
+        )}
+        <p
+          class="played"
+          {@attach overflowTooltip(summary, summary === total ? undefined : ".full")}
+        >
+          <span class="full">{summary}</span>
+          <span class="short">{total}</span>
         </p>
       {/if}
     </div>
     <div class="actions">
-      <button type="button" class="pill-button" onclick={chooseImport}>
+      <PackDownloads />
+      <button
+        type="button"
+        class="pill-button"
+        aria-haspopup="dialog"
+        onclick={() => library.external.scan()}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.copy} /></svg>
+        {t("externalImport.button")}
+      </button>
+      <button
+        type="button"
+        class="pill-button"
+        disabled={choosing || serverImports.checking}
+        onclick={chooseImport}
+      >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M12 4.5v10M8 10.5l4 4 4-4M5 19.5h14" />
         </svg>
@@ -162,32 +227,12 @@
     </div>
   </header>
 
-  {#if library.importing > 0}
-    <p class="status">{t("instances.importing")}</p>
-  {:else if library.importError}
-    <p class="status error" role="alert">{t(`errors.${library.importError.kind}`)}</p>
-  {/if}
+  <ImportStatus />
 
-  {#if library.importManual.length > 0}
-    <div class="notice" role="alert">
-      <p>{t("instance.manualPackDownload")}</p>
-      {#each library.importManual as download (download.url)}
-        <button type="button" class="link" onclick={() => openUrl(download.url)}>
-          {download.title}
-        </button>
-      {/each}
-    </div>
-  {/if}
-
-  {#if library.loadError}
-    <div class="notice error" role="alert">
-      <span>{t(`errors.${library.loadError.kind}`)}</span>
-      <button type="button" class="pill-button" onclick={loadInstances}>
-        {t("account.retry")}
-      </button>
-    </div>
-  {:else if library.loaded && library.instances.length === 0}
-    <div class="empty">
+  {#if library.loadError || !library.loaded}
+    <LibraryStatus />
+  {:else if library.instances.length === 0}
+    <div class="empty reveal">
       <img class="island" src="/covers/haven.svg" alt="" width="276" height="156">
       <h2>{t("instances.empty")}</h2>
       <p>{t("instances.emptyHint")}</p>
@@ -202,12 +247,15 @@
     <div class="filters">
       <label class="search">
         <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5 20 20" />
+          <path d={UI_ICONS.search} />
         </svg>
         <input
           type="search"
           data-search
           bind:value={list.query}
+          aria-keyshortcuts="Control+F"
+          spellcheck="false"
+          oninput={() => scroll?.scrollTo(0, 0)}
           placeholder={t("instances.search")}
           aria-label={t("instances.search")}
         >
@@ -226,7 +274,7 @@
             aria-pressed={settings.instanceView === view.value}
             aria-label={t(`instances.views.${view.value}`)}
             {@attach tooltip(t(`instances.views.${view.value}`))}
-            onclick={() => (settings.instanceView = view.value)}
+            onclick={() => changeView(view.value)}
           >
             <span
               class="selection-mark"
@@ -239,14 +287,14 @@
       </fieldset>
     </div>
 
-    <div class="scroll" {@attach scrollFade}>
+    <div class="scroll" bind:this={scroll} {@attach scrollFade} onfocusin={cards.prepareNeighbours}>
       {#if library.loaded && list.groups.length === 0}
-        <p class="status">{t("instances.nothingFound")}</p>
+        <p class="status" role="status">{t("instances.nothingFound")}</p>
       {/if}
       {#each list.groups as [name, instances] (name)}
-        {@const collapsed = list.collapsed(name)}
+        {const collapsed = $derived(list.collapsed(name))}
         {#if list.searching}
-          <div class="group group-heading">
+          <div class="group group-heading reveal">
             {@render groupLabel(name, instances.length)}
           </div>
         {:else}
@@ -261,18 +309,27 @@
           </button>
         {/if}
         {#if !collapsed}
-          <div class="grid" class:list={settings.instanceView === "list"}>
-            {#each instances as instance (instance.id)}
-              <InstanceCard
-                {instance}
-                launch={library.launches[instance.id]}
-                onmenu={(x, y) => showMenu(instance, x, y)}
-                variant={settings.instanceView === "list"
-                  ? "row"
-                  : instance.id === list.featured
-                    ? "wide"
-                    : "card"}
-              />
+          <div
+            class={["grid", "reveal", { list: settings.instanceView === "list" }]}
+            transition:fold={{ edge: 48 }}
+          >
+            {#each instances as instance, index (instance.id)}
+              {const eager = $derived(index < firstScreen || index === instances.length - 1)}
+              {const deferred = $derived(eager ? null : cards.defer())}
+              {#if deferred && !deferred.ready}
+                <div class="pending-card" {@attach deferred.observe}>{instance.name}</div>
+              {:else}
+                <InstanceCard
+                  {instance}
+                  launch={library.launches.get(instance.id)}
+                  onmenu={(x, y) => showMenu(instance, x, y)}
+                  variant={settings.instanceView === "list"
+                    ? "row"
+                    : instance.id === list.featured
+                      ? "wide"
+                      : "card"}
+                />
+              {/if}
             {/each}
           </div>
         {/if}
@@ -282,17 +339,18 @@
 </section>
 
 <CreateInstanceDialog bind:open={creating} />
+<ExternalImportDialog />
 <ContextMenu items={menu} bind:position={menuAt} />
 {#if selected}
   <EditInstanceDialog instance={selected} bind:open={editing} />
   <ShareDialog instance={selected} bind:open={sharing} />
-  {@const instance = selected}
+  {const instance = $derived(selected)}
   <ConfirmDialog
     bind:open={deleting}
     title={t("delete.title", { name: instance.name })}
     message={t("delete.message")}
     confirmLabel={t("delete.confirm")}
-    onconfirm={() => deleteInstance(instance.id)}
+    onconfirm={() => deleteInstance(instance)}
   />
 {/if}
 
@@ -304,20 +362,23 @@
 
   header {
     display: flex;
-    align-items: flex-end;
+    align-items: center;
     justify-content: space-between;
     gap: 24px;
-    padding-top: 12px;
+    padding-top: 8px;
   }
 
   .page-title {
-    font-size: clamp(32px, 4cqi, 42px);
+    flex: none;
+    font-size: clamp(32px, 3.4cqi, 40px);
     line-height: 1.05;
   }
 
   .actions {
     display: flex;
     flex: none;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 10px;
   }
 
@@ -328,6 +389,15 @@
     height: 40px;
     padding: 0 18px;
     font-size: 14.5px;
+  }
+
+  .actions .pill-button:where(:not(.primary)) {
+    padding-inline: 12px;
+  }
+
+  .actions .pill-button:where(:not(.primary, :hover, :focus-visible)) {
+    background: transparent;
+    box-shadow: none;
   }
 
   .actions svg,
@@ -343,6 +413,9 @@
   }
 
   .heading {
+    display: flex;
+    align-items: center;
+    gap: 18px;
     min-width: 0;
   }
 
@@ -351,11 +424,13 @@
   }
 
   .played {
-    margin: 6px 0 0;
+    margin: 3px 0 0;
+    padding-left: 17px;
     overflow: hidden;
+    border-left: 1px solid var(--border);
     color: var(--text-2);
     font-size: 14px;
-    font-weight: 650;
+    font-weight: 550;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -365,47 +440,10 @@
     color: var(--text-muted);
   }
 
-  .error {
-    color: var(--danger-text);
-  }
-
-  .notice {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 12px;
-    max-height: 28vh;
-    margin-top: -8px;
-    padding: 10px 14px;
-    overflow-y: auto;
-    overflow-wrap: anywhere;
-    border-radius: var(--radius-md);
-    background: var(--panel-bg);
-    font-size: 13px;
-  }
-
-  .notice .pill-button {
-    margin-left: auto;
-    color: var(--text);
-  }
-
-  .notice p {
-    flex-basis: 100%;
-    margin: 0;
-  }
-
-  .link {
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--accent-fg);
-    cursor: pointer;
-  }
-
   .filters {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
   }
 
   .search {
@@ -414,7 +452,7 @@
     align-items: center;
     gap: 10px;
     min-width: 0;
-    max-width: 390px;
+    max-width: 600px;
     height: 40px;
     padding: 0 8px 0 16px;
     border-radius: var(--radius-md);
@@ -466,6 +504,7 @@
 
   .sort {
     width: clamp(194px, 23cqi, 212px);
+    margin-left: auto;
   }
 
   .sort :global(.field) {
@@ -490,7 +529,6 @@
     display: flex;
     isolation: isolate;
     gap: 2px;
-    margin: 0 0 0 auto;
     padding: 4px;
     border: none;
     border-radius: var(--radius-md);
@@ -534,6 +572,7 @@
     min-height: 0;
     margin: -14px -20px -24px;
     overflow-y: auto;
+    scrollbar-gutter: stable;
     padding: 14px 20px 24px;
   }
 
@@ -542,13 +581,13 @@
     align-items: center;
     gap: 8px;
     min-height: 24px;
-    margin: 0 0 9px;
+    margin: 0;
     padding: 0;
     border: none;
     background: none;
     color: var(--text-2);
-    font-size: 15px;
-    font-weight: 800;
+    font-size: 14.5px;
+    font-weight: 750;
   }
 
   button.group:hover {
@@ -559,6 +598,19 @@
     padding-inline-start: 24px;
   }
 
+  :global(.app.wallpaper) :is(.group, .status) {
+    width: fit-content;
+    max-width: 100%;
+    padding-inline: 6px;
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--surface-solid) 83%, transparent);
+    color: var(--text);
+  }
+
+  :global(.app.wallpaper) button.group:hover {
+    background: var(--surface-solid);
+  }
+
   .count {
     display: grid;
     place-items: center;
@@ -567,7 +619,12 @@
     padding-inline: 8px;
     border-radius: 999px;
     background: var(--field);
+    color: var(--text-muted);
     font-size: 12px;
+  }
+
+  :global(.app.wallpaper) .count {
+    color: var(--text-2);
   }
 
   .group svg {
@@ -578,7 +635,7 @@
     stroke-width: 1.6;
     stroke-linecap: round;
     stroke-linejoin: round;
-    transition: transform 150ms var(--ease);
+    transition: transform 240ms var(--ease);
   }
 
   .group[aria-expanded="false"] svg {
@@ -587,14 +644,29 @@
 
   .grid {
     display: grid;
+    margin-top: 9px;
+    overflow-clip-margin: 4px;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
     gap: 16px;
     container: collection / inline-size;
+    grid-auto-rows: minmax(230px, auto);
   }
 
   .grid.list {
     grid-template-columns: 1fr;
+    grid-auto-rows: minmax(66px, auto);
     gap: 8px;
+  }
+
+  .pending-card {
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    overflow: hidden;
+    border-radius: var(--radius-lg);
+    background: var(--panel-bg);
+    color: var(--text-2);
+    white-space: nowrap;
   }
 
   .grid + .group,
@@ -613,6 +685,15 @@
     padding-bottom: 8vh;
     overflow-y: auto;
     text-align: center;
+  }
+
+  :global(.app.wallpaper) .empty {
+    background: radial-gradient(
+      closest-side at 50% 55%,
+      var(--background) 8%,
+      color-mix(in srgb, var(--background) 82%, transparent) 62%,
+      transparent
+    );
   }
 
   .island {
@@ -656,10 +737,48 @@
     text-decoration: none;
   }
 
+  @media (height <= 680px) {
+    .page {
+      gap: 12px;
+    }
+
+    header {
+      padding-top: 6px;
+    }
+
+    .scroll {
+      margin-top: -12px;
+      padding-top: 12px;
+    }
+
+    .grid:not(.list) {
+      grid-auto-rows: minmax(205px, auto);
+      gap: 14px;
+    }
+  }
+
+  @container home (width < 1180px) {
+    .short {
+      display: inline;
+    }
+
+    .full {
+      display: none;
+    }
+  }
+
   @container home (width <= 760px) {
     header {
       gap: 12px;
       padding-top: 6px;
+    }
+
+    .heading {
+      flex: none;
+    }
+
+    .actions {
+      flex-shrink: 1;
     }
 
     .actions .pill-button {
@@ -668,26 +787,34 @@
       font-size: 14px;
     }
 
-    .played {
-      margin-top: 3px;
-      font-size: 13px;
-    }
-
-    .short {
-      display: inline;
-    }
-
-    .full,
+    .played,
     kbd {
+      display: none;
+    }
+  }
+
+  @container home (width < 700px) {
+    .actions {
+      gap: 6px;
+    }
+
+    .actions .pill-button:not(.primary) {
+      padding-inline: 8px;
+    }
+
+    .actions .pill-button:not(.primary) svg {
       display: none;
     }
   }
 
   @container home (width <= 500px) {
     header,
-    .actions,
     .filters {
       flex-wrap: wrap;
+    }
+
+    .actions {
+      justify-content: flex-start;
     }
 
     .search {
@@ -697,6 +824,7 @@
 
     .sort {
       width: min(220px, calc(100% - 100px));
+      margin: 0 auto 0 0;
     }
   }
 </style>

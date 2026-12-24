@@ -1,8 +1,10 @@
+mod classpath;
+mod natives;
 mod options;
+mod settings;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
-use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use jiff::{civil::date, tz::TimeZone};
@@ -11,7 +13,9 @@ use crate::rules::{self, Environment, Features};
 use crate::version::{Argument, ArgumentValue, VersionInfo};
 use crate::{Error, Result};
 
+pub use natives::extract_natives;
 pub use options::LaunchRequest;
+pub use settings::{set_first_language, set_option};
 
 /// Lets the G1 tuning below, and experimental flags of the player's own, take effect.
 const UNLOCK_EXPERIMENTAL: &str = "-XX:+UnlockExperimentalVMOptions";
@@ -121,8 +125,35 @@ fn build_command_for(
     options: &LaunchOptions,
     env: &Environment,
 ) -> LaunchCommand {
-    let variables = variables(version, options, env);
-    let substitute = |arg: &str| substitute(arg, &variables);
+    let mut variables = variables(version, options, env);
+    let mut args = arguments(version, options, env, &variables);
+    if classpath::needs_relative(options, env, &args) {
+        let relative = |path| classpath::relative_to_game(path, &options.game_dir);
+        let libraries = relative(&options.libraries_dir);
+        let versions = relative(&options.versions_dir);
+        let natives = relative(&options.natives_dir);
+        variables.insert("library_directory", libraries.display().to_string());
+        variables.insert("natives_directory", natives.display().to_string());
+        variables.insert(
+            "classpath",
+            classpath::classpath(version, &libraries, &versions, env),
+        );
+        args = arguments(version, options, env, &variables);
+    }
+    LaunchCommand {
+        program: options.java.clone(),
+        args,
+        working_dir: options.game_dir.clone(),
+    }
+}
+
+fn arguments(
+    version: &VersionInfo,
+    options: &LaunchOptions,
+    env: &Environment,
+    variables: &HashMap<&'static str, String>,
+) -> Vec<String> {
+    let substitute = |arg: &str| substitute(arg, variables);
 
     let mut args = jvm_options(options);
 
@@ -155,66 +186,28 @@ fn build_command_for(
         args.push("--fullscreen".into());
     }
 
-    LaunchCommand {
-        program: options.java.clone(),
-        args,
-        working_dir: options.game_dir.clone(),
-    }
+    args
 }
 
 /// Versions before 1.20 only know `--server` and `--port`.
 fn legacy_server_args(address: &str) -> Vec<String> {
-    match address.rsplit_once(':') {
-        Some((host, port)) if port.parse::<u16>().is_ok() => {
-            vec!["--server".into(), host.into(), "--port".into(), port.into()]
+    let (host, port) = match address.rsplit_once(':') {
+        Some((host, port))
+            if (!host.contains(':') || host.ends_with(']')) && port.parse::<u16>().is_ok() =>
+        {
+            (host, Some(port))
         }
-        _ => vec!["--server".into(), address.into()],
+        _ => (address, None),
+    };
+    let host = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
+    let mut args = vec!["--server".into(), host.into()];
+    if let Some(port) = port {
+        args.extend(["--port".into(), port.into()]);
     }
-}
-
-/// Unpacks native libraries for versions that still ship them as separate archives (before 1.19).
-pub fn extract_natives(version: &VersionInfo, options: &LaunchOptions) -> Result<()> {
-    let env = Environment::current(options.features());
-    for library in version.libraries(&env) {
-        let Some(path) = library
-            .native_artifact(&env)
-            .and_then(|artifact| artifact.path.as_ref())
-        else {
-            continue;
-        };
-        let jar = options.libraries_dir.join(path);
-        extract_jar(&jar, &options.natives_dir)?;
-    }
-    Ok(())
-}
-
-fn extract_jar(jar: &Path, target: &Path) -> Result<()> {
-    let file = File::open(jar).map_err(|err| Error::io(jar, err))?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|err| Error::io(jar, err.into()))?;
-
-    for index in 0..archive.len() {
-        let mut entry = archive
-            .by_index(index)
-            .map_err(|err| Error::io(jar, err.into()))?;
-        let Some(name) = entry.enclosed_name() else {
-            continue;
-        };
-        if entry.is_dir() || name.starts_with("META-INF") {
-            continue;
-        }
-        let out_path = target.join(name);
-        // Another game of the same version may be running with these libraries loaded, and
-        // Windows does not let a loaded DLL be overwritten.
-        if std::fs::metadata(&out_path).is_ok_and(|meta| meta.len() == entry.size()) {
-            continue;
-        }
-        if let Some(parent) = out_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|err| Error::io(parent, err))?;
-        }
-        let mut out = File::create(&out_path).map_err(|err| Error::io(&out_path, err))?;
-        std::io::copy(&mut entry, &mut out).map_err(|err| Error::io(&out_path, err))?;
-    }
-    Ok(())
+    args
 }
 
 fn resolve<'a>(
@@ -222,39 +215,16 @@ fn resolve<'a>(
     env: &'a Environment,
 ) -> impl Iterator<Item = &'a str> + 'a {
     arguments.iter().flat_map(move |argument| {
-        let values: Vec<&str> = match argument {
-            Argument::Plain(value) => vec![value],
+        let values = match argument {
+            Argument::Plain(value) => std::slice::from_ref(value),
             Argument::Conditional { rules, value } if rules::allowed(rules, env) => match value {
-                ArgumentValue::One(value) => vec![value],
-                ArgumentValue::Many(values) => values.iter().map(String::as_str).collect(),
+                ArgumentValue::One(value) => std::slice::from_ref(value),
+                ArgumentValue::Many(values) => values.as_slice(),
             },
-            Argument::Conditional { .. } => Vec::new(),
+            Argument::Conditional { .. } => &[],
         };
-        values
+        values.iter().map(String::as_str)
     })
-}
-
-fn classpath(version: &VersionInfo, options: &LaunchOptions, env: &Environment) -> String {
-    let mut seen = HashSet::new();
-    let libraries = version
-        .libraries(env)
-        .filter_map(|library| library.downloads.artifact.as_ref()?.path.as_ref())
-        .map(|path| options.libraries_dir.join(path));
-    let client_jar = options
-        .versions_dir
-        .join(&version.id)
-        .join(format!("{}.jar", version.id));
-
-    libraries
-        .chain(std::iter::once(client_jar))
-        .filter(|path| seen.insert(path.clone()))
-        .map(|path| path.display().to_string())
-        .collect::<Vec<_>>()
-        .join(classpath_separator(env))
-}
-
-fn classpath_separator(env: &Environment) -> &'static str {
-    if env.os == "windows" { ";" } else { ":" }
 }
 
 fn variables(
@@ -286,8 +256,11 @@ fn variables(
         ("assets_index_name", version.asset_index.id.clone()),
         ("library_directory", display(&options.libraries_dir)),
         ("natives_directory", display(&options.natives_dir)),
-        ("classpath", classpath(version, options, env)),
-        ("classpath_separator", classpath_separator(env).into()),
+        (
+            "classpath",
+            classpath::classpath(version, &options.libraries_dir, &options.versions_dir, env),
+        ),
+        ("classpath_separator", classpath::separator(env).into()),
         ("launcher_name", "selene-launcher".into()),
         ("launcher_version", env!("CARGO_PKG_VERSION").into()),
         ("resolution_width", width.to_string()),
@@ -369,56 +342,6 @@ pub fn game_language(locale: &str) -> Option<String> {
         })
         .unwrap_or_else(|| language.clone());
     Some(format!("{language}_{region}"))
-}
-
-/// Sets the language for a game's first start. A game that already has its own settings,
-/// from an earlier start or a modpack, keeps them.
-pub fn set_first_language(game_dir: &Path, version: &VersionInfo, language: &str) -> Result<()> {
-    let language = language_for(version, language);
-    let options = game_dir.join("options.txt");
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&options)
-    {
-        Ok(mut file) => {
-            use std::io::Write;
-            writeln!(file, "lang:{language}").map_err(|err| Error::io(&options, err))
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(err) => Err(Error::io(&options, err)),
-    }
-}
-
-/// Sets one line of the game's `options.txt`, keeping the rest as it is.
-pub fn set_option(game_dir: &Path, key: &str, value: &str) -> Result<()> {
-    let path = game_dir.join("options.txt");
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(err) => return Err(Error::io(&path, err)),
-    };
-    let line = format!("{key}:{value}");
-    let mut found = false;
-    let mut lines: Vec<&str> = text
-        .lines()
-        .map(|existing| match existing.split_once(':') {
-            Some((name, _)) if name == key => {
-                found = true;
-                line.as_str()
-            }
-            _ => existing,
-        })
-        .collect();
-    if !found {
-        lines.push(&line);
-    }
-    let mut out = lines.join("\n");
-    out.push('\n');
-    if out == text {
-        return Ok(());
-    }
-    crate::fs::write_atomic_blocking(&path, out.as_bytes())
 }
 
 /// Versions before snapshot 16w32a (1.11) spell the region in capitals: `ru_RU`.
@@ -803,7 +726,7 @@ mod tests {
             resolve(&instance).await,
             Err(Error::JavaNotFound(_))
         ));
-        std::fs::write(&custom, []).unwrap();
+        std::fs::write(&custom, b"java").unwrap();
         instance.max_memory_mb = Some(5120);
         let manual = resolve(&instance).await.unwrap();
         assert_eq!(manual.java, custom);
@@ -838,6 +761,101 @@ mod tests {
         assert_eq!(
             args[main + 1..],
             ["--username", "Steve", "--version", "1.21.10"]
+        );
+    }
+
+    #[test]
+    fn portable_root_can_contain_the_windows_list_separator() {
+        let mut options = options();
+        let root = tempfile::Builder::new()
+            .prefix("Selene; Копия ")
+            .tempdir()
+            .unwrap();
+        let data = root.path();
+        options.game_dir = data.join("instances/home/minecraft");
+        options.libraries_dir = data.join("game/libraries");
+        options.versions_dir = data.join("game/versions");
+        options.natives_dir = data.join("game/natives");
+        let mut version: VersionInfo = serde_json::from_str(MODERN).unwrap();
+        version.arguments.as_mut().unwrap().jvm.extend([
+            Argument::Plain("-p".into()),
+            Argument::Plain("${library_directory}/launch.jar${classpath_separator}${library_directory}/mods.jar".into()),
+        ]);
+        let command = build_command_for(&version, &options, &windows(&options));
+        assert_eq!(command.working_dir, options.game_dir);
+        for flag in ["-cp", "-p"] {
+            let paths = command
+                .args
+                .windows(2)
+                .find(|args| args[0] == flag)
+                .unwrap();
+            let entries: Vec<_> = paths[1].split(';').collect();
+            assert_eq!(entries.len(), 2);
+            assert!(
+                entries
+                    .iter()
+                    .all(|path| Path::new(path).starts_with("../../../game"))
+            );
+        }
+        let natives = command
+            .args
+            .iter()
+            .find_map(|value| value.strip_prefix("-Djava.library.path="))
+            .unwrap();
+        assert_eq!(Path::new(natives), Path::new("../../../game/natives"));
+    }
+
+    #[test]
+    fn long_commands_shorten_only_the_shared_java_paths() {
+        let mut options = options();
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("Test ".repeat(30).trim());
+        options.game_dir = data.join("instances/base/minecraft");
+        options.libraries_dir = data.join("game/libraries");
+        options.versions_dir = data.join("game/versions");
+        options.extra_jvm_args = vec![format!("-Dcustom={}", data.display())];
+        let mut version: VersionInfo = serde_json::from_str(MODERN).unwrap();
+        let base = version.libraries[0].clone();
+        for index in 0..180 {
+            let mut item = base.clone();
+            item.downloads.artifact.as_mut().unwrap().path =
+                Some(format!("org/modules/{index}/test.jar"));
+            version.libraries.push(item);
+        }
+        let cmd = build_command_for(&version, &options, &windows(&options));
+        assert!(cmd.args.contains(&options.extra_jvm_args[0]));
+        assert!(
+            cmd.args
+                .iter()
+                .map(|arg| arg.encode_utf16().count() + 3)
+                .sum::<usize>()
+                < 32_767
+        );
+        let cp = cmd.args.windows(2).find(|pair| pair[0] == "-cp").unwrap();
+        assert_eq!(cp[1].split(';').count(), 182);
+    }
+
+    #[test]
+    fn legacy_join_keeps_ipv6_addresses_intact() {
+        for server in ["2001:db8::23", "[2001:db8::23]"] {
+            assert_eq!(legacy_server_args(server), ["--server", "2001:db8::23"]);
+        }
+        assert_eq!(
+            legacy_server_args("[::1]:25570"),
+            ["--server", "::1", "--port", "25570"]
+        );
+    }
+
+    #[test]
+    fn changing_fullscreen_preserves_unrelated_options_and_line_endings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("options.txt");
+        let old = "lang:ru_ru\r\nfullscreen:false\r\nkey:custom:binding";
+        std::fs::write(&path, old).unwrap();
+        set_option(dir.path(), "fullscreen", "true").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            old.replace("false", "true")
         );
     }
 

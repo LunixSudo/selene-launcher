@@ -4,6 +4,7 @@
   import { editorText } from "#lib/i18n/editor.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { EditorPicker, type PickerOptions } from "#lib/state/editor-picker.svelte.ts";
+  import { overflowTooltip, tooltip } from "#lib/tooltip.ts";
   import EditorIcon, { fileIcon } from "./EditorIcon.svelte";
 
   let props: PickerOptions = $props();
@@ -56,14 +57,16 @@
   {/if}
   <div class="list" id={list} role="listbox" aria-label={props.label}>
     {#each picker.results as item, i (item.value)}
-      {@const active = i === picker.index}
+      {const active = $derived(i === picker.index)}
       <button
         type="button"
         id={`${list}-${i}`}
         role="option"
         aria-selected={active}
         tabindex="-1"
-        title={props.files ? item.value : item.label}
+        {@attach props.files && item.value !== item.label
+          ? tooltip(item.value)
+          : overflowTooltip(item.label)}
         onclick={() => props.select(item.value)}
         {@attach active ? reveal : undefined}
       >

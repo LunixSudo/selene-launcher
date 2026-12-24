@@ -1,5 +1,5 @@
 import type { Window } from "@tauri-apps/api/window";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, assert, expect, test, vi } from "vitest";
 import { nextFrameTime } from "./frame-timing.ts";
 import { listenForClose, minimize } from "./window-motion.ts";
 
@@ -56,6 +56,27 @@ test("a double click minimizes once and resets the surface for restore", async (
   expect(f.cancel).toHaveBeenCalledOnce();
 });
 
+test("a failed draft write blocks closing and allows a second attempt", async () => {
+  const f = fixture(false);
+  const saving = Promise.withResolvers<boolean>();
+  const check = vi.fn().mockReturnValueOnce(saving.promise).mockResolvedValueOnce(true);
+  const stop = listenForClose(f.window, check);
+  const close = f.native.onCloseRequested.mock.calls[0]?.[0];
+  assert.isDefined(close);
+  const preventDefault = vi.fn();
+  const first = close({ preventDefault });
+  await close({ preventDefault });
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(check).toHaveBeenCalledOnce();
+  saving.resolve(false);
+  await first;
+  expect(preventDefault).toHaveBeenCalledTimes(2);
+  await close({ preventDefault });
+  expect(check).toHaveBeenCalledTimes(2);
+  expect(preventDefault).toHaveBeenCalledTimes(2);
+  stop();
+});
+
 test("reduced motion goes straight to the OS", async () => {
   const f = fixture(false);
   await minimize(f.window);
@@ -67,7 +88,8 @@ test("a suspended compositor cannot leave the native close request pending", asy
   vi.useFakeTimers();
   const f = fixture();
   const stop = listenForClose(f.window);
-  const close = f.native.onCloseRequested.mock.calls[0][0];
+  const close = f.native.onCloseRequested.mock.calls[0]?.[0];
+  assert.isDefined(close);
   const preventDefault = vi.fn();
   const closing = close({ preventDefault });
   await close({ preventDefault });
