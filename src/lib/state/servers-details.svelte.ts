@@ -6,10 +6,14 @@ import {
   type DeclaredCommand,
   type Engine,
   local,
+  type SuggestionAction,
+  type SuggestionBuild,
   supportsPlugins,
 } from "#lib/local-servers.ts";
 import { CommandHistory, commandText } from "#lib/server-console.ts";
+import { pendingPaper, savePendingPaper } from "#lib/server-suggestions.ts";
 import { projectKey } from "./catalog-search.svelte.ts";
+import { PaperSuggestions } from "./paper-suggestions.svelte.ts";
 import { ServerCatalog } from "./server-catalog.svelte.ts";
 import { ServerOutput } from "./server-output.svelte.ts";
 
@@ -17,6 +21,78 @@ type ServerTab = "console" | "addons" | "catalog" | "worlds" | "files" | "pack";
 
 export class ServerDetails {
   readonly output = new ServerOutput();
+  listError = $state("");
+  readonly paper = new PaperSuggestions(() => this);
+  private readonly paperTarget?: SuggestionBuild;
+  private paperSupported = $state(false);
+  private paperLoaded = $state(false);
+  paperScheduled = $state<SuggestionAction>();
+  paperIssue = $state<"paperSetupFailed" | "paperSaveFailed">();
+  paperReady = $derived(
+    this.paper.session !== undefined ||
+      (this.paperSupported && this.paperLoaded && !this.listError),
+  );
+  paperAction = $derived.by(() => {
+    if (this.paper.session !== undefined || !this.paperReady) return;
+    const plugin = this.addons.find((file) => file.name === "SeleneCompletions.jar");
+    if (!plugin) return "install" as const;
+    return plugin.enabled ? undefined : ("enable" as const);
+  });
+
+  private async loadSupport() {
+    const target = this.paperTarget;
+    if (!target) return;
+    const builds = await local.paperBuilds(true).catch(() => []);
+    if (!this.disposed) {
+      this.paperSupported = builds.some(
+        ([engine, version, build]) =>
+          engine === target[0] && version === target[1] && build === target[2],
+      );
+    }
+  }
+
+  setPaperAutomatic(enabled: boolean) {
+    if (this.disposed || !this.id || (enabled && (!this.paperReady || this.paperAction))) return;
+    const cancelled = !this.paperScheduled || savePendingPaper(this.id);
+    this.paperScheduled = undefined;
+    this.paperIssue = this.paper.setAutomatic(enabled) && cancelled ? undefined : "paperSaveFailed";
+  }
+
+  confirmPaper(action: SuggestionAction, defer: boolean) {
+    if (
+      !this.id ||
+      !this.paperTarget ||
+      this.disposed ||
+      this.busy ||
+      action !== this.paperAction ||
+      this.running !== defer
+    )
+      return;
+    this.paperIssue = undefined;
+    if (defer) {
+      if (savePendingPaper(this.id, this.paperTarget, action)) this.paperScheduled = action;
+      else this.paperIssue = "paperSaveFailed";
+      return;
+    }
+    return this.act((id) => this.preparePaper(id, action, "wait"));
+  }
+
+  private async preparePaper(id: string, action: SuggestionAction, refresh: "wait" | "background") {
+    if (!this.paperTarget) return;
+    this.paperIssue = undefined;
+    try {
+      await local.installPaper(id, this.paperTarget, action);
+      if (!this.paper.setAutomatic(true)) this.paperIssue = "paperSaveFailed";
+      if (!this.disposed) {
+        const updated = this.loadAddons(id);
+        if (refresh === "wait") await updated;
+      }
+    } catch {
+      // The optional plugin must never prevent an otherwise valid server start.
+      this.paperIssue = "paperSetupFailed";
+    }
+  }
+
   running = $derived(this.output.running);
   command = $state("");
   readonly history = new CommandHistory();
@@ -65,7 +141,6 @@ export class ServerDetails {
   updates = $derived(this.addons.filter((f) => f.enabled && this.byHash.get(f.sha1)?.update));
   updating = $state("");
   checking = $state(false);
-  listError = $state("");
   checkError = $state("");
   removing = $state.raw<Addon>();
   removeOpen = $state(false);
@@ -80,10 +155,16 @@ export class ServerDetails {
   private commands?: Promise<DeclaredCommand[] | undefined>;
 
   constructor(
-    private readonly id?: string,
+    readonly id?: string,
     private readonly engine?: Engine,
     readonly version?: string,
-  ) {}
+    build?: string,
+  ) {
+    if (id && engine && supportsPlugins(engine) && version && build) {
+      this.paperTarget = [engine, version, build];
+      this.paperScheduled = pendingPaper(id, this.paperTarget);
+    }
+  }
 
   get tab() {
     return this.activeTab;
@@ -110,6 +191,7 @@ export class ServerDetails {
     if (!this.id || this.disposed) return;
     await Promise.all([
       this.output.connect(this.id),
+      this.loadSupport(),
       this.engine === "vanilla" ? undefined : this.loadAddons(this.id),
     ]);
   }
@@ -117,6 +199,7 @@ export class ServerDetails {
   dispose() {
     this.disposed = true;
     clearTimeout(this.copyTimer);
+    this.paper.clear();
     this.output.dispose();
   }
 
@@ -135,6 +218,7 @@ export class ServerDetails {
       }
       const active = new Set(items.map((item) => item.sha1));
       this.addons = items;
+      this.paperLoaded = true;
       this.matches = this.matches
         .filter((m) => active.has(m.sha1))
         .map((m) => (m.update ? { ...m, update: null } : m));
@@ -182,7 +266,10 @@ export class ServerDetails {
     if (!this.removeOpen || !file || !this.canChange(file)) return;
     await this.act(
       (id) => local.removeAddon(id, file),
-      (id) => this.loadAddons(id),
+      (id) => {
+        if (file.name === "SeleneCompletions.jar") this.setPaperAutomatic(false);
+        return this.loadAddons(id);
+      },
     );
   }
 
@@ -269,7 +356,21 @@ export class ServerDetails {
   start() {
     if (this.running) return;
     this.commands = undefined;
-    return this.act(local.start, () => this.output.started());
+    return this.act(
+      async (id) => {
+        const queued = this.paperScheduled;
+        if (queued && this.paperTarget) {
+          const current = pendingPaper(id, this.paperTarget);
+          this.paperScheduled = undefined;
+          if (current === queued && savePendingPaper(id)) {
+            // Starting the server only needs the confirmed file, not a rescan of every plugin.
+            await this.preparePaper(id, queued, "background");
+          } else this.paperIssue = "paperSaveFailed";
+        }
+        await local.start(id);
+      },
+      () => this.output.started(),
+    );
   }
 
   stop() {
@@ -337,6 +438,8 @@ export class ServerDetails {
     return this.act(async (id) => {
       try {
         await local.enable(id, item, toggled.enabled);
+        if (!toggled.enabled && item.name === "SeleneCompletions.jar")
+          this.setPaperAutomatic(false);
       } catch (error) {
         if (!this.disposed && this.addons === next) this.addons = previous;
         throw error;

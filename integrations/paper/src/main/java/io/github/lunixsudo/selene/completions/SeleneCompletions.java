@@ -9,14 +9,21 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import org.bukkit.Server;
+import org.bukkit.command.CommandMap;
+import org.bukkit.command.PluginCommand;
 import org.bukkit.plugin.java.JavaPlugin;
 
 public final class SeleneCompletions extends JavaPlugin {
@@ -31,13 +38,13 @@ public final class SeleneCompletions extends JavaPlugin {
 
     @Override
     public void onEnable() {
-        var address = System.getenv("SELENE_COMPLETIONS_V1");
+        String address = System.getenv("SELENE_COMPLETIONS_V1");
         if (address == null) return;
 
         int port;
         byte[] ticket;
         try {
-            var parts = address.split(":", 2);
+            String[] parts = address.split(":", 2);
             if (parts.length != 2) return;
             port = Integer.parseInt(parts[0]);
             ticket = Base64.getUrlDecoder().decode(parts[1]);
@@ -46,12 +53,11 @@ public final class SeleneCompletions extends JavaPlugin {
             return;
         }
 
-        var connection = new Socket();
+        Socket connection = new Socket();
         socket = connection;
-        worker = Thread.ofPlatform()
-                .name("Selene console completions")
-                .daemon()
-                .start(() -> serve(connection, port, ticket));
+        worker = new Thread(() -> serve(connection, port, ticket), "Selene console completions");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     @Override
@@ -66,22 +72,22 @@ public final class SeleneCompletions extends JavaPlugin {
     }
 
     private void serve(Socket connection, int port, byte[] ticket) {
-        try (connection) {
-            var local = InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
-            connection.connect(new InetSocketAddress(local, port), 3000);
-            connection.setTcpNoDelay(true);
-            var input = new DataInputStream(new BufferedInputStream(connection.getInputStream()));
-            var output = new DataOutputStream(new BufferedOutputStream(connection.getOutputStream()));
+        try (Socket peer = connection) {
+            InetAddress local = InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
+            peer.connect(new InetSocketAddress(local, port), 3000);
+            peer.setTcpNoDelay(true);
+            DataInputStream input = new DataInputStream(new BufferedInputStream(peer.getInputStream()));
+            DataOutputStream output = new DataOutputStream(new BufferedOutputStream(peer.getOutputStream()));
             output.write(ticket);
             output.flush();
 
             while (!Thread.currentThread().isInterrupted()) {
                 int length = input.readUnsignedShort();
                 if (length > MAX_INPUT) return;
-                var request = new byte[length];
+                byte[] request = new byte[length];
                 input.readFully(request);
-                var line = new String(request, StandardCharsets.UTF_8);
-                if (line.chars().anyMatch(Character::isISOControl)) return;
+                String line = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(request)).toString();
+                if (line.chars().anyMatch(SeleneCompletions::invalidCharacter)) return;
                 respond(line, output);
                 output.flush();
             }
@@ -96,15 +102,30 @@ public final class SeleneCompletions extends JavaPlugin {
         }
     }
 
-    private void respond(String line, DataOutputStream output) throws IOException, InterruptedException {
-        var server = getServer();
-        var task = server.getScheduler().callSyncMethod(this, () ->
-                server.getCommandMap().tabComplete(server.getConsoleSender(), line));
+    private static List<String> suggest(Server server, String line) {
+        CommandMap commands;
         try {
-            var matches = task.get(1200, TimeUnit.MILLISECONDS);
-            var labels = encode(matches);
+            commands = server.getCommandMap();
+        } catch (NoSuchMethodError unavailable) {
+            // Older Bukkit APIs, including Paper 1.7.10, only expose individual plugin commands.
+            String[] parts = line.split(" ", -1);
+            if (parts.length < 2) return Collections.emptyList();
+            PluginCommand command = server.getPluginCommand(parts[0]);
+            if (command == null) return Collections.emptyList();
+            String[] args = Arrays.copyOfRange(parts, 1, parts.length);
+            return command.tabComplete(server.getConsoleSender(), parts[0], args);
+        }
+        return commands.tabComplete(server.getConsoleSender(), line);
+    }
+
+    private void respond(String line, DataOutputStream output) throws IOException, InterruptedException {
+        Server server = getServer();
+        Future<List<String>> task = server.getScheduler().callSyncMethod(this, () -> suggest(server, line));
+        try {
+            List<String> matches = task.get(1200, TimeUnit.MILLISECONDS);
+            List<byte[]> labels = encode(matches);
             output.writeShort(labels.size());
-            for (var label : labels) {
+            for (byte[] label : labels) {
                 output.writeShort(label.length);
                 output.write(label);
             }
@@ -114,14 +135,23 @@ public final class SeleneCompletions extends JavaPlugin {
         }
     }
 
+    private static boolean invalidCharacter(int cp) {
+        return Character.isISOControl(cp) || cp == 0x2028 || cp == 0x2029
+                || (cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE);
+    }
+
+    private static boolean space(int cp) {
+        return Character.isWhitespace(cp) || Character.isSpaceChar(cp) || cp == 0xfeff;
+    }
+
     private static List<byte[]> encode(List<String> matches) {
-        if (matches == null) return List.of();
-        var labels = new ArrayList<byte[]>();
+        if (matches == null) return Collections.emptyList();
+        List<byte[]> labels = new ArrayList<>();
         int bytes = 0;
-        for (var match : matches) {
-            if (match == null || match.length() > MAX_LABEL || match.isBlank()
-                    || match.chars().anyMatch(Character::isISOControl)) continue;
-            var label = match.getBytes(StandardCharsets.UTF_8);
+        for (String match : matches) {
+            if (match == null || match.length() > MAX_LABEL || match.chars().allMatch(SeleneCompletions::space)
+                    || match.codePoints().anyMatch(SeleneCompletions::invalidCharacter)) continue;
+            byte[] label = match.getBytes(StandardCharsets.UTF_8);
             if (label.length > MAX_LABEL) continue;
             bytes += label.length;
             if (bytes > MAX_BYTES) break;

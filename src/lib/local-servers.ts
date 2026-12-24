@@ -3,6 +3,8 @@ import { listen } from "@tauri-apps/api/event";
 import type { CatalogPage, LogSnapshot, Source } from "#lib/api.ts";
 
 export type Engine = keyof typeof engines;
+export type SuggestionBuild = readonly [Engine, string, string];
+export type SuggestionAction = "install" | "enable";
 export type Phase = "starting" | "running" | "stopping" | "stopped" | "failed";
 
 export interface LocalServer {
@@ -142,11 +144,15 @@ export const local = {
   configure: (id: string, name: string, port: number, memoryMb: number) =>
     invoke<LocalServer>("configure_local_server", { id, name, port, memoryMb }),
   versions: serverVersions,
+  paperBuilds: (manual = false) => invoke<SuggestionBuild[]>("paper_completion_builds", { manual }),
+  installPaper: (id: string, expected: SuggestionBuild, action: SuggestionAction) =>
+    invoke<void>("install_paper_completions", { id, expected, action }),
   inspectArchive: (path: string) =>
     invoke<ServerArchive | null>("inspect_server_archive", { path }),
   create: (
     options: Pick<LocalServer, "name" | "engine" | "port" | "version" | "memoryMb"> & {
       acceptEula: boolean;
+      paperCompletions?: boolean;
       archive?: ServerArchive;
     },
   ) => invoke<LocalServer>("create_local_server", { options }),

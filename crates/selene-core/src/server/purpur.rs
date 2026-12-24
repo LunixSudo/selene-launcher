@@ -129,21 +129,39 @@ pub(super) async fn install(
             report(InstallStage::Engine.progress(progress));
         })
         .await?;
-    let minimum = if loader::compare_versions(version, "1.20.5").is_ge() {
+    Ok((info.build, minimum_java(version)))
+}
+
+fn minimum_java(version: &str) -> u32 {
+    // Build 1255 for Minecraft 1.17 rejects Java 17 before plugins can load.
+    if loader::compare_versions(version, "1.20.5").is_ge() {
         21
-    } else if loader::compare_versions(version, "1.17").is_ge() {
+    } else if loader::compare_versions(version, "1.17.1").is_ge() {
         17
     } else if loader::compare_versions(version, "1.16.5").is_ge() {
         16
     } else {
         11
-    };
-    Ok((info.build, minimum))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn use_the_game_runtime_on_1_17_before_raising_the_minimum() {
+        for (version, minimum) in [
+            ("1.16.4", 11),
+            ("1.16.5", 16),
+            ("1.17", 16),
+            ("1.17.1", 17),
+            ("1.20.4", 17),
+            ("1.20.5", 21),
+        ] {
+            assert_eq!(minimum_java(version), minimum, "{version}");
+        }
+    }
 
     #[tokio::test]
     async fn the_version_endpoint_can_confirm_a_build_when_latest_is_down() {

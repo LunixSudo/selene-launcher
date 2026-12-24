@@ -101,6 +101,8 @@ pub struct Options {
     pub port: u16,
     pub memory_mb: u32,
     pub accept_eula: bool,
+    #[serde(default)]
+    pub paper_completions: bool,
     pub archive: Option<workspace::ServerArchive>,
 }
 
@@ -335,7 +337,7 @@ mod tests {
         use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
         install_test_pack(dir);
-        let with_completions = paper::install(dir, server.engine);
+        let with_completions = paper::check_installation(dir, server.engine);
         let ServerProcess {
             mut child,
             completions,

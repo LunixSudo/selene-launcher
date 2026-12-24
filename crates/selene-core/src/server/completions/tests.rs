@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
 
 #[tokio::test]
-async fn only_enabled_paper_plugins_receive_a_fresh_endpoint() {
+async fn only_enabled_plugins_on_compatible_engines_receive_a_fresh_endpoint() {
     let dir = tempfile::tempdir().unwrap();
     let mut java = Command::new("java");
     let file = dir.path().join(PLUGIN);
@@ -24,7 +24,9 @@ async fn only_enabled_paper_plugins_receive_a_fresh_endpoint() {
     );
 
     let first = prepare(dir.path(), Engine::Paper, &mut java).await.unwrap();
-    let second = prepare(dir.path(), Engine::Paper, &mut java).await.unwrap();
+    let second = prepare(dir.path(), Engine::Purpur, &mut java)
+        .await
+        .unwrap();
     assert_ne!(first.ticket, second.ticket);
     assert_eq!(first.socket.local_addr().unwrap().ip(), Ipv4Addr::LOCALHOST);
     assert!(java.as_std().get_args().next().is_none());
@@ -35,6 +37,42 @@ async fn only_enabled_paper_plugins_receive_a_fresh_endpoint() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn slow_start_still_accepts_the_plugin() {
+    let pending = Listener::bind().await.unwrap();
+    let addr = pending.socket.local_addr().unwrap();
+    let ticket = pending.ticket;
+    let (sender, mut events) = mpsc::channel(2);
+    let task = tokio::spawn(pending.serve(std::future::pending(), move |client| {
+        let _ = sender.try_send(client);
+    }));
+    tokio::task::yield_now().await;
+    tokio::time::advance(Duration::from_secs(240)).await;
+    tokio::task::yield_now().await;
+    tokio::time::resume();
+    assert!(!task.is_finished(), "the server is still starting");
+    let mut plugin = TcpStream::connect(addr).await.unwrap();
+    plugin.write_all(&ticket).await.unwrap();
+    let connected = timeout(Duration::from_secs(2), events.recv())
+        .await
+        .unwrap();
+    assert!(matches!(connected, Some(Some(_))));
+    drop(plugin);
+    timeout(Duration::from_secs(2), task)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn missing_plugin_stops_listening_after_startup() {
+    let pending = Listener::bind().await.unwrap();
+    let addr = pending.socket.local_addr().unwrap();
+    let service = pending.serve(std::future::ready(()), |_| panic!("unexpected connection"));
+    timeout(Duration::from_secs(31), service).await.unwrap();
+    let _rebound = TcpListener::bind(addr).await.unwrap();
+}
+
 async fn connected() -> (Client, TcpStream, tokio::task::JoinHandle<()>) {
     let pending = Listener::bind().await.unwrap();
     let addr = pending.socket.local_addr().unwrap();
@@ -43,7 +81,7 @@ async fn connected() -> (Client, TcpStream, tokio::task::JoinHandle<()>) {
     let mut plugin = TcpStream::connect(addr).await.unwrap();
     plugin.write_all(&pending.ticket).await.unwrap();
     let (sender, mut events) = mpsc::channel(2);
-    let task = tokio::spawn(pending.serve(move |client| {
+    let task = tokio::spawn(pending.serve(std::future::ready(()), move |client| {
         let _ = sender.try_send(client);
     }));
     let client = events.recv().await.unwrap().unwrap();
@@ -61,6 +99,14 @@ async fn receive(stream: &mut TcpStream) -> String {
 async fn only_explicit_valid_prefixes_are_sent_and_utf8_spaces_survive_the_round_trip() {
     let (client, mut plugin, task) = connected().await;
     assert!(client.suggest("say a\nlist".into()).await.is_none());
+    for separator in ['\u{2028}', '\u{2029}'] {
+        assert!(
+            client
+                .suggest(format!("say a{separator}list"))
+                .await
+                .is_none()
+        );
+    }
     assert!(client.suggest("я".repeat(MAX_INPUT)).await.is_none());
     assert_eq!(
         plugin.try_read(&mut [0]).unwrap_err().kind(),
@@ -110,6 +156,8 @@ async fn invalid_frames_and_overlong_lists_close_the_channel_without_returning_p
     for input in [
         vec![0, 2, 0, 1, b'a', 0, 1, b'\n'],
         vec![0, 1, 0, 1, 0xff],
+        vec![0, 1, 0, 4, b'a', 0xe2, 0x80, 0xa8],
+        vec![0, 1, 0, 3, 0xef, 0xbb, 0xbf],
         vec![0, 1, 4, 1],
         vec![2, 1],
     ] {

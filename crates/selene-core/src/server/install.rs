@@ -230,6 +230,7 @@ pub async fn create(
         .map_err(|e| Error::io(root, e))?;
     let (build, runtime) =
         prepare(client, work.path(), cache, entry, options.engine, &report).await?;
+    let include_completions = options.paper_completions && options.archive.is_none();
     let work = if let Some(archive) = options.archive {
         report(InstallStage::Import.start());
         let engine = options.engine;
@@ -269,6 +270,9 @@ pub async fn create(
     let dest = root.join(&server.id);
     if dest.try_exists().map_err(|e| Error::io(&dest, e))? {
         return Err(invalid("alreadyExists"));
+    }
+    if include_completions {
+        super::completions::install_for_new_server(dir, &server).await;
     }
     fs::rename(dir, &dest)
         .await
@@ -373,6 +377,12 @@ mod tests {
     #[ignore = "downloads a server and Java; requires SELENE_TEST_ACCEPT_EULA_1_21_4=yes"]
     async fn live_paper_1_21_4() {
         check_installation(Engine::Paper).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "downloads a server and Java; requires SELENE_TEST_ACCEPT_EULA_1_21_4=yes"]
+    async fn live_purpur_1_21_4() {
+        check_installation(Engine::Purpur).await;
     }
 
     #[tokio::test]
@@ -507,6 +517,8 @@ mod tests {
             port,
             memory_mb: 1024,
             accept_eula: true,
+            paper_completions: std::env::var("SELENE_TEST_PAPER_COMPLETIONS").as_deref()
+                == Ok("yes"),
             archive,
         };
         let stages = std::sync::Mutex::new(Vec::<InstallProgress>::new());
@@ -588,7 +600,7 @@ mod tests {
 
     async fn check_addon(client: &Client, server: &Server, dir: &Path) {
         let engine = server.engine;
-        let project = if engine == Engine::Paper {
+        let project = if engine.plugins() {
             "luckperms"
         } else {
             "fabric-api"
@@ -597,7 +609,10 @@ mod tests {
             .await
             .unwrap();
         let list = crate::server::addons(server, dir).await.unwrap();
-        let added = list.first().expect("installed add-on");
+        let added = list
+            .iter()
+            .find(|item| item.name != "SeleneCompletions.jar")
+            .expect("installed catalog add-on");
         crate::server::set_addon_enabled(server, dir, added, false)
             .await
             .unwrap();

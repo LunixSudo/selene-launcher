@@ -413,6 +413,30 @@ pub async fn change_local_server(
 }
 
 #[tauri::command]
+pub fn paper_completion_builds(manual: bool) -> Vec<(Engine, &'static str, &'static str)> {
+    server::completions::bundled_builds(manual)
+}
+
+#[tauri::command]
+pub async fn install_paper_completions(
+    launcher: State<'_, Launcher>,
+    id: String,
+    expected: (Engine, String, String),
+    action: server::completions::Setup,
+) -> CommandResult<()> {
+    let _guard = launcher.servers.edit(&id)?;
+    launcher.servers.idle(&id)?;
+    let root = root(&launcher);
+    Ok(server::completions::install_requested(
+        &server::folder(&root, &id)?,
+        &server::get(&root, &id).await?,
+        expected,
+        action,
+    )
+    .await?)
+}
+
+#[tauri::command]
 pub async fn create_local_server(
     app: AppHandle,
     launcher: State<'_, Launcher>,
@@ -562,6 +586,7 @@ pub async fn start_local_server(
                 emit_output(&app, &id, phase, end, completion);
             }
         };
+        let ready = tokio::sync::Notify::new();
         let capture = process_output::capture(
             child.wait(),
             Some(stdout),
@@ -573,6 +598,7 @@ pub async fn start_local_server(
                     .get_mut(&id)
                     .is_some_and(|session| session.append(line));
                 if started {
+                    ready.notify_one();
                     emit_phase(&app, &id, Phase::Running);
                 }
             },
@@ -580,7 +606,7 @@ pub async fn start_local_server(
         );
         tokio::pin!(capture);
         let status = if let Some(listener) = completions {
-            let service = listener.serve(|client| {
+            let service = listener.serve(ready.notified(), |client| {
                 static NEXT: AtomicU32 = AtomicU32::new(1);
                 if let Some(session) = servers.sessions().get_mut(&id) {
                     session.completions =

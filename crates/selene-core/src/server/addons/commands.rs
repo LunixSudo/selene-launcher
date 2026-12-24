@@ -105,6 +105,38 @@ fn parse<T: DeserializeOwned>(input: &[u8]) -> Option<T> {
     serde_saphyr::from_slice_with_options(input, options).ok()
 }
 
+// An explicit install must also notice a renamed or disabled copy. If the
+// identity cannot be checked, leave the owner's plugins alone.
+pub(in crate::server) fn plugin_matches(path: &Path, name: &str, class: &str) -> Option<bool> {
+    #[derive(Deserialize)]
+    struct Identity {
+        name: String,
+    }
+
+    if !regular(path, 256 * 1024 * 1024) {
+        return None;
+    }
+    let mut jar = archive::open(path).ok()?;
+    if jar.by_name(class).is_ok() {
+        return Some(true);
+    }
+    for file in ["plugin.yml", "paper-plugin.yml"] {
+        let manifest = match jar.by_name(file) {
+            Ok(manifest) => manifest,
+            Err(zip::result::ZipError::FileNotFound) => continue,
+            Err(_) => return None,
+        };
+        if !manifest.is_file() || manifest.is_symlink() || manifest.size() > MAX_MANIFEST {
+            return None;
+        }
+        let identity: Identity = parse(&read_limited(manifest, MAX_MANIFEST).ok()?)?;
+        if identity.name.eq_ignore_ascii_case(name) {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
 fn descriptor(path: &Path) -> Option<Descriptor> {
     if !regular(path, 256 * 1024 * 1024) {
         return None;

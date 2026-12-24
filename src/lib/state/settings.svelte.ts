@@ -42,6 +42,7 @@ interface Settings {
   collapsedGroups: string[];
   notifications: boolean;
   checkUpdates: boolean;
+  installPaperCompletions: boolean;
   discordStatus: boolean;
   /** An animated background behind the whole window. */
   backdrop: Backdrop;
@@ -87,6 +88,7 @@ const DEFAULTS: Settings = {
   collapsedGroups: [],
   notifications: true,
   checkUpdates: true,
+  installPaperCompletions: true,
   discordStatus: true,
   backdrop: "none",
   customBackdrops: [],
@@ -163,6 +165,11 @@ function checked(value: unknown): Settings {
       : DEFAULTS.collapsedGroups,
     notifications: oneOf(saved.notifications, [true, false], DEFAULTS.notifications),
     checkUpdates: oneOf(saved.checkUpdates, [true, false], DEFAULTS.checkUpdates),
+    installPaperCompletions: oneOf(
+      saved.installPaperCompletions,
+      [true, false],
+      DEFAULTS.installPaperCompletions,
+    ),
     discordStatus: oneOf(saved.discordStatus, [true, false], DEFAULTS.discordStatus),
     instanceBackdrops: Object.fromEntries(
       Object.entries(saved.instanceBackdrops ?? {}).filter(([, backdrop]) =>

@@ -1,4 +1,5 @@
 mod commands;
+pub(super) use commands::plugin_matches;
 mod curseforge;
 mod inventory;
 pub use commands::{DeclaredCommand, declared_commands};
@@ -83,7 +84,7 @@ pub async fn addons(server: &Server, dir: &Path) -> Result<Vec<Addon>> {
 
 // tempfile uses the platform's no-replace operation. On failure the source must survive,
 // including when the source is an owner's manually installed plugin.
-fn move_new(from: &Path, to: &Path) -> Result<()> {
+pub(super) fn move_new(from: &Path, to: &Path) -> Result<()> {
     let mut path = tempfile::TempPath::try_from_path(from).map_err(|e| Error::io(from, e))?;
     path.disable_cleanup(true);
     path.persist_noclobber(to)

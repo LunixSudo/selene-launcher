@@ -51,6 +51,7 @@
   const selectedId = $derived(selected?.id);
   const selectedEngine = $derived(selected?.engine);
   const selectedVersion = $derived(selected?.version);
+  const selectedBuild = $derived(selected?.build);
   const failure = $derived.by(() => {
     const failed = serverLibrary.failure;
     if (!selected || (failed && "id" in failed.draft && failed.draft.id === selected.id))
@@ -76,7 +77,8 @@
     const id = selectedId;
     const engine = selectedEngine;
     const version = selectedVersion;
-    untrack(() => void screen.select(target, id, engine, version));
+    const build = selectedBuild;
+    untrack(() => void screen.select(target, id, engine, version, build));
   });
 
   $effect(() => {
@@ -316,10 +318,12 @@
                     rows="8"
                     value={details.output.lines.join("\n")}
                   ></textarea>
-                  <ServerCommand {details} {busy} />
                 {:else}
                   <p class="reveal">{s("consoleIdle")}</p>
                 {/if}
+                {#key details}
+                  <ServerCommand {details} {busy} />
+                {/key}
               </section>
             {:else if details.tab === "addons"}
               <ServerAddons server={selected} {details} {form} {busy} />
@@ -566,6 +570,12 @@
     </div>
     {#if form.archive}
       <p class="archive-note">{s("archiveTrust")}</p>
+    {/if}
+    {#if form.supportsPaper}
+      <label class="toggle">
+        <input type="checkbox" bind:checked={form.includePaper}>
+        {s("paperInclude")}
+      </label>
     {/if}
     {#if !form.editing}
       <div class="agreement">

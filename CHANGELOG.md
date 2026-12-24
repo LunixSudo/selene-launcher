@@ -40,8 +40,11 @@ All notable changes to this project are documented here. The format follows
 - On Paper and Purpur 1.21.4 and later, command suggestions include Paper subcommands
   and plugin arguments after `execute run`, `return run` and `help`.
 - The console can learn command forms from help you request during a server session.
-  An optional Paper 1.21.4 plugin lets you ask installed plugins for suggestions
-  with Ctrl+Shift+Space. The first request asks for permission.
+  New servers on tested Paper and Purpur builds can include SeleneCompletions. Use
+  **Server suggestions** or Ctrl+Shift+Space for one request. **Auto-suggest**
+  shares the draft while typing only for servers you enable it on. The console
+  offers installation or reactivation on supported builds, including an option
+  to wait until the next start. You can turn off installation in General settings.
 - Undo and redo for console input, including completions. The function editor pairs
   brackets and treats a completed argument with braces as a single edit.
 - Version-specific suggestions for data pack tags, recipes and advancement criteria.
@@ -330,6 +333,8 @@ All notable changes to this project are documented here. The format follows
 
 - The empty instance library keeps the wallpaper visible behind the island and uses a
   soft shadow under the text for contrast.
+- Server suggestions can connect even if the server takes over three minutes to start.
+- Purpur 1.17 starts with Java 16, the last version that build accepts.
 - On Linux, Selene now refuses to import an instance or move the original to the trash
   while Minecraft holds a lock on one of its worlds.
 - Dragging across a dialog no longer selects its labels or button text.

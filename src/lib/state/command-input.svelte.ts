@@ -1,13 +1,18 @@
-import { tick } from "svelte";
 import { type CommandDraft, CommandEdits } from "#lib/command-edits.ts";
 import type { Candidate, CommandGuide } from "#lib/minecraft/commands.ts";
-import { commandMenu, completeCommand, invalidCommand } from "#lib/server-console.ts";
-import { PaperSuggestions } from "./paper-suggestions.svelte.ts";
+import {
+  commandMenu,
+  completeCommand,
+  invalidCommand,
+  invalidCommandCharacters,
+} from "#lib/server-console.ts";
 import type { ServerDetails } from "./servers-details.svelte.ts";
 
 export class CommandInput {
-  readonly paper = new PaperSuggestions(() => this.details().output);
-  element!: HTMLInputElement;
+  get paper() {
+    return this.details().paper;
+  }
+  element = $state.raw<HTMLInputElement | null>(null);
   issue = $state<"commandsFailed" | "commandsPartial">();
   private guide = $state.raw<CommandGuide>();
   private commands = $derived.by(() => {
@@ -83,6 +88,7 @@ export class CommandInput {
         );
       return () => {
         active = false;
+        this.paper.clear();
         this.guide = undefined;
       };
     });
@@ -90,6 +96,7 @@ export class CommandInput {
 
   private show(explicit = false) {
     this.paper.clear();
+    if (!this.element) return;
     const { value, selectionStart, selectionEnd } = this.element;
     this.selection = 0;
     this.moved = false;
@@ -108,38 +115,46 @@ export class CommandInput {
   };
 
   requestPaper = () => {
-    if (this.composing || this.invalid || this.paper.pending || this.paper.asking) return;
+    if (!this.element || this.composing || this.invalid || this.paper.pending) return;
     this.element.focus();
     this.show(true);
     if (this.caret !== undefined) this.paper.request(this.element.value, this.caret);
   };
 
-  confirmPaper = async () => {
-    const query = this.paper.confirm();
-    await tick();
-    if (
-      query &&
-      this.element?.isConnected &&
-      query.session === this.paper.session &&
-      query.text === this.element.value &&
-      query.caret === this.element.selectionStart
-    )
-      this.requestPaper();
-  };
+  private suggestWhileTyping() {
+    const { caret, element } = this;
+    if (!element || !caret || !this.paper.automatic || this.invalid || this.composing) return;
+    const text = element.value;
+    this.paper.request(
+      text,
+      caret,
+      () =>
+        element.isConnected &&
+        element === element.ownerDocument.activeElement &&
+        element.value === text &&
+        element.selectionStart === caret &&
+        element.selectionEnd === caret &&
+        this.details().command === text &&
+        !this.invalid &&
+        !this.composing &&
+        !this.moved &&
+        !this.dismissed,
+    );
+  }
 
   paste = (event: ClipboardEvent) => {
     const pasted = event.clipboardData?.getData("text/plain");
-    if (!pasted) return;
+    if (!pasted || !this.element) return;
     const { value, selectionStart, selectionEnd, maxLength } = this.element;
     const retained = value.length - ((selectionEnd ?? 0) - (selectionStart ?? 0));
-    if (pasted.length + retained <= maxLength && !/\p{Cc}/u.test(pasted.trim())) return;
+    if (pasted.length + retained <= maxLength && !invalidCommandCharacters(pasted)) return;
     event.preventDefault();
     this.pasteBlocked = true;
     this.hide();
   };
 
-  private draft(): CommandDraft {
-    const { value, selectionStart, selectionEnd, selectionDirection } = this.element;
+  private draft(element: HTMLInputElement): CommandDraft {
+    const { value, selectionStart, selectionEnd, selectionDirection } = element;
     return {
       text: value,
       start: selectionStart ?? value.length,
@@ -155,30 +170,34 @@ export class CommandInput {
       this.restore(inputType === "historyRedo");
       return;
     }
-    this.before = this.draft();
+    this.before = this.element ? this.draft(this.element) : undefined;
   };
 
   input = (event: Event) => {
+    if (!this.element) return;
     this.pasteBlocked = false;
     const current = this.details();
     if (this.before?.text === current.command && event instanceof InputEvent)
-      this.edits.record(this.before, this.draft(), event.inputType, event.timeStamp);
+      this.edits.record(this.before, this.draft(this.element), event.inputType, event.timeStamp);
     else this.edits.clear();
     this.before = undefined;
     current.command = this.element.value;
     current.history.reset();
     this.show();
+    if (!(event instanceof InputEvent && event.isComposing)) this.suggestWhileTyping();
   };
 
   composition = (event: CompositionEvent) => {
     this.composing = event.type === "compositionstart";
     this.show();
+    if (!this.composing) this.suggestWhileTyping();
   };
 
   select = () => this.show();
 
   move(delta: number) {
     if (!this.count) return;
+    if (!this.paper.help) this.paper.clear();
     this.selection = (this.active + (delta % this.count) + this.count) % this.count;
     this.moved = true;
   }
@@ -194,6 +213,7 @@ export class CommandInput {
   };
 
   private replace({ text, start, end, direction }: CommandDraft) {
+    if (!this.element) return;
     this.before = undefined;
     this.pasteBlocked = false;
     this.details().command = text;
@@ -202,7 +222,8 @@ export class CommandInput {
   }
 
   private restore(redo: boolean) {
-    const saved = this.edits.restore(this.draft(), redo);
+    if (!this.element) return;
+    const saved = this.edits.restore(this.draft(this.element), redo);
     if (!saved) return;
     this.details().history.reset();
     this.replace(saved);
@@ -211,12 +232,12 @@ export class CommandInput {
 
   choose(candidate: Candidate) {
     const help = this.help;
-    if (!help) return;
+    if (!help || !this.element) return;
     const { text, caret } = completeCommand(this.element.value, help, candidate);
     if (text.length > this.element.maxLength) return;
     this.details().history.reset();
     const after = { text, start: caret, end: caret };
-    this.edits.record(this.draft(), after);
+    this.edits.record(this.draft(this.element), after);
     this.replace(after);
     if (candidate.separator || candidate.follow) this.show();
     else this.hide();
@@ -227,7 +248,7 @@ export class CommandInput {
   };
 
   keydown = (event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.isComposing || this.composing) return;
+    if (!this.element || event.defaultPrevented || event.isComposing || this.composing) return;
     if (
       (event.ctrlKey || event.metaKey) &&
       !event.altKey &&
@@ -255,7 +276,7 @@ export class CommandInput {
       this.pasteBlocked = false;
       return;
     }
-    if (key === "Escape" && (this.help || this.paper.pending || this.paper.status)) {
+    if (key === "Escape" && (this.help || this.paper.active)) {
       event.preventDefault();
       event.stopPropagation();
       this.hide();
@@ -270,6 +291,7 @@ export class CommandInput {
       const direction = key === "ArrowUp" ? -1 : 1;
       if (this.count) this.move(direction);
       else {
+        this.paper.clear();
         const value = this.details().history.move(direction, this.element.value);
         if (value !== this.element.value) this.edits.clear();
         this.replace({ text: value, start: value.length, end: value.length });
