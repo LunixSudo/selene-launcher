@@ -172,6 +172,12 @@ JAR. The build script checks the JAR, uses its bundled API and writes
 python -B scripts/paper-completions.py /path/to/paper-1.21.4-232.jar
 ```
 
+IDEs and CodeQL use [the Maven project](integrations/paper/pom.xml) to resolve
+the Paper 1.21.4 API and its dependencies. Check the source with
+`mvn -f integrations/paper/pom.xml compile`. For distribution, use the Python
+command above to build against the exact API in build 232 even if the Maven
+snapshot changes.
+
 To include the plugin in the existing `live_paper_1_21_4` test, set
 `SELENE_TEST_PAPER_COMPLETIONS=yes` for that test only. The test downloads Java,
 Paper and LuckPerms, starts a temporary server on loopback and writes `eula=true`.
