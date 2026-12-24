@@ -593,22 +593,23 @@ async fn java_world_lock_blocks_import_and_recycling_until_released() {
         .unwrap();
     assert_eq!(ready.as_deref(), Some("locked"));
 
-    let import = other
-        .import_external(fixture.one(), None, None, |_| {})
-        .await;
-    assert!(matches!(import, Err(Error::SaveChanged)));
-    assert!(other.list().await.unwrap().is_empty());
-    let result = fixture
-        .library
-        .recycle_original(
+    let import = || other.import_external(fixture.one(), None, None, |_| {});
+    let recycle = || {
+        fixture.library.recycle_original(
             fixture.one(),
             &local.id,
             local.created_at,
             |_| {},
-            |_| panic!("tried to recycle a world open in Java"),
+            |_| Ok(()),
         )
-        .await;
-    assert!(matches!(result, Err(Error::SaveChanged)));
+    };
+    let copied = import().await.map(|_| ());
+    let recycled = recycle().await;
+    assert!(
+        matches!(copied, Err(Error::SaveChanged)) && matches!(recycled, Err(Error::SaveChanged)),
+        "while locked by Java, import returned {copied:?} and recycle returned {recycled:?}"
+    );
+    assert_eq!(other.list().await.unwrap().len(), 0);
     assert_eq!(fs::read(game.join("saves/W/level.dat")).unwrap(), b"world");
 
     drop(java.stdin.take());
@@ -617,21 +618,8 @@ async fn java_world_lock_blocks_import_and_recycling_until_released() {
         .expect("Java did not release its lock")
         .unwrap();
     assert!(status.success());
-    other
-        .import_external(fixture.one(), None, None, |_| {})
-        .await
-        .unwrap();
-    fixture
-        .library
-        .recycle_original(
-            fixture.one(),
-            &local.id,
-            local.created_at,
-            |_| {},
-            |_| Ok(()),
-        )
-        .await
-        .unwrap();
+    import().await.unwrap();
+    recycle().await.unwrap();
 }
 
 #[tokio::test]
