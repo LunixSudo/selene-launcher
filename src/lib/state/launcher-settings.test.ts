@@ -107,6 +107,43 @@ test("import waits for edits to settle and cannot bring an old failed draft back
   expect(page.saveError).toBe("");
 });
 
+test("awaiting a queued write waits for the last snapshot on disk", async () => {
+  const page = new LauncherSettings();
+  await page.load();
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  vi.mocked(api.setConfig).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  const pending = page.save({ maxDownloads: 3 });
+  let saved = false;
+  const queued = Promise.resolve(page.save({ autoUpdateJava: false })).then(() => {
+    saved = true;
+  });
+  first.resolve();
+  await Promise.resolve();
+  expect(saved).toBe(false);
+  second.resolve();
+  await Promise.all([pending, queued]);
+  expect(saved).toBe(true);
+  expect(page.saving).toBe(false);
+});
+
+test("editing both dimensions during a pending save uses the latest size", async () => {
+  const page = new LauncherSettings();
+  await page.load();
+  const window = { mode: "custom" as const, width: 900, height: 580 };
+  await page.setGameWindow(window);
+  const first = Promise.withResolvers<void>();
+  vi.mocked(api.setConfig).mockReturnValueOnce(first.promise);
+  const resize = page.resize("width", 1120);
+  page.resize("height", 720);
+  first.resolve();
+  await resize;
+  expect(page.config?.gameWindow).toEqual({ mode: "custom", width: 1120, height: 720 });
+  for (const invalid of [2 ** 31, 199, 1100.1, Number.NaN]) await page.resize("width", invalid);
+  expect(page.config?.gameWindow).toEqual({ mode: "custom", width: 1120, height: 720 });
+  expect(api.setConfig).toHaveBeenCalledTimes(3);
+});
+
 test("file dialog failure leaves the settings usable", async () => {
   const page = new LauncherSettings();
   await page.load();
@@ -116,4 +153,34 @@ test("file dialog failure leaves the settings usable", async () => {
   expect(page.transferring).toBe(false);
   await page.save({ maxDownloads: 2 });
   expect(api.setConfig).toHaveBeenCalledTimes(1);
+});
+
+test("closing during a settings export waits for the file operation", async () => {
+  const page = new LauncherSettings();
+  await page.load();
+  const write = Promise.withResolvers<void>();
+  vi.mocked(save).mockResolvedValueOnce("settings.json");
+  vi.mocked(api.exportSettings).mockReturnValueOnce(write.promise);
+  const transfer = page.transfer("export");
+  const closing = page.finishSave();
+  write.reject("disk full");
+  await transfer;
+  expect(await closing).toBe("disk full");
+  expect(await page.finishSave()).toBe("");
+  expect(page.transferring).toBe(false);
+});
+
+test("closing waits for queued changes and reports a late failure once", async () => {
+  const page = new LauncherSettings();
+  await page.load();
+  const first = Promise.withResolvers<void>();
+  vi.mocked(api.setConfig).mockReturnValueOnce(first.promise).mockRejectedValueOnce("disk");
+  void page.save({ maxDownloads: 3 });
+  void page.save({ maxDownloads: 6 });
+  const result = page.finishSave();
+  first.resolve();
+  expect(await result).toBe("disk");
+  expect(api.setConfig).toHaveBeenCalledTimes(2);
+  expect(await page.finishSave()).toBe("");
+  expect(page.saveError).toBe("disk");
 });

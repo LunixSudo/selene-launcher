@@ -14,12 +14,23 @@ use selene_core::http;
 use selene_core::loader::{self, Loader, LoaderVersion};
 use selene_core::manifest::VersionManifest;
 
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
 #[tokio::main]
-async fn main() -> selene_core::Result<()> {
+async fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let version_id = args.next().unwrap_or_else(|| "release".into());
+    if matches!(version_id.as_str(), "-h" | "--help") {
+        println!(
+            "prepare [release|GAME_VERSION] [DIRECTORY] [fabric|quilt|forge|neoforge][:LOADER_VERSION]"
+        );
+        return Ok(());
+    }
     let dirs = GameDirs::new(args.next().unwrap_or_else(|| "game".into()));
     let loader_arg = args.next();
+    if args.next().is_some() {
+        return Err("unexpected arguments, see prepare --help".into());
+    }
 
     let started = Instant::now();
     let client = http::client()?;
@@ -29,7 +40,9 @@ async fn main() -> selene_core::Result<()> {
     } else {
         version_id
     };
-    let entry = manifest.get(&id).expect("unknown version");
+    let entry = manifest
+        .get(&id)
+        .ok_or_else(|| format!("unknown Minecraft version {id}"))?;
 
     let loader = match loader_arg {
         Some(arg) => Some(pick_loader(&client, &dirs, &arg, &id).await?),
@@ -52,14 +65,14 @@ async fn pick_loader(
     dirs: &GameDirs,
     arg: &str,
     game_version: &str,
-) -> selene_core::Result<LoaderVersion> {
+) -> Result<LoaderVersion> {
     let (name, version) = arg.split_once(':').unwrap_or((arg, ""));
     let loader = match name {
         "fabric" => Loader::Fabric,
         "quilt" => Loader::Quilt,
         "forge" => Loader::Forge,
         "neoforge" => Loader::NeoForge,
-        other => panic!("unknown loader {other}"),
+        other => return Err(format!("unknown loader {other}").into()),
     };
     let version = if version.is_empty() {
         loader::releases(
@@ -71,17 +84,24 @@ async fn pick_loader(
         .await?
         .into_iter()
         .find(|release| release.stable)
-        .expect("no stable loader for this version")
+        .ok_or_else(|| format!("no stable {name} loader for Minecraft {game_version}"))?
         .version
-    } else {
+    } else if selene_core::fs::is_plain_name(version) {
         version.to_owned()
+    } else {
+        return Err("invalid loader version".into());
     };
     println!("{loader:?} {version}");
     Ok(LoaderVersion { loader, version })
 }
 
-#[allow(clippy::cast_precision_loss)]
 fn print_progress(stage: Stage, progress: Progress) {
-    let percent = progress.bytes_done as f64 / progress.bytes_total.max(1) as f64 * 100.0;
-    print!("\r{stage:?} {percent:5.1}%");
+    if progress.bytes_total == 0 && progress.files_total > 0 {
+        print!(
+            "\r{stage:?} {}/{} ({} bytes)",
+            progress.files_done, progress.files_total, progress.bytes_done
+        );
+    } else {
+        print!("\r{stage:?} {:3}%", progress.percent());
+    }
 }

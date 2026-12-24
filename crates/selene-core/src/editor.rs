@@ -1,4 +1,4 @@
-//! Text operations shared by the standalone editor and the local server workspace.
+//! Checked text reads and writes for the editor and game settings.
 use std::fs::{self, File, Metadata};
 use std::io::{self, Write};
 use std::path::Path;
@@ -7,13 +7,18 @@ use serde::Serialize;
 
 const LIMIT: u64 = 1024 * 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, thiserror::Error)]
 #[serde(rename_all = "camelCase")]
 pub enum EditError {
+    #[error("invalid file path")]
     InvalidPath,
+    #[error("expected a text file of at most 1 MiB")]
     FileTooLarge,
+    #[error("the file changed before it could be saved")]
     EditConflict,
+    #[error("the file is read-only")]
     ReadOnly,
+    #[error("could not read or write the file")]
     Io,
 }
 
@@ -72,23 +77,34 @@ fn check_text(bytes: &[u8]) -> Result<(), EditError> {
 }
 
 pub fn read(path: &Path) -> Result<String, EditError> {
+    String::from_utf8(read_bytes(path)?).map_err(|_| EditError::FileTooLarge)
+}
+
+pub(crate) fn read_bytes(path: &Path) -> Result<Vec<u8>, EditError> {
     metadata(path)?;
     let bytes = crate::fs::read_limited(File::open(path)?, LIMIT)?;
     check_text(&bytes)?;
-    String::from_utf8(bytes).map_err(|_| EditError::FileTooLarge)
+    Ok(bytes)
 }
 
-/// A file opened from the shell must already exist. Only the server workspace
-/// can create a file, after checking the project path.
+/// A file opened from the shell must already exist.
 pub fn save(path: &Path, text: &str, original: &str) -> Result<(), EditError> {
     write(path, text, Some(original))
 }
 
 pub(crate) fn write(path: &Path, text: &str, original: Option<&str>) -> Result<(), EditError> {
-    check_text(text.as_bytes())?;
+    write_bytes(path, text.as_bytes(), original.map(str::as_bytes))
+}
+
+pub(crate) fn write_bytes(
+    path: &Path,
+    bytes: &[u8],
+    original: Option<&[u8]>,
+) -> Result<(), EditError> {
+    check_text(bytes)?;
     let parent = path.parent().ok_or(EditError::InvalidPath)?;
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-    temp.write_all(text.as_bytes())?;
+    temp.write_all(bytes)?;
     temp.as_file().sync_all()?;
 
     let Some(original) = original else {
@@ -111,7 +127,7 @@ pub(crate) fn write(path: &Path, text: &str, original: Option<&str>) -> Result<(
     }
     let file = File::options().read(true).write(true).open(path)?;
     file.try_lock().map_err(|_| EditError::EditConflict)?;
-    if crate::fs::read_limited(&file, LIMIT)? != original.as_bytes() {
+    if crate::fs::read_limited(&file, LIMIT)? != original {
         return Err(EditError::EditConflict);
     }
     fs::set_permissions(temp.path(), permissions)?;

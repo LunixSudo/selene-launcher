@@ -1,191 +1,57 @@
 <script lang="ts">
-  import {
-    api,
-    type ContentKind,
-    type Instance,
-    type LoaderRelease,
-    type LoaderVersion,
-    type VersionChange,
-  } from "#lib/api.ts";
+  import { api, type Instance } from "#lib/api.ts";
   import { describeError } from "#lib/errors.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
-  import { hasHiddenBetas, LOADER_NAMES, preferredRelease, releaseOptions } from "#lib/loaders.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
-  import { isPreparing, prepare, replaceInstance } from "#lib/state/instances.svelte.ts";
+  import { filesBusy } from "#lib/state/instances.svelte.ts";
+  import { finishVersionChange } from "#lib/state/version-change.ts";
+  import { VersionChoices } from "#lib/state/version-choices.svelte.ts";
   import Dialog from "./Dialog.svelte";
-  import Select from "./Select.svelte";
+  import VersionFields from "./VersionFields.svelte";
 
   let { instance, open = $bindable() }: { instance: Instance; open: boolean } = $props();
 
-  let releases = $state.raw<string[]>([]);
-  let version = $state("");
-  let change = $state<VersionChange | null>(null);
-  let loaderBuilds = $state.raw<LoaderRelease[] | null>(null);
-  let loaderVersion = $state("");
-  let showBetas = $state(false);
-  let working = $state(false);
-  let error = $state<string | null>(null);
-  let loaderError = $state<string | null>(null);
+  let choices = $state.raw(new VersionChoices());
+  let applying = $state(false);
+  let error = $state("");
   let updatePacks = $state(true);
   let updateShaders = $state(true);
   let download = $state(true);
-
-  const options = $derived(releases.map((value) => ({ value, label: value })));
-  const loader = $derived<LoaderVersion | null>(
-    instance.loader && loaderVersion
-      ? { loader: instance.loader.loader, version: loaderVersion }
-      : null,
-  );
-  const unchanged = $derived(
-    version === instance.version && (!instance.loader || loaderVersion === instance.loader.version),
-  );
+  const change = $derived(choices.preview);
 
   $effect(() => {
-    if (!open) {
-      return;
-    }
-    version = instance.version;
-    change = null;
-    error = null;
-    api
-      .versions()
-      .then((all) => {
-        releases = all.filter((entry) => entry.kind === "release").map((entry) => entry.id);
-      })
-      .catch((err) => {
-        error = describeError(err);
-      });
+    if (!open) return;
+    error = "";
+    const next = new VersionChoices(instance);
+    choices = next;
+    void next.load();
   });
-
-  // The same loader stays, on its current build for the same game version, otherwise on the
-  // preferred one for the new version.
-  $effect(() => {
-    const gameVersion = version;
-    const current = instance.loader;
-    change = null;
-    loaderBuilds = null;
-    loaderVersion = "";
-    loaderError = null;
-    if (!open || !current || !gameVersion) {
-      return;
-    }
-    let stale = false;
-    api
-      .loaderVersions(current.loader, gameVersion)
-      .then((builds) => {
-        if (stale) {
-          return;
-        }
-        loaderBuilds = builds;
-        const keep = gameVersion === instance.version ? current.version : null;
-        loaderVersion =
-          builds.find((build) => build.version === keep)?.version ??
-          preferredRelease(builds)?.version ??
-          "";
-      })
-      .catch((err) => {
-        if (!stale) {
-          loaderError = describeError(err);
-        }
-      });
-    return () => {
-      stale = true;
-    };
-  });
-
-  $effect(() => {
-    void loaderVersion;
-    change = null;
-  });
-
-  async function check() {
-    if (instance.loader && !loader) {
-      error = describeError({ kind: "noCompatibleVersion", message: "" });
-      return;
-    }
-    working = true;
-    error = null;
-    try {
-      change = await api.previewVersionChange(instance.id, version, loader);
-    } catch (err) {
-      error = describeError(err);
-    } finally {
-      working = false;
-    }
-  }
 
   async function apply() {
+    const target = choices.target;
+    if (!target || choices.unchanged || choices.checking || applying || filesBusy(instance.id))
+      return;
+    error = "";
     if (!change) {
-      await check();
+      await choices.check();
       return;
     }
-    working = true;
-    error = null;
+    applying = true;
     try {
-      // The change stops the game download, which then goes on for the new version.
-      const downloading = isPreparing(instance.id);
-      const changed = await api.changeVersion(instance.id, version, loader);
-      replaceInstance(changed);
+      const options = { updatePacks, updateShaders, download };
+      const changed = await api.changeVersion(instance, target.version, target.loader);
       open = false;
-      void followUp(changed, downloading);
+      void finishVersionChange(changed, options);
     } catch (err) {
       error = describeError(err);
     } finally {
-      working = false;
-    }
-  }
-
-  /** Packs are checked against the new version only once the instance is on it. */
-  async function followUp(changed: Instance, downloading: boolean) {
-    const kinds: ContentKind[] = [];
-    if (updatePacks) {
-      kinds.push("resourcePack");
-    }
-    if (updateShaders && changed.loader) {
-      kinds.push("shaderPack");
-    }
-    // Offline the packs simply stay as they are.
-    await Promise.allSettled(kinds.map((kind) => api.updateContent(changed.id, kind, null)));
-    if (download || downloading) {
-      prepare(changed.id);
+      applying = false;
     }
   }
 </script>
 
-<Dialog bind:open title={t("changeVersion.title")} width={480} onsubmit={apply}>
-  <div class="form-field">
-    <span>{t("create.version")}</span>
-    <Select bind:value={version} {options} />
-  </div>
-
-  {#if instance.loader}
-    <div class="form-field">
-      <span
-        >{t("changeVersion.loaderVersion", { loader: LOADER_NAMES[instance.loader.loader] })}</span
-      >
-      {#if loaderError}
-        <p class="error" role="alert">{loaderError}</p>
-      {:else if !loaderBuilds}
-        <div class="placeholder">{t("create.loadingLoader")}</div>
-      {:else if loaderBuilds.length === 0}
-        <p class="muted">
-          {t("create.loaderUnsupported", { loader: LOADER_NAMES[instance.loader.loader] })}
-        </p>
-      {:else}
-        <Select
-          bind:value={loaderVersion}
-          options={releaseOptions(loaderBuilds, showBetas, loaderVersion)}
-        />
-        {#if hasHiddenBetas(loaderBuilds)}
-          <label class="toggle">
-            <input type="checkbox" bind:checked={showBetas}>
-            <span>{t("create.loaderBetas")}</span>
-          </label>
-        {/if}
-      {/if}
-    </div>
-  {/if}
-
+<Dialog bind:open title={t("changeVersion.title")} width={480} onsubmit={apply} busy={applying}>
+  <VersionFields {choices} />
   {#if change}
     {#if change.updated.length > 0}
       <section>
@@ -242,14 +108,22 @@
     </section>
   {/if}
 
-  {#if error}
-    <p class="error" role="alert">{error}</p>
+  {#if error || choices.checkError}
+    <p class="error" role="alert">{error || choices.checkError}</p>
   {/if}
 
   {#snippet actions()}
     <button type="button" onclick={() => (open = false)}>{t("create.cancel")}</button>
-    <button type="submit" class="primary" disabled={working || unchanged}>
-      {working
+    <button
+      type="submit"
+      class="primary"
+      disabled={!choices.target ||
+        choices.unchanged ||
+        choices.checking ||
+        applying ||
+        filesBusy(instance.id)}
+    >
+      {applying || choices.checking
         ? t("changeVersion.working")
         : change
           ? t("changeVersion.apply")
@@ -259,18 +133,6 @@
 </Dialog>
 
 <style>
-  .placeholder {
-    display: flex;
-    align-items: center;
-    height: 36px;
-    padding: 0 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--field);
-    color: var(--text-muted);
-    font-size: 14px;
-  }
-
   h3 {
     margin: 0 0 6px;
     font-size: 13px;
@@ -286,7 +148,7 @@
   }
 
   .warn {
-    color: var(--danger);
+    color: var(--danger-text);
   }
 
   ul {
@@ -309,6 +171,6 @@
   }
 
   .error {
-    color: var(--danger);
+    color: var(--danger-text);
   }
 </style>

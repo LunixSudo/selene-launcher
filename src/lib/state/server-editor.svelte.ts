@@ -16,7 +16,17 @@ function openDatabase() {
     request.onupgradeneeded = () => {
       request.result.createObjectStore(STORE, { keyPath: ["id", "path"] });
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const connection = request.result;
+      connection.onversionchange = () => {
+        connection.close();
+        database = undefined;
+      };
+      connection.onclose = () => {
+        database = undefined;
+      };
+      resolve(connection);
+    };
     request.onerror = () => reject(request.error);
   }).catch((error) => {
     database = undefined;
@@ -48,9 +58,13 @@ export function serverEditor(id: string) {
   return session;
 }
 
+export async function finishServerEdits() {
+  await Promise.all(Array.from(sessions.values(), (session) => session.finish()));
+}
+
 export async function clearServerEditorState(id: string) {
   const session = sessions.get(id);
-  await session?.flush();
+  await session?.finish();
   const db = await openDatabase();
   const tx = db.transaction(STORE, "readwrite");
   tx.objectStore(STORE).delete(serverRange(id));

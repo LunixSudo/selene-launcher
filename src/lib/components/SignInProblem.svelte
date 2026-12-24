@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { openUrl } from "@tauri-apps/plugin-opener";
   import type { CommandError } from "#lib/api.ts";
+  import { openExternal } from "#lib/external-links.svelte.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { signIn } from "#lib/state/accounts.svelte.ts";
 
@@ -92,15 +92,14 @@
         {#if actions && look.action}
           <button
             type="button"
-            class="pill-button"
-            class:primary={look.action.primary}
+            class={["pill-button", { primary: look.action.primary }]}
             onclick={() => signIn()}
           >
             {t(`account.${look.action.label}`)}
           </button>
         {/if}
         {#if link}
-          <button type="button" class="link" onclick={() => openUrl(link.url)}>
+          <button type="button" class="link" onclick={() => openExternal(link.url)}>
             {link.label}
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M14 5h5v5M19 5l-8 8M17 13.5V19H5V7h5.5" />

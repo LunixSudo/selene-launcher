@@ -3,7 +3,7 @@ import type { Attachment } from "svelte/attachments";
 /** How far ahead of the end the next page starts loading. */
 const AHEAD_PX = 800;
 
-function scrollParent(node: HTMLElement): HTMLElement | null {
+export function scrollParent(node: HTMLElement): HTMLElement | null {
   for (let parent = node.parentElement; parent; parent = parent.parentElement) {
     const { overflowY } = getComputedStyle(parent);
     if (overflowY === "auto" || overflowY === "scroll") {

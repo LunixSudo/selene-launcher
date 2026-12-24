@@ -1,12 +1,16 @@
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { listen } from "@tauri-apps/api/event";
+import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
 import type { CatalogHit, CatalogPage } from "#lib/api.ts";
 import { type Addon, type LocalServer, local, type Snapshot } from "#lib/local-servers.ts";
+import { clearCatalogCache } from "./catalog-cache.ts";
+import { catalogs } from "./catalogs.svelte.ts";
+import { ServerCatalog } from "./server-catalog.svelte.ts";
 import { clearServerEditorState } from "./server-editor.svelte.ts";
-import { serverLibrary } from "./server-library.svelte.ts";
+import { removeServer, serverLibrary } from "./server-library.svelte.ts";
 import { ServersPage } from "./servers-page.svelte.ts";
 
 vi.mock("$app/navigation", () => ({ goto: vi.fn() }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 vi.mock("#lib/i18n/local-servers.ts", () => ({ serverError: String }));
 vi.mock("./server-editor.svelte.ts", () => ({ clearServerEditorState: vi.fn(async () => {}) }));
 
@@ -19,8 +23,8 @@ const server: LocalServer = {
   memoryMb: 2048,
   port: 25565,
 };
-const stopped: Snapshot = { phase: "stopped", lines: [], end: 0 };
-const running: Snapshot = { phase: "running", lines: ["online"], end: 1 };
+const stopped: Snapshot = { first: 0, phase: "stopped", lines: [], end: 0 };
+const running: Snapshot = { first: 0, phase: "running", lines: ["online"], end: 1 };
 const addon: Addon = { name: "example.jar", enabled: true, sha1: "abc", fingerprint: 42 };
 const hit: CatalogHit = {
   id: "123",
@@ -36,9 +40,11 @@ const hit: CatalogHit = {
 let page: ServersPage;
 
 beforeEach(() => {
+  catalogs.curseforge = true;
   page = new ServersPage();
   serverLibrary.servers = [];
-  serverLibrary.installError = "";
+  serverLibrary.failure = null;
+  vi.spyOn(local, "observeConsole").mockRejectedValue("unavailable");
   vi.spyOn(local, "console").mockResolvedValue(stopped);
   vi.spyOn(local, "addons").mockResolvedValue([]);
   vi.spyOn(local, "inspect").mockResolvedValue({ matches: [], failed: [] });
@@ -46,10 +52,92 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearCatalogCache();
+  catalogs.curseforge = false;
   page.dispose();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.clearAllMocks();
+});
+
+test("a failed plugin lookup can be retried while a valid empty result stays cached", async () => {
+  vi.mocked(local.console).mockResolvedValue(running);
+  const commands = vi.spyOn(local, "commands").mockRejectedValueOnce("busy").mockResolvedValue([]);
+  await page.select("A", "A", "paper");
+  const first = page.details.declaredCommands();
+  expect(page.details.declaredCommands()).toBe(first);
+  expect(await first).toBeUndefined();
+  expect(await page.details.declaredCommands()).toEqual([]);
+  expect(await page.details.declaredCommands()).toEqual([]);
+  expect(commands).toHaveBeenCalledTimes(2);
+});
+
+test("server output reads by cursor and coalesces changes while a request is in flight", async () => {
+  vi.useFakeTimers();
+  const unsubscribe = vi.fn();
+  const queued = Promise.withResolvers<Snapshot>();
+  vi.mocked(local.observeConsole).mockResolvedValueOnce(unsubscribe);
+  vi.mocked(local.console)
+    .mockResolvedValueOnce(running)
+    .mockReturnValueOnce(queued.promise)
+    .mockResolvedValueOnce({ ...running, first: 1, end: 3, lines: ["tail"] });
+  await page.select("A", "A", "vanilla");
+  const notify = vi.mocked(local.observeConsole).mock.calls[0]?.[0];
+  assert.isDefined(notify);
+  notify({ id: "B", phase: "running", end: 10 });
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(local.console).toHaveBeenCalledTimes(1);
+  notify({ id: "A", phase: "running", end: 2 });
+  for (let i = 0; i < 50; i++) notify({ id: "A", phase: "running", end: 3 });
+  expect(local.console).toHaveBeenCalledTimes(2);
+  queued.resolve({ ...running, end: 2, lines: ["second"] });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.mocked(local.console).mock.calls).toEqual([
+    ["A", 0],
+    ["A", 1],
+    ["A", 2],
+  ]);
+  expect(page.details.output.lines).toEqual(["second", "tail"]);
+  page.dispose();
+  notify({ id: "A", phase: "failed", end: 4 });
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(unsubscribe).toHaveBeenCalledOnce();
+  expect(local.console).toHaveBeenCalledTimes(3);
+});
+
+test("hidden output only checks phase changes and reloads the retained tail on return", async () => {
+  vi.useFakeTimers();
+  vi.mocked(local.observeConsole).mockResolvedValueOnce(vi.fn());
+  vi.mocked(local.console)
+    .mockResolvedValueOnce(running)
+    .mockResolvedValueOnce({ ...stopped, first: 50, end: 51 })
+    .mockResolvedValueOnce({ ...stopped, first: 50, end: 51, lines: ["closed"] });
+  await page.select("A", "A", "vanilla");
+  const notify = vi.mocked(local.observeConsole).mock.calls[0]?.[0];
+  assert.isDefined(notify);
+  page.details.tab = "worlds";
+  notify({ id: "A", phase: "running", end: 50 });
+  expect(local.console).toHaveBeenCalledOnce();
+  notify({ id: "A", phase: "stopped", end: 51 });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(local.console).toHaveBeenLastCalledWith("A", Number.MAX_SAFE_INTEGER);
+  expect(page.details.running).toBe(false);
+  page.details.tab = "console";
+  await vi.advanceTimersByTimeAsync(0);
+  expect(local.console).toHaveBeenLastCalledWith("A", 1);
+  expect(page.details.output.lines).toEqual(["closed"]);
+});
+
+test("leaving before subscription finishes releases the native listener without reading logs", async () => {
+  const opening = Promise.withResolvers<() => void>();
+  const unsubscribe = vi.fn();
+  vi.mocked(local.observeConsole).mockReturnValueOnce(opening.promise);
+  const old = page.select("A", "A", "vanilla");
+  await page.select("B", "B", "vanilla");
+  opening.resolve(unsubscribe);
+  await old;
+  expect(unsubscribe).toHaveBeenCalledOnce();
+  expect(local.console).toHaveBeenCalledExactlyOnceWith("B", 0);
 });
 
 test("returning to A ignores the first console reply and its polling timer", async () => {
@@ -57,15 +145,73 @@ test("returning to A ignores the first console reply and its polling timer", asy
   const old = Promise.withResolvers<Snapshot>();
   vi.mocked(local.console).mockReturnValueOnce(old.promise);
   const first = page.select("A", "A", "vanilla");
+  await vi.advanceTimersByTimeAsync(0);
   await page.select("B", "B", "vanilla");
   await page.select("A", "A", "vanilla");
   old.resolve(running);
   await first;
   await vi.advanceTimersByTimeAsync(2000);
   expect(local.console).toHaveBeenCalledTimes(3);
-  expect(page.details.lines).toEqual([]);
+  expect(page.details.output.lines).toEqual([]);
   expect(page.details.running).toBe(false);
   expect(local.addons).not.toHaveBeenCalled();
+});
+
+test("a missing initial status blocks startup until the console recovers", async () => {
+  vi.useFakeTimers();
+  vi.mocked(local.console).mockRejectedValueOnce("offline");
+  const start = vi.spyOn(local, "start").mockResolvedValue();
+  const opening = page.select("A", "A", "vanilla");
+  expect(page.busy).toBe(true);
+  await opening;
+  expect(page.details.error).toBe("offline");
+  await page.details.start();
+  expect(start).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(local.console).toHaveBeenCalledTimes(2);
+  expect(page.details.error).toBe("");
+  expect(page.busy).toBe(false);
+  await page.details.start();
+  expect(start).toHaveBeenCalledExactlyOnceWith("A");
+});
+
+test("a failed poll resumes at the same cursor and stops polling after shutdown", async () => {
+  vi.useFakeTimers();
+  vi.mocked(local.console)
+    .mockResolvedValueOnce(running)
+    .mockRejectedValueOnce("offline")
+    .mockResolvedValueOnce({ ...stopped, lines: ["done"], end: 2 });
+  await page.select("A", "A", "vanilla");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(page.details.error).toBe("offline");
+  expect(page.details.running).toBe(true);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(local.console).toHaveBeenCalledTimes(3);
+  expect(local.console).toHaveBeenLastCalledWith("A", 1);
+  expect(page.details.output.lines).toEqual(["online", "done"]);
+  expect(page.details.error).toBe("");
+  expect(page.details.running).toBe(false);
+});
+
+test("poll retries keep command errors and stop when leaving the server", async () => {
+  vi.useFakeTimers();
+  vi.mocked(local.console)
+    .mockResolvedValueOnce(running)
+    .mockRejectedValueOnce("offline")
+    .mockResolvedValueOnce({ ...running, lines: [] })
+    .mockRejectedValue("offline");
+  vi.spyOn(local, "command").mockRejectedValueOnce("command failed");
+  await page.select("A", "A", "vanilla");
+  await vi.advanceTimersByTimeAsync(1000);
+  page.details.command = "list";
+  await page.details.sendCommand();
+  await vi.advanceTimersToNextTimerAsync();
+  expect(local.console).toHaveBeenCalledTimes(3);
+  expect(page.details.error).toBe("command failed");
+  await vi.advanceTimersToNextTimerAsync();
+  await page.select(null);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(local.console).toHaveBeenCalledTimes(4);
 });
 
 test("a late addon refresh after an action cannot replace a reopened server's list", async () => {
@@ -97,10 +243,10 @@ test("tab changes keep one search and all loaded pages until the server changes"
   const details = page.details;
   const catalog = details.catalog;
   expect(catalog.opened).toBe(false);
-  expect(catalog.schedule("A")).toBeUndefined();
+  expect(catalog.schedule(server.id, server.engine, server.version)).toBeUndefined();
   expect(search).not.toHaveBeenCalled();
   details.tab = "catalog";
-  const dispose = catalog.schedule("A");
+  const dispose = catalog.schedule(server.id, server.engine, server.version);
   try {
     expect(search).toHaveBeenCalledOnce();
     details.tab = "console";
@@ -129,6 +275,51 @@ test("tab changes keep one search and all loaded pages until the server changes"
   }
 });
 
+test("returning to a server restores the catalog without carrying over command input", async () => {
+  vi.useFakeTimers();
+  const search = vi.spyOn(local, "searchAddons").mockResolvedValue({ hits: [hit], hasMore: false });
+  await page.select("A", "A", "vanilla");
+  const first = page.details;
+  first.tab = "catalog";
+  first.catalog.preview = "fabric";
+  first.catalog.query = "Tide";
+  first.catalog.source = "curseforge";
+  first.command = "test draft";
+  first.catalog.schedule(server.id, "vanilla", server.version);
+  await vi.advanceTimersByTimeAsync(300);
+  first.catalog.position.top = 412;
+  const saved = first.capture();
+
+  await page.select("B", "B", "paper");
+  page.details.restore(saved);
+  expect(page.details.tab).toBe("console");
+  await page.select("A", "A", "vanilla");
+  page.details.restore(saved);
+  const next = page.details;
+  expect(next.tab).toBe("catalog");
+  expect(next.command).toBe("");
+  expect(next.catalog.position.top).toBe(412);
+  next.catalog.schedule(server.id, "vanilla", server.version);
+  expect(next.catalog.hits).toEqual([hit]);
+  expect(search).toHaveBeenCalledOnce();
+  expect(search).toHaveBeenLastCalledWith("A", "curseforge", "Tide", 0, "fabric");
+});
+
+test("a saved server search cannot move to another provider", async () => {
+  const search = vi.spyOn(local, "searchAddons").mockResolvedValue({ hits: [], hasMore: false });
+  await page.select(server.id, server.name, server.engine);
+  const { catalog } = page.details;
+  catalogs.curseforge = false;
+  catalog.restore({ source: "curseforge", query: "Tide", preview: "fabric", top: 410 });
+  page.details.tab = "catalog";
+  const close = catalog.schedule(server.id, server.engine, server.version);
+  expect(catalog.source).toBe("modrinth");
+  expect(catalog.query).toBe("");
+  expect(catalog.position.top).toBe(0);
+  expect(search).toHaveBeenCalledExactlyOnceWith(server.id, "modrinth", "", 0, undefined);
+  close?.();
+});
+
 test("scrolling cannot repeat a pending or failed page in the server catalog", async () => {
   const next = Promise.withResolvers<CatalogPage>();
   const extra = { ...hit, id: "456" };
@@ -141,7 +332,7 @@ test("scrolling cannot repeat a pending or failed page in the server catalog", a
   page.details.tab = "catalog";
   const catalog = page.details.catalog;
   catalog.source = hit.source;
-  const dispose = catalog.schedule("A");
+  const dispose = catalog.schedule(server.id, server.engine, server.version);
   try {
     await vi.waitFor(() => expect(catalog.hasMore).toBe(true));
     const loading = catalog.more();
@@ -170,23 +361,25 @@ test("a server catalog cannot use results from a previous source or a closed dia
     .mockReturnValueOnce(late.promise);
   await page.select("A", "A", "paper");
   const catalog = page.details.catalog;
-  expect(catalog.schedule("A")).toBeUndefined();
+  expect(catalog.schedule(server.id, server.engine, server.version)).toBeUndefined();
   expect(search).not.toHaveBeenCalled();
   page.details.tab = "catalog";
-  const stop = catalog.schedule("A");
+  const stop = catalog.schedule(server.id, server.engine, server.version);
   expect(search).toHaveBeenCalledWith("A", "modrinth", "", 0, undefined);
   stop?.();
   catalog.source = "curseforge";
-  const second = catalog.schedule("A");
+  const second = catalog.schedule(server.id, server.engine, server.version);
   await vi.waitFor(() => expect(catalog.hits).toEqual([hit]));
   first.reject(new Error("network"));
   await Promise.resolve();
   expect(catalog.hits).toEqual([hit]);
   expect(catalog.error).toBe("");
   second?.();
-  const end = catalog.schedule("A");
+  catalog.source = "modrinth";
+  const end = catalog.schedule(server.id, server.engine, server.version);
+  expect(search).toHaveBeenCalledTimes(3);
   end?.();
-  late.resolve({ hits: [hit], hasMore: true });
+  late.resolve({ hits: [{ ...hit, source: "modrinth" }], hasMore: true });
   await Promise.resolve();
   expect(catalog.hits).toEqual([]);
 });
@@ -198,12 +391,12 @@ test("Vanilla can preview either engine without changing its server or installin
   await page.select("A", "A", "vanilla");
   const catalog = page.details.catalog;
   page.details.tab = "catalog";
-  const stop = catalog.schedule("A", true);
+  const stop = catalog.schedule(server.id, "vanilla", server.version);
   expect(search).toHaveBeenLastCalledWith("A", "modrinth", "", 0, "paper");
   stop?.();
   catalog.preview = "fabric";
   catalog.source = "curseforge";
-  const end = catalog.schedule("A", true);
+  const end = catalog.schedule(server.id, "vanilla", server.version);
   expect(search).toHaveBeenLastCalledWith("A", "curseforge", "", 0, "fabric");
   await vi.waitFor(() => expect(catalog.hits).toEqual([hit]));
   await page.details.installAddon(hit);
@@ -224,9 +417,9 @@ test("a catalog installation targets its provider once and refreshes the install
   await page.select("A", "A", "fabric");
   const details = page.details;
   details.catalog.hits = [hit];
-  details.phase = "running";
+  details.output.phase = "running";
   await details.installAddon(hit);
-  details.phase = "stopped";
+  details.output.phase = "stopped";
   await details.installAddon({ ...hit, source: "modrinth" });
   expect(install).not.toHaveBeenCalled();
   vi.mocked(local.addons).mockResolvedValueOnce([addon]);
@@ -272,8 +465,9 @@ test("the catalog targets the primary JAR when a dependency arrives first and lo
   const files = details.installed.get("curseforge:123");
   expect(files).toEqual([addon]);
   expect(details.installed.has("modrinth:123")).toBe(false);
-  if (!files) throw new Error("Missing file");
-  details.askRemove(files[0]);
+  const primary = files?.[0];
+  assert.isDefined(primary);
+  details.askRemove(primary);
   await details.removeAddon();
   expect(remove).toHaveBeenCalledExactlyOnceWith("A", addon);
   expect(details.addons).toEqual([dep]);
@@ -307,14 +501,15 @@ test("toggling a file does not rescan or contact the catalogs and a failed toggl
   await page.select("A", "A", "paper");
   const details = page.details;
   const change = details.toggleAddon(addon);
-  expect(details.addons[0].enabled).toBe(false);
+  await details.refreshAddons();
+  expect(details.addons).toEqual([{ ...addon, enabled: false }]);
   expect(enable).toHaveBeenCalledWith("A", addon, false);
   pending.reject("staleAddon");
   await change;
   expect(details.error).toBe("staleAddon");
   expect(details.addons[0]).toBe(addon);
   await details.toggleAddon(addon);
-  expect(details.addons[0].enabled).toBe(false);
+  expect(details.addons).toEqual([{ ...addon, enabled: false }]);
   expect(local.addons).toHaveBeenCalledTimes(1);
   expect(local.inspect).toHaveBeenCalledTimes(1);
 });
@@ -324,9 +519,11 @@ test("the initial addon read cannot overwrite a more recent toggle for the same 
   vi.mocked(local.addons).mockReturnValueOnce(old.promise).mockResolvedValueOnce([addon]);
   vi.spyOn(local, "enable").mockResolvedValue();
   const opening = page.select("A", "A", "paper");
+  await vi.waitFor(() => expect(page.details.output.phase).toBe("stopped"));
   const previous = { ...addon, enabled: false };
   page.details.addons = [previous];
   await page.details.toggleAddon(previous);
+  expect(local.enable).toHaveBeenCalledExactlyOnceWith("A", previous, true);
   old.resolve([]);
   await opening;
   expect(page.details.addons).toEqual([addon]);
@@ -362,7 +559,7 @@ test("a delayed polling failure does not invalidate a successful command refresh
   vi.mocked(local.console)
     .mockResolvedValueOnce(running)
     .mockReturnValueOnce(poll.promise)
-    .mockResolvedValueOnce({ phase: "running", lines: ["done"], end: 2 });
+    .mockResolvedValueOnce({ first: 0, phase: "running", lines: ["done"], end: 2 });
   vi.spyOn(local, "command").mockResolvedValue();
   await page.select("A", "A", "vanilla");
   await vi.advanceTimersByTimeAsync(1000);
@@ -370,7 +567,7 @@ test("a delayed polling failure does not invalidate a successful command refresh
   await page.details.sendCommand();
   poll.reject(new Error("late"));
   await vi.advanceTimersByTimeAsync(0);
-  expect(page.details.lines).toEqual(["online", "done"]);
+  expect(page.details.output.lines).toEqual(["online", "done"]);
   expect(page.details.error).toBe("");
   expect(page.details.command).toBe("");
   page.dispose();
@@ -428,6 +625,140 @@ test("the library completes an installation after the page is gone", async () =>
   expect(serverLibrary.servers).toEqual([server]);
 });
 
+test("a failed installation survives navigation and restores settings without accepting the EULA", async () => {
+  const draft = {
+    name: "Evening",
+    engine: "purpur",
+    version: "1.20.1",
+    port: 25572,
+    memoryMb: 4096,
+  } as const;
+  const failed = Promise.withResolvers<LocalServer>();
+  const create = vi
+    .spyOn(local, "create")
+    .mockReturnValueOnce(failed.promise)
+    .mockResolvedValueOnce({ ...server, ...draft });
+  vi.spyOn(local, "versions").mockResolvedValue(["1.21.4", draft.version]);
+  await page.form.show();
+  await page.form.loadVersions(draft.engine);
+  page.form.chooseVersion(draft.version);
+  page.form.name = draft.name;
+  page.form.port = draft.port;
+  page.form.memoryMb = draft.memoryMb;
+  page.form.consent = true;
+  const pending = page.form.submit();
+  page.dispose();
+  failed.reject("interrupted");
+  await pending;
+  expect(serverLibrary.failure).toEqual({ draft, message: "interrupted" });
+  expect(serverLibrary.servers).toHaveLength(0);
+
+  page = new ServersPage();
+  await page.form.retryInstallation();
+  expect(page.form).toMatchObject({ ...draft, open: true, consent: false });
+  await page.form.submit();
+  expect(create).toHaveBeenCalledOnce();
+  page.form.close();
+  await page.form.retryInstallation();
+  page.form.consent = true;
+  await Promise.all([page.form.submit(), page.form.submit()]);
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(create).toHaveBeenLastCalledWith({ ...draft, acceptEula: true });
+  expect(serverLibrary.failure).toBeNull();
+  expect(serverLibrary.servers).toHaveLength(1);
+});
+
+test("retry never silently changes an unavailable version, even after a catalog failure", async () => {
+  vi.spyOn(local, "versions")
+    .mockResolvedValueOnce(["1.20.1"])
+    .mockRejectedValueOnce("offline")
+    .mockResolvedValueOnce(["1.21.4"]);
+  const create = vi.spyOn(local, "create").mockRejectedValue("interrupted");
+  await page.form.show();
+  page.form.consent = true;
+  await page.form.submit();
+  await page.form.retryInstallation();
+  expect(page.form.versionError).toBe("offline");
+  await page.form.loadVersions(page.form.engine);
+  expect(page.form.version).toBe("1.20.1");
+  page.form.consent = true;
+  await page.form.submit();
+  expect(create).toHaveBeenCalledOnce();
+  page.form.chooseVersion("1.21.4");
+  expect(page.form.canSubmit).toBe(true);
+});
+
+test("retrying a downgrade rechecks the current server and requires fresh confirmation", async () => {
+  serverLibrary.servers = [server];
+  const choices = vi.spyOn(local, "changeChoices").mockResolvedValue({
+    versions: ["1.20.1", "1.19.4"],
+    older: ["1.19.4"],
+  });
+  const change = vi.spyOn(local, "change").mockRejectedValue("interrupted");
+  vi.spyOn(local, "remove").mockResolvedValue();
+  await page.form.change(server, "purpur");
+  page.form.chooseVersion("1.19.4");
+  page.form.consent = true;
+  await page.form.submit();
+  expect(serverLibrary.failure?.draft).toEqual({
+    id: server.id,
+    name: server.name,
+    version: "1.19.4",
+    engine: "purpur",
+  });
+  const renamed = { ...server, name: "New" };
+  serverLibrary.servers = [renamed];
+  await page.form.retryInstallation();
+  expect(choices).toHaveBeenCalledTimes(2);
+  expect(page.form.changing).toEqual(renamed);
+  expect(page.form.version).toBe("1.19.4");
+  expect(page.form.downgrade).toBe(true);
+  expect(page.form.consent).toBe(false);
+  await page.form.submit();
+  expect(change).toHaveBeenCalledOnce();
+  page.form.close();
+  await removeServer(server.id);
+  expect(serverLibrary.failure).toBeNull();
+  await page.form.retryInstallation();
+  expect(page.form.open).toBe(false);
+});
+
+test("a late progress event from an earlier attempt cannot overwrite the next stage", async () => {
+  vi.mocked(listen).mockResolvedValueOnce(() => {
+    throw new Error("window closed");
+  });
+  vi.spyOn(local, "versions").mockResolvedValue([server.version]);
+  const second = Promise.withResolvers<LocalServer>();
+  vi.spyOn(local, "create")
+    .mockRejectedValueOnce("interrupted")
+    .mockReturnValueOnce(second.promise);
+  await page.form.show();
+  page.form.consent = true;
+  await page.form.submit();
+  await page.form.retryInstallation();
+  page.form.consent = true;
+  const pending = page.form.submit();
+  const [first, current] = vi.mocked(listen).mock.calls;
+  assert.isDefined(first);
+  assert.isDefined(current);
+  const payload = { stage: "java", bytesDone: 125, bytesTotal: 500, percent: 25 };
+  current[1]({ event: current[0], id: 2, payload });
+  first[1]({ event: first[0], id: 1, payload: { ...payload, stage: "loader" } });
+  expect(serverLibrary.installing?.progress).toEqual(payload);
+  for (const stage of ["installer", "libraries"]) {
+    const complete = { stage, bytesDone: 500, bytesTotal: 500, percent: 100 };
+    current[1]({ event: current[0], id: 2, payload: complete });
+    expect(serverLibrary.installing?.progress).toEqual(complete);
+  }
+  const installing = { stage: "loader", bytesDone: 0, bytesTotal: 0, percent: null };
+  current[1]({ event: current[0], id: 2, payload: installing });
+  expect(serverLibrary.installing?.progress).toEqual(installing);
+  second.resolve(server);
+  await pending;
+  expect(serverLibrary.failure).toBeNull();
+  expect(serverLibrary.installing).toBeNull();
+});
+
 test("reopening the delete dialog for the same id ignores an old status check", async () => {
   const old = Promise.withResolvers<Snapshot>();
   vi.mocked(local.console).mockReturnValueOnce(old.promise).mockResolvedValueOnce(running);
@@ -464,7 +795,7 @@ test("settings reach the library even if the edit dialog has been closed", async
   page.dispose();
   saved.resolve({ ...server, name: "Renamed" });
   await pending;
-  expect(serverLibrary.servers[0].name).toBe("Renamed");
+  expect(serverLibrary.servers).toEqual([{ ...server, name: "Renamed" }]);
 });
 
 test("an earlier save cannot overwrite a later edit of the same server", async () => {
@@ -482,7 +813,7 @@ test("an earlier save cannot overwrite a later edit of the same server", async (
   await page.form.submit();
   old.resolve({ ...server, name: "Previous" });
   await pending;
-  expect(serverLibrary.servers[0].name).toBe("Latest");
+  expect(serverLibrary.servers).toEqual([{ ...server, name: "Latest" }]);
 });
 
 test("a late save cannot restore a removed server", async () => {
@@ -516,8 +847,7 @@ test("changing a version keeps the selected server and requires fresh confirmati
   await page.form.submit();
   expect(change).toHaveBeenCalledWith(server, "paper", "1.18.2", true);
   expect(create).not.toHaveBeenCalled();
-  expect(serverLibrary.servers).toHaveLength(1);
-  expect(serverLibrary.servers[0].version).toBe("1.18.2");
+  expect(serverLibrary.servers).toEqual([{ ...server, version: "1.18.2" }]);
 });
 
 test("late choices cannot replace the requested server engine or reset the version", async () => {
@@ -557,6 +887,27 @@ test("refreshing after an external deletion removes only the missing project fro
   expect(Array.from(page.details.installed.keys())).toEqual(["modrinth:other"]);
 });
 
+test("a failed update check keeps installed files but invalidates outdated offers", async () => {
+  vi.mocked(local.addons).mockResolvedValue([addon]);
+  vi.mocked(local.inspect)
+    .mockResolvedValueOnce({ matches: [known], failed: [] })
+    .mockRejectedValueOnce("offline")
+    .mockResolvedValueOnce({ matches: [known], failed: [] });
+  const update = vi.spyOn(local, "updateAddon").mockResolvedValue(addon.sha1);
+  await page.select("A", "A", "paper");
+  const details = page.details;
+  expect(details.updates).toEqual([addon]);
+  await details.refreshAddons();
+  expect(details.checkError).toBe("offline");
+  expect(details.installed.get("modrinth:abc")).toEqual([addon]);
+  expect(details.updates).toEqual([]);
+  await details.updateAddons([addon]);
+  expect(update).not.toHaveBeenCalled();
+  await details.refreshAddons();
+  expect(details.checkError).toBe("");
+  expect(details.updates).toEqual([addon]);
+});
+
 test("a check for a closed server cannot attach updates to a second server", async () => {
   const first = Promise.withResolvers<Awaited<ReturnType<typeof local.inspect>>>();
   vi.mocked(local.addons).mockResolvedValue([addon]);
@@ -582,9 +933,9 @@ test("installed projects persist after reopening and updates use only the select
   const details = page.details;
   expect(details.installed.has("modrinth:abc")).toBe(true);
   expect(details.updates).toEqual([addon]);
-  details.phase = "running";
+  details.output.phase = "running";
   await details.updateAddons(details.updates);
-  details.phase = "stopped";
+  details.output.phase = "stopped";
   await details.updateAddons([other]);
   await details.updateAddons([{ ...addon }]);
   expect(update).not.toHaveBeenCalled();
@@ -607,4 +958,119 @@ test("deletion requires an active confirmation for the same file and the same se
   await page.details.removeAddon();
   expect(remove).toHaveBeenCalledExactlyOnceWith("B", addon);
   expect(page.details.addons).toHaveLength(0);
+});
+
+test("server catalog reuse depends on the server, engine and game version", async () => {
+  vi.useFakeTimers();
+  const search = vi.spyOn(local, "searchAddons").mockResolvedValue({ hits: [hit], hasMore: false });
+  const first = new ServerCatalog();
+  first.opened = true;
+  const close = first.schedule(server.id, "paper", server.version);
+  await vi.runAllTimersAsync();
+  close?.();
+  const next = new ServerCatalog();
+  next.opened = true;
+  next.schedule(server.id, "paper", server.version);
+  expect(next.hits).toEqual([hit]);
+  expect(next.loading).toBe(false);
+  expect(search).toHaveBeenCalledOnce();
+  next.schedule(server.id, "paper", "1.21.4");
+  expect(next.hits).toEqual([]);
+  next.schedule(server.id, "fabric", server.version);
+  next.schedule("other", "paper", server.version);
+  expect(search).toHaveBeenCalledTimes(4);
+  await vi.runAllTimersAsync();
+});
+
+test("import creates an independent server, preserving the original after a failed retry", async () => {
+  const archive = {
+    path: "C:/exports/first.zip",
+    name: "First",
+    engine: server.engine,
+    version: server.version,
+    size: 128,
+    modified: 321,
+  };
+  serverLibrary.servers = [server];
+  vi.spyOn(local, "versions").mockResolvedValue(["1.21.4", server.version]);
+  const create = vi
+    .spyOn(local, "create")
+    .mockRejectedValueOnce("interrupted")
+    .mockResolvedValueOnce({ ...server, id: "new", name: "First (2)", port: 25566 });
+  const form = page.form;
+  await form.importArchive(archive);
+  expect(form).toMatchObject({
+    archive,
+    editing: undefined,
+    port: 25566,
+    resolvedName: "First (2)",
+    consent: false,
+    version: server.version,
+    engine: server.engine,
+  });
+  await form.submit();
+  expect(create).not.toHaveBeenCalled();
+  form.consent = true;
+  form.chooseVersion("1.21.4");
+  expect(form.canSubmit).toBe(false);
+  form.chooseVersion(server.version);
+  await form.submit();
+  expect(serverLibrary.servers).toEqual([server]);
+  await form.retryInstallation();
+  expect(form.consent).toBe(false);
+  expect(form.archive).toEqual(archive);
+  form.consent = true;
+  await form.submit();
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(create.mock.calls[0]).toEqual(create.mock.calls[1]);
+  expect(create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      name: "First (2)",
+      port: 25566,
+      acceptEula: true,
+      archive,
+    }),
+  );
+  expect(serverLibrary.servers.map((s) => s.id)).toEqual(["A", "new"]);
+  await form.show();
+  expect(form.archive).toBeUndefined();
+  expect(form.consent).toBe(false);
+});
+
+test("a plain server ZIP requires picking a version for the selected software", async () => {
+  vi.spyOn(local, "versions").mockResolvedValue(["1.21.4", "1.20.1"]);
+  const form = page.form;
+  await form.importArchive({
+    path: "C:/test/server.zip",
+    name: "World",
+    engine: null,
+    version: null,
+    size: 512,
+    modified: null,
+  });
+  form.consent = true;
+  expect(form.canSubmit).toBe(false);
+  form.chooseVersion("1.20.1");
+  expect(form.canSubmit).toBe(true);
+  await form.loadVersions("paper");
+  expect(form.version).toBe("");
+  expect(form.canSubmit).toBe(false);
+  form.chooseVersion("1.21.4");
+  expect(form.canSubmit).toBe(true);
+});
+
+test("import never falls back to another release when the requested server is unavailable", async () => {
+  vi.spyOn(local, "versions").mockResolvedValue(["1.21.4"]);
+  const form = page.form;
+  await form.importArchive({
+    path: "C:/test/server.zip",
+    name: "World",
+    engine: "fabric",
+    version: "1.20.1",
+    size: 512,
+    modified: null,
+  });
+  form.consent = true;
+  expect(form.version).toBe("1.20.1");
+  expect(form.canSubmit).toBe(false);
 });

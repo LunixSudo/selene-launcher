@@ -6,10 +6,26 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("request failed: {0}")]
-    Http(#[from] reqwest::Error),
+    Http(#[source] reqwest::Error),
+
+    #[error("download from {origin} stopped after {received} bytes: {source}")]
+    DownloadInterrupted {
+        origin: String,
+        received: u64,
+        total: Option<u64>,
+        exhausted: bool,
+        #[source]
+        source: reqwest::Error,
+    },
+
+    #[error("service requested a delay of {0:?} before retrying")]
+    RetryAfter(std::time::Duration),
 
     #[error("invalid service URL: {0}")]
     InvalidUrl(#[from] url::ParseError),
+
+    #[error("the download stalled at startup")]
+    SourceStalled,
 
     #[error("no download sources available")]
     NoDownloadSources,
@@ -67,11 +83,20 @@ pub enum Error {
     #[error("the multiplayer server list has changed on disk")]
     ServerListChanged,
 
+    #[error("the selected world, backup or screenshot has changed on disk")]
+    SaveChanged,
+
+    #[error("an add-on changed on disk or its destination is already occupied")]
+    ContentChanged,
+
     #[error("invalid or unsupported ZIP archive")]
     InvalidArchive,
 
     #[error("no version of this mod runs on this instance")]
     NoCompatibleVersion,
+
+    #[error("CurseForge is unavailable in this build")]
+    CurseForgeUnavailable,
 
     #[error("not a valid modpack: {0}")]
     InvalidPack(String),
@@ -86,13 +111,26 @@ pub enum Error {
     InvalidSkin,
 
     #[error("local server: {0}")]
-    Server(String),
+    Server(&'static str),
 
     #[error("this platform is not supported")]
     UnsupportedPlatform,
 
     #[error(transparent)]
     Auth(#[from] crate::auth::AuthError),
+}
+
+impl From<reqwest::Error> for Error {
+    fn from(mut error: reqwest::Error) -> Self {
+        // Signed download URLs can outlive the request in logs and support reports.
+        if let Some(url) = error.url_mut() {
+            url.set_query(None);
+            url.set_fragment(None);
+            let _ = url.set_password(None);
+            let _ = url.set_username("");
+        }
+        Self::Http(error)
+    }
 }
 
 impl Error {

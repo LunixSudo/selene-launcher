@@ -2,7 +2,6 @@ import {
   api,
   type CatalogHit,
   type CatalogItem,
-  type CatalogPage,
   type CatalogSort,
   type CategoryTag,
   type ContentKind,
@@ -10,36 +9,22 @@ import {
   type Source,
 } from "#lib/api.ts";
 import { describeError } from "#lib/errors.ts";
+import { CatalogRequest, categoryTags, type LoadPage, MAX_SAVED_HITS } from "./catalog-cache.ts";
+import { catalogAvailable } from "./catalogs.svelte.ts";
 
 const SEARCH_DELAY_MS = 300;
-const PREVIEW_AGE_MS = 30_000;
-const PREVIEW_LIMIT = 8;
+const MAX_PAGES_WITHOUT_NEW_HITS = 3;
 
-function recentResults<T>() {
-  const entries = new Map<string, { started: number; result: Promise<T> }>();
-  return (key: string, load: () => Promise<T>) => {
-    const now = performance.now();
-    const entry = entries.get(key);
-    if (entry && now - entry.started < PREVIEW_AGE_MS) return entry.result;
-
-    const result = load();
-    entries.delete(key);
-    entries.set(key, { started: now, result });
-    if (entries.size > PREVIEW_LIMIT) {
-      const oldest = entries.keys().next();
-      if (!oldest.done) entries.delete(oldest.value);
-    }
-    void result.catch(() => {
-      if (entries.get(key)?.result === result) entries.delete(key);
-    });
-    return result;
-  };
-}
-
-/** Navigation within one instance may reuse listings, never the state of files on disk. */
 export class CatalogPreviews {
-  readonly firstPage = recentResults<CatalogPage>();
-  readonly categories = recentResults<CategoryTag[]>();
+  filters?: {
+    id: string;
+    kind: ContentKind;
+    source: Source;
+    query: string;
+    sort: CatalogSort;
+    categories: string[];
+    position: { top: number };
+  };
 }
 
 export function projectKey(item: CatalogItem): string {
@@ -56,64 +41,107 @@ function savedSource(): Source {
   return "modrinth";
 }
 
-type LoadPage = (page: number) => Promise<CatalogPage>;
-
 export class CatalogPages {
   constructor(private readonly errorMessage = describeError) {}
 
+  listKey = $state("");
   hits = $state.raw<CatalogHit[]>([]);
   loading = $state(false);
   hasMore = $state(false);
   error = $state("");
-  private request?: LoadPage;
+  position = { top: 0 };
+  private resumeAt = 0;
+  private request?: CatalogRequest;
   private next = 0;
+  protected lastQuery = "";
+  private readonly seen = new Set<string>();
 
-  protected start(request: LoadPage, delay = SEARCH_DELAY_MS) {
-    // Drop the previous selection before the typing delay, even if the new search fails.
+  get canRestoreMore() {
+    return this.hasMore && this.hits.length < MAX_SAVED_HITS;
+  }
+
+  protected queryDelay(query: string) {
+    const typing = query !== "" && query !== this.lastQuery;
+    this.lastQuery = query;
+    return typing ? SEARCH_DELAY_MS : 0;
+  }
+
+  protected resume(query: string, top: number) {
+    this.lastQuery = query;
+    this.resumeAt = Number.isFinite(top) && top > 0 ? top : 0;
+    this.position = { top: this.resumeAt };
+  }
+
+  protected start(load: LoadPage, delay: number, key: string) {
+    this.position = { top: this.resumeAt };
+    this.resumeAt = 0;
+    const request = new CatalogRequest(key, load, this.position.top > 0);
+    const { saved } = request;
     this.request = request;
-    this.hits = [];
-    this.hasMore = false;
-    this.loading = true;
+    this.listKey = key;
+    this.hits = saved?.hits ?? [];
+    this.hasMore = saved?.hasMore ?? false;
+    this.loading = !saved;
     this.error = "";
-    this.next = 0;
-    // Let an already loaded page reach the list before the browser paints the placeholder.
+    this.next = saved?.next ?? 0;
+    this.seen.clear();
+    if (saved) {
+      for (const hit of saved.hits) this.seen.add(projectKey(hit));
+    }
+
     let timer: ReturnType<typeof setTimeout> | undefined;
-    if (delay > 0) timer = setTimeout(() => void this.fetchPage(request, 0), delay);
-    else void this.fetchPage(request, 0);
+    if (!saved) {
+      if (delay > 0 && !request.started)
+        timer = setTimeout(() => void this.fetchPage(request), delay);
+      else void this.fetchPage(request);
+    }
     return () => {
       clearTimeout(timer);
-      if (this.request === request) this.request = undefined;
+      if (this.request !== request) return;
+      this.request = undefined;
+      if (this.error) return;
+      const { hits, next, hasMore } = this;
+      request.leave(this.position.top ? { hits, next, hasMore } : undefined, this.loading);
     };
   }
 
   more() {
-    if (this.request && this.hasMore && !this.loading && !this.error) {
-      return this.fetchPage(this.request, this.next);
-    }
+    if (!this.request || !this.hasMore || this.loading || this.error) return;
+    return this.fetchPage(this.request);
   }
 
   retry() {
-    if (this.request && this.error && !this.loading) {
-      return this.fetchPage(this.request, this.next);
-    }
+    if (!this.request || !this.error || this.loading) return;
+    return this.fetchPage(this.request);
   }
 
-  private async fetchPage(request: LoadPage, page: number) {
+  private async fetchPage(request: CatalogRequest) {
+    if (this.request !== request) return;
     this.loading = true;
     this.error = "";
     try {
-      const result = await request(page);
-      if (this.request !== request) return;
-      const seen = new Set(this.hits.map(projectKey));
-      const added = result.hits.filter((hit) => {
-        const key = projectKey(hit);
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      });
-      this.hits = [...this.hits, ...added];
-      this.hasMore = result.hasMore;
-      this.next = page + 1;
+      // Skip gaps without looping forever on a provider that repeats a page.
+      for (let skipped = 0; skipped < MAX_PAGES_WITHOUT_NEW_HITS; skipped++) {
+        const result = await request.read(this.next);
+        if (this.request !== request) return;
+        this.next++;
+        const added = result.hits.filter((hit) => {
+          const key = projectKey(hit);
+          if (this.seen.has(key)) return false;
+          this.seen.add(key);
+          return true;
+        });
+        if (!this.hits.length && (added.length || !result.hasMore)) {
+          request.rememberFirst({ hits: added, hasMore: result.hasMore, next: this.next });
+        }
+        if (added.length) {
+          this.hits = [...this.hits, ...added];
+          this.hasMore = result.hasMore;
+          return;
+        }
+        if (!result.hasMore) break;
+      }
+      this.hasMore = false;
     } catch (error) {
       if (this.request === request) this.error = this.errorMessage(error);
     } finally {
@@ -123,25 +151,41 @@ export class CatalogPages {
 }
 
 export class CatalogSearch extends CatalogPages {
-  source = $state<Source>(savedSource());
+  private preferred = $state<Source>(savedSource());
   query = $state("");
   sort = $state<CatalogSort>("relevance");
   categories = $state.raw<CategoryTag[]>([]);
   categoriesFailed = $state(false);
   selected = $state<string[]>([]);
   private categoryRevision = 0;
-  private lastQuery = "";
 
   constructor(private readonly previews = new CatalogPreviews()) {
     super();
+    if (previews.filters) this.preferred = previews.filters.source;
   }
 
-  loadCategories(kind: ContentKind) {
-    this.selected = [];
+  get source(): Source {
+    return catalogAvailable(this.preferred) ? this.preferred : "modrinth";
+  }
+
+  set source(value: Source) {
+    this.preferred = value;
     try {
-      localStorage.setItem("catalog-source", this.source);
+      localStorage.setItem("catalog-source", value);
     } catch {
       // Remembering the source is optional.
+    }
+  }
+
+  loadCategories(kind: ContentKind, instanceId: string) {
+    const saved = this.previews.filters;
+    if (saved?.id === instanceId && saved.kind === kind && saved.source === this.source) {
+      this.resume(saved.query, saved.position.top);
+      this.query = saved.query;
+      this.sort = saved.sort;
+      this.selected = [...saved.categories];
+    } else {
+      this.selected = [];
     }
     void this.readCategories(kind);
     return () => {
@@ -155,10 +199,13 @@ export class CatalogSearch extends CatalogPages {
     this.categories = [];
     this.categoriesFailed = false;
     try {
-      const tags = await this.previews.categories(`${source}:${kind}`, () =>
+      const tags = await categoryTags(`${source}:${kind}`, () =>
         api.catalogCategories(kind, source),
       );
-      if (revision === this.categoryRevision) this.categories = tags;
+      if (revision !== this.categoryRevision) return;
+      this.categories = tags;
+      const available = this.selected.filter((id) => tags.some((tag) => tag.id === id));
+      if (available.length !== this.selected.length) this.selected = available;
     } catch {
       if (revision === this.categoryRevision) this.categoriesFailed = true;
     }
@@ -171,11 +218,8 @@ export class CatalogSearch extends CatalogPages {
     const key = JSON.stringify([id, version, loader, kind, source, query, sort, categories]);
     const load = (page: number) =>
       api.searchCatalog(id, kind, source, query, categories, sort, page);
-    const typing = query !== "" && query !== this.lastQuery;
-    this.lastQuery = query;
-    return this.start(
-      (page) => (page === 0 ? this.previews.firstPage(key, () => load(0)) : load(page)),
-      typing ? SEARCH_DELAY_MS : 0,
-    );
+    const leave = this.start(load, this.queryDelay(query), key);
+    this.previews.filters = { id, kind, source, query, sort, categories, position: this.position };
+    return leave;
   }
 }

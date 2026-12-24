@@ -1,10 +1,4 @@
-import {
-  autocompletion,
-  closeBrackets,
-  closeBracketsKeymap,
-  completeAnyWord,
-  startCompletion,
-} from "@codemirror/autocomplete";
+import { closeBrackets, closeBracketsKeymap, startCompletion } from "@codemirror/autocomplete";
 import {
   copyLineDown,
   defaultKeymap,
@@ -49,12 +43,17 @@ import {
   tooltips,
 } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
+import { completionBindings, suggestions } from "#lib/completions/bindings.ts";
+import { loadProvider } from "#lib/completions/index.ts";
 import { type EditorLanguage, loadEditorLanguage } from "#lib/editor-languages.ts";
 import { editorTheme } from "#lib/editor-theme.ts";
 import type { EditorLabels } from "#lib/i18n/editor.ts";
 import { editorSearch } from "#lib/state/editor-search.svelte.ts";
 
 export interface EditorOptions {
+  path: string;
+  serverId?: string;
+  version?: string;
   value: string;
   readonly: boolean;
   label: string;
@@ -101,6 +100,7 @@ export type EditorStatus = ReturnType<typeof editorStatus>;
 function permissions({ readonly, label }: EditorOptions) {
   return [
     EditorState.readOnly.of(readonly),
+    suggestions(readonly),
     EditorView.editable.of(!readonly),
     EditorView.contentAttributes.of({
       "aria-label": label,
@@ -197,10 +197,6 @@ export function createCodeEditor(
         lineNumbers(),
         syntax.of(parser),
         tooltips({ tooltipSpace: (view) => view.scrollDOM.getBoundingClientRect() }),
-        autocompletion({ activateOnTyping: false, maxRenderedOptions: 12, icons: false }),
-        EditorState.languageData.of((state) =>
-          state.readOnly ? [] : [{ autocomplete: completeAnyWord }],
-        ),
         syntaxHighlighting(classHighlighter),
         highlightActiveLineGutter(),
         highlightActiveLine(),
@@ -240,16 +236,21 @@ export function createCodeEditor(
     const current = ++generation;
     actions.syntaxError(false);
     try {
-      const language = options.language;
-      const extension = await loadEditorLanguage(language);
+      const { language, path, version, serverId } = options;
+      const [extension, provider] = await Promise.all([
+        loadEditorLanguage(language),
+        loadProvider(language, path, version, serverId),
+      ]);
       if (current !== generation) return;
-      const pairs = ["Text", "Properties", "INI", "MCFunction", "Markdown"].includes(language)
+      const pairs = ["Text", "Properties", "INI", "Markdown"].includes(language)
         ? []
         : closeBrackets();
-      parser =
-        language === "Text"
-          ? []
-          : [extension, pairs, foldGutter({ openText: "▾", closedText: "▸" })];
+      parser = [
+        extension,
+        pairs,
+        completionBindings(provider),
+        language === "Text" ? [] : foldGutter({ openText: "▾", closedText: "▸" }),
+      ];
       view.dispatch({ effects: syntax.reconfigure(parser) });
     } catch {
       if (current !== generation) return;
@@ -282,7 +283,13 @@ export function createCodeEditor(
         }
         if (effects.length) view.dispatch({ effects });
       }
-      if (previous.language !== next.language) void loadSyntax();
+      if (
+        previous.language !== next.language ||
+        previous.path !== next.path ||
+        previous.serverId !== next.serverId ||
+        previous.version !== next.version
+      )
+        void loadSyntax();
     },
     undo() {
       if (!view.state.readOnly && undo(view)) view.focus();

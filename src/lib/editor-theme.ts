@@ -18,16 +18,44 @@ export const editorTheme = EditorView.theme({
     borderRadius: "var(--radius-sm)",
     overflow: "hidden",
     boxShadow: "0 6px 24px rgb(0 0 0 / 16%)",
+    animation: "tooltip-in 105ms var(--ease)",
   },
-  ".cm-tooltip-autocomplete > ul": {
-    font: "13px/1.65 var(--editor-font)",
+  ".cm-tooltip.cm-tooltip-autocomplete > ul": {
+    font: "var(--editor-size) / 1.5 var(--editor-font)",
+    minWidth: "min(14rem, 45vw)",
+    maxWidth: "min(34rem, 52vw)",
     padding: "4px",
-    maxHeight: "min(220px, 30vh)",
+    maxHeight: "min(216px, 32vh)",
+    overscrollBehavior: "contain",
+    scrollPadding: "4px",
   },
-  ".cm-tooltip-autocomplete > ul > li": { padding: "0 8px", borderRadius: "4px" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li": {
+    padding: "2px 8px",
+    lineHeight: "1.5",
+    borderRadius: "5px",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li:hover": { background: "var(--field)" },
   ".cm-tooltip-autocomplete > ul > li[aria-selected]": {
     background: "var(--accent-soft)",
     color: "var(--text)",
+  },
+  ".cm-argument": {
+    color: "var(--text-muted)",
+    fontStyle: "italic",
+    pointerEvents: "none",
+    userSelect: "none",
+    animation: "tooltip-in 110ms var(--ease)",
+  },
+  "&:not(.cm-focused) .cm-argument": { display: "none" },
+  ".cm-completionDetail": {
+    color: "var(--text-2)",
+    fontSize: "12px",
+    fontStyle: "normal",
+    marginInlineStart: "10px",
+  },
+  ".cm-tooltip-autocomplete > ul > li[aria-selected] .cm-completionLabel": {
+    color: "var(--accent-fg)",
+    fontWeight: "650",
   },
   ".cm-completionMatchedText": {
     color: "var(--accent-fg)",

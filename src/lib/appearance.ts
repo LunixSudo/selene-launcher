@@ -27,16 +27,17 @@ type InstanceIcon = keyof typeof ICONS;
 export const ICON_KEYS = Object.keys(ICONS) as InstanceIcon[];
 
 /** Small tiles crop around the focus. The sky extends the scene above the horizon. */
-const SCENES: Record<string, { focus: string; sky: string }> = {
-  moonlit: { focus: "50% 78%", sky: "#7761d4" },
-  plains: { focus: "30% 60%", sky: "#5397ed" },
-  nether: { focus: "50% 85%", sky: "#c64639" },
-  dusk: { focus: "30% 60%", sky: "#f0834d" },
-  island: { focus: "50% 55%", sky: "#3673cb" },
-  snowfall: { focus: "50% 70%", sky: "#859fe0" },
+const SCENES: Record<string, { focus: [number, number]; sky: string }> = {
+  moonlit: { focus: [50, 78], sky: "#7761d4" },
+  plains: { focus: [30, 60], sky: "#5397ed" },
+  nether: { focus: [50, 85], sky: "#c64639" },
+  dusk: { focus: [30, 60], sky: "#f0834d" },
+  island: { focus: [50, 55], sky: "#3673cb" },
+  snowfall: { focus: [50, 70], sky: "#859fe0" },
 };
+const SCENE_KEYS = Object.keys(SCENES);
 
-const GRADIENTS: Record<string, string> = {
+const GRADIENTS = {
   aurora: "linear-gradient(135deg, #3ad6c4, #5b7cff 55%, #a35bff)",
   sunset: "linear-gradient(135deg, #ff9a5b, #ff5b8a 55%, #8a5bff)",
   ocean: "linear-gradient(135deg, #22c1ee, #2a6bd8 60%, #1d3f9e)",
@@ -50,10 +51,14 @@ const GRADIENTS: Record<string, string> = {
 /** Every cover as a CSS `background` value. */
 export const COVERS: Record<string, string> = {
   ...Object.fromEntries(
-    Object.entries(SCENES).map(([key, { focus }]) => [
-      key,
-      `url("/covers/${key}.png") ${focus} / cover no-repeat`,
-    ]),
+    Object.entries(SCENES).map(
+      ([
+        key,
+        {
+          focus: [x, y],
+        },
+      ]) => [key, `url("/covers/${key}.png") ${x}% ${y}% / cover no-repeat`],
+    ),
   ),
   ...GRADIENTS,
 };
@@ -62,20 +67,18 @@ export const DEFAULT_ICON = "cube";
 
 // Instances without a chosen cover still get a stable scene, picked from the id.
 function coverKey(id: string, cover: string | null): string {
-  if (cover && cover in COVERS) {
-    return cover;
-  }
-  const scenes = Object.keys(SCENES);
-  return scenes[hash(id) % scenes.length];
+  if (cover && Object.hasOwn(COVERS, cover)) return cover;
+  return SCENE_KEYS[hash(id) % SCENE_KEYS.length] ?? "moonlit";
 }
 
 export function coverOf(id: string, cover: string | null): string {
-  return COVERS[coverKey(id, cover)];
+  return COVERS[coverKey(id, cover)] ?? GRADIENTS.aurora;
 }
 
 export function sceneOf(id: string, cover: string | null) {
   const key = coverKey(id, cover);
-  return key in SCENES ? { src: `/covers/${key}.png`, ...SCENES[key] } : null;
+  const scene = SCENES[key];
+  return scene ? { src: `/covers/${key}.png`, ...scene } : null;
 }
 
 export function iconOf(icon: string | null): string {

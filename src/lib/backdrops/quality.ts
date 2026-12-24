@@ -30,7 +30,7 @@ const QUALITY = [
   { fps: 15, detail: 0.625 },
   { fps: 15, detail: 0.5 },
   { fps: 7.5, detail: 0.5 },
-];
+] as const;
 const SAMPLE_MS = 1200;
 const LATE_MS = 36;
 
@@ -48,12 +48,16 @@ export class BackdropPacing {
     this.level = this.best;
   }
 
-  get detail() {
-    return QUALITY[this.level].detail;
+  private get quality() {
+    return QUALITY[this.level] ?? QUALITY[0];
+  }
+
+  get detail(): number {
+    return this.quality.detail;
   }
 
   get interval() {
-    return 1000 / QUALITY[this.level].fps;
+    return 1000 / this.quality.fps;
   }
 
   resetSample() {

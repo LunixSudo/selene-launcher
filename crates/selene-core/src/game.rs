@@ -1,3 +1,5 @@
+mod assets;
+
 use std::path::{Path, PathBuf};
 
 use reqwest::Client;
@@ -65,7 +67,14 @@ impl GameDirs {
 pub async fn install_java(client: &Client, dirs: &GameDirs, entry: &VersionEntry) -> Result<()> {
     let version = VersionInfo::fetch(client, entry, &dirs.versions()).await?;
     let (component, major) = java_of(&version);
-    java::install_any(client, component, major, &dirs.runtimes(), |_| {}).await?;
+    Box::pin(java::install_any(
+        client,
+        component,
+        major,
+        &dirs.runtimes(),
+        |_| {},
+    ))
+    .await?;
     Ok(())
 }
 
@@ -94,21 +103,35 @@ where
     if let Some(path) = java_path {
         java::check_executable(path).await?;
     }
-    let mut version = VersionInfo::fetch(client, entry, &dirs.versions()).await?;
-    if let Some(loader) = loader.filter(|loader| !loader.loader.uses_installer()) {
-        let patch = loader::resolved_patch(client, loader, &entry.id, &dirs.versions()).await?;
+    let versions = dirs.versions();
+    let assets = dirs.assets();
+    let mut version = VersionInfo::fetch(client, entry, &versions).await?;
+    let index = fetch_asset_index(client, &version, &assets);
+    let index = if let Some(loader) = loader.filter(|loader| !loader.loader.uses_installer()) {
+        let patch = loader::resolved_patch(client, loader, &version, &versions);
+        let (index, patch) = tokio::try_join!(index, patch)?;
         version = version.with_patch(patch);
-    }
+        index
+    } else {
+        index.await?
+    };
     let env = Environment::current(Features::default());
-
-    let index = fetch_asset_index(client, &version, &dirs.assets()).await?;
-    let mut downloads = version.downloads(&env, &dirs.versions(), &dirs.libraries());
-    downloads.extend(index.downloads(&dirs.assets()));
-    // Starting the game should not hash a gigabyte of assets each time.
-    download::download_missing(client, downloads, DOWNLOAD_CONCURRENCY, |progress| {
-        on_progress(Stage::Files, progress);
-    })
-    .await?;
+    let mut downloads = version.downloads(&env, &versions, &dirs.libraries());
+    downloads.extend(index.downloads(&assets));
+    let files = |progress| on_progress(Stage::Files, progress);
+    if index.map_to_resources || index.is_virtual {
+        // Older installations shared writable files with the asset cache.
+        download::install_files(
+            client,
+            downloads,
+            DOWNLOAD_CONCURRENCY,
+            download::Check::Hash,
+            files,
+        )
+        .await?;
+    } else {
+        download::download_missing(client, downloads, DOWNLOAD_CONCURRENCY, files).await?;
+    }
 
     let (component, major) = java_of(&version);
     let runtimes = dirs.runtimes();
@@ -133,10 +156,17 @@ where
             async {
                 match console {
                     Some(path) => Ok(path),
-                    None => Ok(managed_java().await?.console_executable()),
+                    None => Ok(Box::pin(managed_java()).await?.console_executable()),
                 }
             },
-            |progress| on_progress(Stage::Loader, progress),
+            |progress| {
+                let stage = if progress.files_total == 0 {
+                    Stage::Loader
+                } else {
+                    Stage::Files
+                };
+                on_progress(stage, progress);
+            },
         )
         .await?;
         let libraries = patch
@@ -158,48 +188,17 @@ where
     })
 }
 
-impl Installed {
-    /// The folder the game reads its assets from. Versions before 1.7.3 want them as plain
-    /// files by name, so those get links into the shared store, or copies where links fail.
-    pub fn game_assets(&self, dirs: &GameDirs, game_dir: &Path) -> Result<PathBuf> {
-        let index = &self.asset_index;
-        let target = if index.map_to_resources {
-            game_dir.join("resources")
-        } else if index.is_virtual {
-            dirs.assets()
-                .join("virtual")
-                .join(&self.version.asset_index.id)
-        } else {
-            return Ok(dirs.assets());
-        };
-
-        let objects = dirs.assets().join("objects");
-        for (name, object) in &index.objects {
-            if !crate::fs::is_plain_relative(name) || !object.is_valid() {
-                continue;
-            }
-            let path = target.join(name);
-            if std::fs::metadata(&path).is_ok_and(|meta| meta.len() == object.size) {
-                continue;
-            }
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).map_err(|err| Error::io(parent, err))?;
-            }
-            let source = objects.join(&object.hash[..2]).join(&object.hash);
-            let _ = std::fs::remove_file(&path);
-            if std::fs::hard_link(&source, &path).is_err() {
-                std::fs::copy(&source, &path).map_err(|err| Error::io(&path, err))?;
-            }
-        }
-        Ok(target)
-    }
-}
-
 async fn fetch_asset_index(
     client: &Client,
     version: &VersionInfo,
     assets_dir: &Path,
 ) -> Result<AssetIndex> {
+    if !crate::fs::portable_name(&version.asset_index.id) {
+        return Err(Error::io(
+            assets_dir,
+            std::io::ErrorKind::InvalidData.into(),
+        ));
+    }
     let index = version.asset_index.download(assets_dir);
     let path = index.path.clone();
     download::download_all(client, vec![index], 1, |_| {}).await?;
@@ -256,12 +255,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rejects_a_missing_or_directory_java_path_before_fetching_files() {
+    async fn rejects_invalid_java_executables_before_fetching_files() {
         let root = tempfile::tempdir().unwrap();
         let dirs = GameDirs::new(root.path());
         let mut entry = cached_game(&dirs);
         entry.sha1.clear();
-        for path in [root.path().join("missing"), dirs.assets()] {
+        let empty = root.path().join("empty");
+        std::fs::write(&empty, []).unwrap();
+        for path in [root.path().join("missing"), dirs.assets(), empty] {
             let result = install(&Client::new(), &dirs, &entry, None, Some(&path), |_, _| {}).await;
             assert!(matches!(result, Err(Error::JavaNotFound(file)) if file == path));
         }
@@ -275,7 +276,7 @@ mod tests {
         let dirs = GameDirs::new(root.path());
         let entry = cached_game(&dirs);
         let java = root.path().join("custom java");
-        std::fs::write(&java, []).unwrap();
+        std::fs::write(&java, b"java").unwrap();
         let client = Client::new();
         for (loader, id) in [
             (None, ""),
@@ -320,8 +321,80 @@ mod tests {
         }
     }
 
-    #[test]
-    fn lays_out_old_assets_by_name() {
+    #[tokio::test]
+    async fn writing_to_a_resource_cannot_change_another_instance() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = GameDirs::new(root.path().join("shared"));
+        let source = dirs
+            .assets()
+            .join("objects/ab/abcdef0123456789abcdef0123456789abcdef01");
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::fs::write(&source, b"ogg").unwrap();
+        let old = installed(
+            r#"{ "map_to_resources": true, "objects": {
+                "music.ogg": { "hash": "abcdef0123456789abcdef0123456789abcdef01", "size": 3 }
+            } }"#,
+        );
+        let first = old
+            .game_assets(&dirs, &root.path().join("first"))
+            .await
+            .unwrap();
+        let other = root.path().join("second");
+        let linked = other.join("resources/music.ogg");
+        std::fs::create_dir_all(linked.parent().unwrap()).unwrap();
+        std::fs::hard_link(&source, &linked).unwrap();
+        old.game_assets(&dirs, &other).await.unwrap();
+
+        std::fs::write(first.join("music.ogg"), b"custom").unwrap();
+        assert_eq!(std::fs::read(&source).unwrap(), b"ogg");
+        std::fs::write(&linked, b"new").unwrap();
+        assert_eq!(std::fs::read(&source).unwrap(), b"ogg");
+        old.game_assets(&dirs, &root.path().join("first"))
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(first.join("music.ogg")).unwrap(), b"custom");
+    }
+
+    #[tokio::test]
+    async fn repairs_a_virtual_asset_even_if_the_size_matches() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = GameDirs::new(root.path().join("shared"));
+        let cached = dirs.assets().join("virtual/pre-1.6/music.ogg");
+        std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
+        std::fs::write(&cached, b"bad").unwrap();
+        let hash = download::sha1_bytes(b"ogg");
+        let source = dirs.assets().join("objects").join(&hash[..2]).join(&hash);
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::fs::write(source, b"ogg").unwrap();
+        let old = installed(
+            &serde_json::json!({
+                "virtual": true,
+                "objects": { "music.ogg": { "hash": hash, "size": 3 } }
+            })
+            .to_string(),
+        );
+        old.game_assets(&dirs, root.path()).await.unwrap();
+        assert_eq!(std::fs::read(cached).unwrap(), b"ogg");
+    }
+
+    #[tokio::test]
+    async fn failed_legacy_asset_repairs_keep_existing_files() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = GameDirs::new(root.path().join("shared"));
+        let cached = dirs.assets().join("virtual/pre-1.6/music.ogg");
+        std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
+        std::fs::write(&cached, b"previous").unwrap();
+        let old = installed(
+            r#"{ "virtual": true, "objects": {
+                "music.ogg": { "hash": "abcdef0123456789abcdef0123456789abcdef01", "size": 3 }
+            } }"#,
+        );
+        assert!(old.game_assets(&dirs, root.path()).await.is_err());
+        assert_eq!(std::fs::read(cached).unwrap(), b"previous");
+    }
+
+    #[tokio::test]
+    async fn lays_out_old_assets_by_name() {
         let root = tempfile::tempdir().unwrap();
         let dirs = GameDirs::new(root.path().join("shared"));
         let game_dir = root.path().join("game");
@@ -337,7 +410,7 @@ mod tests {
                 "../escape.ogg": { "hash": "abcdef0123456789abcdef0123456789abcdef01", "size": 3 }
             } }"#,
         );
-        let target = old.game_assets(&dirs, &game_dir).unwrap();
+        let target = old.game_assets(&dirs, &game_dir).await.unwrap();
 
         assert_eq!(target, game_dir.join("resources"));
         assert_eq!(
@@ -347,6 +420,9 @@ mod tests {
         assert!(!game_dir.join("escape.ogg").exists());
 
         let modern = installed(r#"{ "objects": {} }"#);
-        assert_eq!(modern.game_assets(&dirs, &game_dir).unwrap(), dirs.assets());
+        assert_eq!(
+            modern.game_assets(&dirs, &game_dir).await.unwrap(),
+            dirs.assets()
+        );
     }
 }

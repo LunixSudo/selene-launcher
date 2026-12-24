@@ -6,19 +6,24 @@
 </script>
 
 <script lang="ts">
-  import { openUrl } from "@tauri-apps/plugin-opener";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import BackdropPicker from "#lib/components/BackdropPicker.svelte";
   import BackLink from "#lib/components/BackLink.svelte";
   import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
+  import LocaleSelect from "#lib/components/LocaleSelect.svelte";
   import ReportDialog from "#lib/components/ReportDialog.svelte";
   import Segmented from "#lib/components/Segmented.svelte";
   import Select from "#lib/components/Select.svelte";
   import StylePresets from "#lib/components/StylePresets.svelte";
-  import { CHECKED_LOCALES, LANGUAGES, locale, setLocale, t } from "#lib/i18n/index.svelte.ts";
+  import { openExternal } from "#lib/external-links.svelte.ts";
+  import { CHECKED_LOCALES, locale, t } from "#lib/i18n/index.svelte.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
   import { backdropPreview } from "#lib/state/backdrop-preview.svelte.ts";
-  import { launcherSettings as launcher } from "#lib/state/launcher-settings.svelte.ts";
+  import { uninstallLauncher } from "#lib/state/exit.ts";
+  import {
+    launcherSettings as launcher,
+    WINDOW_SIZE,
+  } from "#lib/state/launcher-settings.svelte.ts";
   import {
     ACCENTS,
     type Accent,
@@ -29,18 +34,40 @@
     settings,
     THEMES,
   } from "#lib/state/settings.svelte.ts";
-  import { checkForUpdate, installUpdate, launcherUpdate } from "#lib/state/update.svelte.ts";
+  import { checkForUpdate, launcherUpdate, updateLabel } from "#lib/state/update.svelte.ts";
   import { tooltip } from "#lib/tooltip.ts";
+  import { snapshot } from "$app/navigation";
 
   const REPOSITORY_URL = "https://github.com/LunixSudo/selene-launcher/blob/main";
   const SPEEDS_MB = ["unlimited", "1", "2", "5", "10", "25"];
 
-  let language = $state(locale());
   const config = $derived(launcher.config);
   const transferring = $derived(launcher.loading || launcher.saving || launcher.transferring);
+  let languageFailed = $state(false);
   let confirmingUninstall = $state(false);
   let reporting = $state(false);
   let section = $state<Section>(lastSection);
+  let positions = $state.raw<Partial<Record<Section, { top: number }>>>({});
+  snapshot({
+    id: "settings-sections",
+    capture: () => ({ section, positions }),
+    restore: (view) => {
+      section = view.section;
+      positions = view.positions;
+    },
+  });
+
+  function sectionScroll(node: HTMLElement) {
+    positions[section] ??= { top: 0 };
+    return scrollFade(node, positions[section]);
+  }
+
+  async function checkUpdates(button: HTMLButtonElement) {
+    const row = button.closest(".row");
+    await checkForUpdate();
+    await tick();
+    row?.scrollIntoView({ block: "nearest" });
+  }
 
   $effect(() => {
     lastSection = section;
@@ -51,6 +78,7 @@
   );
 
   const DEFAULT_SIZE = { width: 1280, height: 720 };
+  const DIMENSIONS = ["width", "height"] as const;
 
   /** Languages the game ships, by its own codes. */
   const GAME_LANGUAGES = [
@@ -78,8 +106,8 @@
   const gameLanguageOptions = $derived.by(() => {
     const names = new Intl.DisplayNames([locale()], { type: "language" });
     const named = GAME_LANGUAGES.map((code) => {
-      const [language, region] = code.split("_");
-      const tag = `${language}-${region.toUpperCase()}`;
+      const [language = code] = code.split("_", 1);
+      const tag = code.replace("_", "-");
       const name = names.of(language === "zh" || language === "pt" ? tag : language) ?? code;
       return { value: code, label: name.charAt(0).toLocaleUpperCase(locale()) + name.slice(1) };
     });
@@ -104,12 +132,6 @@
   const afterLaunch = $derived(
     AFTER_LAUNCH.map((value) => ({ value, label: t(`settings.afterLaunchOptions.${value}`) })),
   );
-
-  $effect(() => {
-    if (language !== locale()) {
-      setLocale(language);
-    }
-  });
 </script>
 
 <section class="page">
@@ -147,7 +169,7 @@
   {/if}
 
   {#key section}
-    <div class="content" inert={launcher.transferring} {@attach scrollFade}>
+    <div class="content reveal-panel" inert={launcher.transferring} {@attach sectionScroll}>
       {#if section === "appearance"}
         <section class="panel">
           <h2 class="sr-only">{t("settings.appearance")}</h2>
@@ -306,7 +328,7 @@
         <section class="panel">
           <h2 class="panel-title">{t("settings.game")}</h2>
           {#if config}
-            {@const window = config.gameWindow}
+            {const window = $derived(config.gameWindow)}
             <label class="row switch-row">
               <div>
                 <h3>{t("launchOptions.fullscreen")}</h3>
@@ -340,30 +362,27 @@
               >
             </label>
             {#if window.mode === "custom"}
-              <div class="row size">
-                <label class="form-field">
-                  <span>{t("launchOptions.width")}</span>
-                  <input
-                    type="number"
-                    min="200"
-                    step="1"
-                    value={window.width}
-                    onchange={(event) =>
-                      launcher.resize(window, "width", event.currentTarget.valueAsNumber)}
-                  >
-                </label>
-                <span class="times">×</span>
-                <label class="form-field">
-                  <span>{t("launchOptions.height")}</span>
-                  <input
-                    type="number"
-                    min="200"
-                    step="1"
-                    value={window.height}
-                    onchange={(event) =>
-                      launcher.resize(window, "height", event.currentTarget.valueAsNumber)}
-                  >
-                </label>
+              <div class="row size reveal">
+                {#each DIMENSIONS as side (side)}
+                  {#if side === "height"}
+                    <span class="times" aria-hidden="true">×</span>
+                  {/if}
+                  <label class="form-field">
+                    <span>{t(`launchOptions.${side}`)}</span>
+                    <input
+                      type="number"
+                      min={WINDOW_SIZE.min}
+                      max={WINDOW_SIZE.max}
+                      required
+                      value={window[side]}
+                      onchange={(event) => {
+                        const input = event.currentTarget;
+                        if (!input.validity.valid) input.value = String(window[side]);
+                        else void launcher.resize(side, input.valueAsNumber);
+                      }}
+                    >
+                  </label>
+                {/each}
               </div>
             {/if}
           {/if}
@@ -380,7 +399,7 @@
             />
           </div>
           {#if settings.afterLaunch === "minimize"}
-            <label class="row switch-row">
+            <label class="row switch-row reveal">
               <div>
                 <h3>{t("settings.restoreAfterGame")}</h3>
                 <p>{t("settings.restoreAfterGameHint")}</p>
@@ -404,7 +423,7 @@
             </label>
           {/if}
           {#if config}
-            {@const current = config}
+            {const current = $derived(config)}
             <div class="row">
               <div>
                 <h3>{t("settings.gameLanguage")}</h3>
@@ -463,7 +482,12 @@
               <button type="button" class="button" onclick={() => launcher.run("openLogsFolder")}>
                 {t("settings.openLogs")}
               </button>
-              <button type="button" class="button" onclick={() => (reporting = true)}>
+              <button
+                type="button"
+                class="button"
+                aria-haspopup="dialog"
+                onclick={() => (reporting = true)}
+              >
                 {t("settings.report")}
               </button>
             </div>
@@ -473,7 +497,7 @@
 
       {#if section === "downloads"}
         {#if config}
-          {@const current = config}
+          {const current = $derived(config)}
           <section class="panel">
             <h2 class="panel-title">{t("settings.downloads")}</h2>
             <label class="row switch-row">
@@ -512,14 +536,17 @@
                       current.speedLimitKib === null
                         ? "unlimited"
                         : String(current.speedLimitKib / 1024),
-                    (value) => launcher.save({ speedLimitKib: value === "unlimited" ? null : Number(value) * 1024 })
+                    (value) =>
+                      launcher.save({
+                        speedLimitKib: value === "unlimited" ? null : Number(value) * 1024,
+                      })
                   }
                   options={speedOptions}
                 />
               </div>
             </div>
             {#if current.maxDownloads !== null}
-              <div class="row">
+              <div class="row reveal">
                 <div>
                   <h3>{t("settings.maxDownloads")} · {current.maxDownloads}</h3>
                   <p>{t("settings.maxDownloadsHint")}</p>
@@ -548,28 +575,27 @@
             <div>
               <h3>Selene Launcher {launcher.version}</h3>
               {#if launcherUpdate.error}
-                <p class="error">{launcherUpdate.error}</p>
+                <p class="error" role="status">{launcherUpdate.error}</p>
               {:else if launcherUpdate.checked && !launcherUpdate.available}
-                <p>{t("update.upToDate")}</p>
+                <p role="status">{t("update.upToDate")}</p>
               {/if}
             </div>
             {#if launcherUpdate.available}
               <button
                 type="button"
                 class="button primary"
-                disabled={launcherUpdate.installing}
-                onclick={installUpdate}
+                disabled={launcherUpdate.installing || launcherUpdate.checking}
+                aria-haspopup="dialog"
+                onclick={() => (launcherUpdate.open = true)}
               >
-                {launcherUpdate.installing
-                  ? t("update.installing")
-                  : t("update.available", { version: launcherUpdate.available.version })}
+                {updateLabel(launcherUpdate.available)}
               </button>
             {:else}
               <button
                 type="button"
                 class="button"
                 disabled={launcherUpdate.checking}
-                onclick={checkForUpdate}
+                onclick={(event) => checkUpdates(event.currentTarget)}
               >
                 {launcherUpdate.checking ? t("update.checking") : t("update.checkNow")}
               </button>
@@ -598,12 +624,14 @@
           <div class="row">
             <div>
               <h3>{t("settings.language")}</h3>
-              {#if !CHECKED_LOCALES.includes(language)}
-                <p>{t("settings.machineTranslation")}</p>
+              {#if languageFailed}
+                <p class="error reveal" role="alert">{t("settings.languageError")}</p>
+              {:else if !CHECKED_LOCALES.includes(locale())}
+                <p class="reveal">{t("settings.machineTranslation")}</p>
               {/if}
             </div>
             <div class="select">
-              <Select bind:value={language} options={LANGUAGES} />
+              <LocaleSelect bind:failed={languageFailed} />
             </div>
           </div>
         </section>
@@ -632,7 +660,9 @@
             type="button"
             class="link"
             onclick={() =>
-              openUrl(`${REPOSITORY_URL}/${locale() === "ru" ? "PRIVACY.ru.md" : "PRIVACY.md"}`)}
+              openExternal(
+                `${REPOSITORY_URL}/${locale() === "ru" ? "PRIVACY.ru.md" : "PRIVACY.md"}`,
+              )}
           >
             {t("settings.privacy")}
           </button>
@@ -651,7 +681,7 @@
   title={t("settings.uninstallTitle")}
   message={t("settings.uninstallMessage")}
   confirmLabel={t("settings.uninstallButton")}
-  onconfirm={() => launcher.run("uninstallLauncher")}
+  onconfirm={uninstallLauncher}
 />
 
 <style>
@@ -683,16 +713,6 @@
 
   .heading :global(.segmented label) {
     text-align: center;
-  }
-
-  .content > .panel {
-    transition: opacity 210ms var(--ease);
-  }
-
-  @starting-style {
-    .content > .panel {
-      opacity: 0.4;
-    }
   }
 
   .row.size {
@@ -736,7 +756,9 @@
     padding: 0;
     border: none;
     background: none;
-    color: var(--accent);
+    color: var(--accent-fg);
+    text-decoration: underline;
+    text-underline-offset: 2px;
     font-size: inherit;
     cursor: pointer;
   }
@@ -807,7 +829,7 @@
   }
 
   .row p.error {
-    color: var(--danger);
+    color: var(--danger-text);
   }
 
   .save-error {

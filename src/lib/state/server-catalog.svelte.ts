@@ -1,8 +1,8 @@
 import type { Source } from "#lib/api.ts";
-import { describeError } from "#lib/errors.ts";
 import { serverError } from "#lib/i18n/local-servers.ts";
-import { local } from "#lib/local-servers.ts";
+import { type Engine, local } from "#lib/local-servers.ts";
 import { CatalogPages } from "./catalog-search.svelte.ts";
+import { catalogAvailable } from "./catalogs.svelte.ts";
 
 export class ServerCatalog extends CatalogPages {
   opened = $state(false);
@@ -10,22 +10,33 @@ export class ServerCatalog extends CatalogPages {
   source = $state<Source>("modrinth");
   query = $state("");
   installing = $state<string>();
-  private previous = "";
 
   constructor() {
-    super((error) => serverError(error, describeError));
+    super(serverError);
   }
 
-  schedule(id: string, vanilla = false) {
+  capture() {
+    const { query, source, preview, position } = this;
+    return { query, source, preview, top: position.top };
+  }
+
+  restore(view: ReturnType<ServerCatalog["capture"]>) {
+    if (!catalogAvailable(view.source)) return;
+    this.query = view.query;
+    this.source = view.source;
+    this.preview = view.preview;
+    this.resume(view.query.trim(), view.top);
+  }
+
+  schedule(id: string, engine: Engine, version: string) {
     if (!this.opened) return;
     const source = this.source;
-    const preview = vanilla ? this.preview : undefined;
+    const preview = engine === "vanilla" ? this.preview : undefined;
     const text = this.query.trim();
-    const typing = text !== "" && text !== this.previous;
-    this.previous = text;
     return this.start(
       (page) => local.searchAddons(id, source, text, page, preview),
-      typing ? 300 : 0,
+      this.queryDelay(text),
+      JSON.stringify(["server", id, engine, version, source, text, preview]),
     );
   }
 }

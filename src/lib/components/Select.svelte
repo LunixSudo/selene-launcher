@@ -1,6 +1,6 @@
 <script lang="ts" generics="T extends string">
   import { tick } from "svelte";
-  import { popup } from "#lib/popup.ts";
+  import { mountPopup, popup } from "#lib/popup.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
 
   type Props = { options: { value: T; label: string }[]; id?: string; placeholder?: string } & (
@@ -13,22 +13,25 @@
   const listId = `${uid}-options`;
 
   const GAP = 6;
-  const MAX_HEIGHT = 280;
+  const ROW_HEIGHT = 32;
+  const LIST_PADDING = 12;
+  const MAX_HEIGHT = 9 * ROW_HEIGHT + LIST_PADDING;
 
   let button: HTMLButtonElement;
   let list = $state<HTMLDivElement>();
   let open = $state(false);
-  let active = $state(0);
+  let highlighted = $state.raw<T>();
+  const active = $derived(options.findIndex((option) => option.value === highlighted));
+  let typed = "";
+  let typedAt = 0;
   let placement = $state({ left: 0, top: 0, width: 0, maxHeight: MAX_HEIGHT, above: false });
 
   const chosen = $derived(options.filter((option) => isChosen(option.value)));
-  const label = $derived(
-    chosen.length === 0
-      ? placeholder
-      : chosen.length === 1
-        ? chosen[0].label
-        : `${chosen[0].label} +${chosen.length - 1}`,
-  );
+  const label = $derived.by(() => {
+    const first = chosen[0];
+    if (!first) return placeholder;
+    return chosen.length === 1 ? first.label : `${first.label} +${chosen.length - 1}`;
+  });
 
   const singleSelect = $derived(
     multiple
@@ -45,19 +48,24 @@
   }
 
   $effect(() => {
-    if (!open) {
-      return;
-    }
-    const close = (event: Event) => {
-      const target = event.target as Node;
-      if (!button.contains(target) && !list?.contains(target)) {
-        open = false;
-      }
+    if (open && active < 0) open = false;
+  });
+
+  $effect(() => {
+    if (!open) return;
+    const close = () => {
+      open = false;
     };
-    window.addEventListener("pointerdown", close, true);
+    const closeOutside = ({ target }: Event) => {
+      if (!(target instanceof Node) || (!button.contains(target) && !list?.contains(target)))
+        close();
+    };
+    window.addEventListener("pointerdown", closeOutside, true);
+    window.addEventListener("scroll", closeOutside, true);
     window.addEventListener("resize", close);
     return () => {
-      window.removeEventListener("pointerdown", close, true);
+      window.removeEventListener("pointerdown", closeOutside, true);
+      window.removeEventListener("scroll", closeOutside, true);
       window.removeEventListener("resize", close);
     };
   });
@@ -69,7 +77,8 @@
     const rect = button.getBoundingClientRect();
     const below = window.innerHeight - rect.bottom - GAP * 2;
     const above = rect.top - GAP * 2;
-    const flip = below < 160 && above > below;
+    const preferred = Math.min(MAX_HEIGHT, options.length * ROW_HEIGHT + LIST_PADDING);
+    const flip = below < preferred && above > below;
     placement = {
       left: rect.left,
       width: rect.width,
@@ -77,10 +86,8 @@
       maxHeight: Math.min(MAX_HEIGHT, flip ? above : below),
       above: flip,
     };
-    active = Math.max(
-      0,
-      options.findIndex((option) => isChosen(option.value)),
-    );
+    highlighted = chosen[0]?.value ?? options[0]?.value;
+    typed = "";
     open = true;
     await tick();
     scrollToActive();
@@ -108,17 +115,35 @@
     button.focus();
   }
 
-  // A fixed list is placed inside any ancestor with a backdrop filter and clipped by it,
-  // so it moves up to the page, or to the dialog the select sits in.
-  function lift(node: HTMLElement) {
-    (button.closest("dialog") ?? document.body).append(node);
-  }
-
   function scrollToActive() {
     list?.children[active]?.scrollIntoView({ block: "nearest" });
   }
 
+  function findOption(key: string) {
+    const now = performance.now();
+    const letter = key.toLocaleLowerCase();
+    typed = now - typedAt > 700 || typed === letter ? letter : typed + letter;
+    typedAt = now;
+    const start = active + (typed.length === 1 ? 1 : 0);
+    for (let offset = 0; offset < options.length; offset++) {
+      const option = options[(start + offset) % options.length];
+      if (option?.label.toLocaleLowerCase().startsWith(typed)) {
+        highlighted = option.value;
+        scrollToActive();
+        return;
+      }
+    }
+  }
+
   function onkeydown(event: KeyboardEvent) {
+    if (
+      event.isComposing ||
+      event.defaultPrevented ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey
+    )
+      return;
     if (!open) {
       if (["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
         event.preventDefault();
@@ -134,9 +159,10 @@
       Home: 0,
       End: options.length - 1,
     };
-    if (Object.hasOwn(positions, event.key)) {
+    const position = positions[event.key];
+    if (typeof position === "number") {
       event.preventDefault();
-      active = Math.min(options.length - 1, Math.max(0, positions[event.key]));
+      highlighted = options[Math.min(options.length - 1, Math.max(0, position))]?.value;
       scrollToActive();
     } else if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
@@ -147,6 +173,9 @@
         event.stopPropagation();
       }
       open = false;
+    } else if (event.key.length === 1) {
+      event.preventDefault();
+      findOption(event.key);
     }
   }
 </script>
@@ -155,9 +184,8 @@
   bind:this={button}
   {id}
   type="button"
-  class="field"
+  class={["field", { open }]}
   disabled={options.length === 0}
-  class:open
   {...singleSelect}
   aria-haspopup="listbox"
   aria-expanded={open}
@@ -165,17 +193,16 @@
   onclick={toggle}
   {onkeydown}
 >
-  <span class:placeholder={chosen.length === 0}>{label}</span>
+  <span class={{ placeholder: chosen.length === 0 }}>{label}</span>
   <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
 </button>
 
 {#if open}
   <!-- The fade masks the scrolling part only, so the list's background stays opaque. -->
   <div
-    class="list"
+    class={["list", { above: placement.above }]}
     transition:popup={placement.above ? 4 : -4}
-    {@attach lift}
-    class:above={placement.above}
+    {@attach mountPopup}
     style:left="{placement.left}px"
     style:top="{placement.top}px"
     style:width="{placement.width}px"
@@ -196,11 +223,11 @@
           role="option"
           tabindex="-1"
           aria-selected={isChosen(option.value)}
-          class:active={index === active}
-          onpointerenter={() => (active = index)}
+          class={{ active: index === active }}
+          onpointerenter={() => (highlighted = option.value)}
           onpointerdown={(event) => event.preventDefault()}
           onclick={() => choose(index)}
-          onkeydown={() => {}}
+          {onkeydown}
         >
           {option.label}
           {#if isChosen(option.value)}

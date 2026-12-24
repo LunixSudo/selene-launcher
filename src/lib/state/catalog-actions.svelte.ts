@@ -1,4 +1,5 @@
 import {
+  type AddonFileRef,
   api,
   type CatalogHit,
   type CatalogItem,
@@ -20,7 +21,8 @@ interface Selection {
 
 /** One instance, content tab and world. A pending confirmation belongs to this selection. */
 export class CatalogActions {
-  private installed = $state.raw<Record<string, string> | null>(null);
+  private installed = $state.raw<Record<string, AddonFileRef> | null>(null);
+  private deleting = $state(false);
   snapshotError = $state("");
   hasIris = $state<boolean | null>(null);
   irisError = $state("");
@@ -28,7 +30,7 @@ export class CatalogActions {
   error = $state("");
   preview = $state.raw<InstallPreview | null>(null);
   confirming = $state(false);
-  removing = $state.raw<CatalogHit | null>(null);
+  removing = $state.raw<{ title: string; file: AddonFileRef } | null>(null);
   confirmingRemove = $state(false);
   pending = $state.raw<Selection | null>(null);
   private active = true;
@@ -48,8 +50,14 @@ export class CatalogActions {
     this.active = false;
   }
 
+  get reading() {
+    return (
+      this.installed === null && !this.snapshotError && (this.kind !== "dataPack" || !!this.world)
+    );
+  }
+
   get canChange() {
-    return this.active && this.installed !== null && !this.pending;
+    return this.active && this.installed !== null && !this.pending && !this.deleting;
   }
 
   refresh() {
@@ -154,17 +162,22 @@ export class CatalogActions {
 
   askRemove(hit: CatalogHit) {
     if (!this.canChange || this.status(hit) !== "done") return;
-    this.removing = hit;
+    const file = this.installed?.[projectKey(hit)];
+    if (!file) return;
+    this.removing = { title: hit.title, file };
     this.confirmingRemove = true;
   }
 
-  async remove(hit: CatalogHit) {
-    const key = projectKey(hit);
-    const file = this.installed?.[key];
-    if (!this.canChange || !file) return;
-    await api.removeContent(this.instanceId, this.kind, this.world, file);
-    if (!this.active) return;
-    this.onChange();
-    await this.refresh();
+  async remove() {
+    if (!this.canChange || !this.removing || !this.confirmingRemove) return;
+    this.deleting = true;
+    try {
+      await api.removeContent(this.instanceId, this.kind, this.world, this.removing.file);
+      if (!this.active) return;
+      this.onChange();
+      await this.refresh();
+    } finally {
+      this.deleting = false;
+    }
   }
 }

@@ -1,13 +1,13 @@
 use std::collections::{BTreeMap, HashMap};
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
-use futures_util::StreamExt;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use tokio::fs::{self, File};
-use tokio::io::AsyncWriteExt;
+use sha2::Sha256;
+use tokio::fs;
 
 use crate::download::{self, Download, Progress};
 use crate::{Error, Result, cache, http};
@@ -23,8 +23,7 @@ const ZULU_API: &str = "https://api.azul.com/metadata/v1/zulu/packages/";
 const INSTALL_MARKER: &str = ".selene-runtime.json";
 const DOWNLOAD_CONCURRENCY: usize = 16;
 
-/// Two launches preparing at once must not unpack into the same folder.
-static VENDOR_INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+mod staging;
 
 const VENDORS: [Vendor; 2] = [Vendor::Temurin, Vendor::Zulu];
 
@@ -138,11 +137,19 @@ impl JavaRuntime {
             self.executable()
         }
     }
+
+    async fn check_binaries(&self) -> Result<()> {
+        check_executable(&self.executable()).await?;
+        if cfg!(windows) {
+            check_executable(&self.console_executable()).await?;
+        }
+        Ok(())
+    }
 }
 
 pub(crate) async fn check_executable(path: &Path) -> Result<()> {
     match fs::metadata(path).await {
-        Ok(meta) if meta.is_file() => Ok(()),
+        Ok(meta) if meta.is_file() && meta.len() > 0 => Ok(()),
         Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(Error::io(path, err)),
         _ => Err(Error::JavaNotFound(path.to_owned())),
     }
@@ -173,7 +180,7 @@ pub async fn fetch_index(client: &Client, runtimes_dir: &Path) -> Result<Runtime
     static INDEX: tokio::sync::OnceCell<RuntimeIndex> = tokio::sync::OnceCell::const_new();
     let path = runtimes_dir.join("index.json");
     INDEX
-        .get_or_try_init(|| cache::get_json(client, RUNTIME_INDEX_URL, &path))
+        .get_or_try_init(|| http::official_only(cache::get_json(client, RUNTIME_INDEX_URL, &path)))
         .await
         .cloned()
 }
@@ -331,26 +338,35 @@ where
         manifest_sha1: release.manifest.sha1.clone(),
     };
 
-    if let Some(installed) = read_marker(&runtime.home).await
+    let guard = crate::fs::lock_directory(&runtime.home).await;
+    let current = read_marker(&runtime.home).await;
+    if let Some(installed) = &current
         && keep_installed(
-            &installed,
+            installed,
             release,
             major,
             AUTO_UPDATE.load(Ordering::Relaxed),
         )
-        && fs::metadata(runtime.executable())
-            .await
-            .is_ok_and(|meta| meta.is_file())
+        && runtime.check_binaries().await.is_ok()
     {
         return Ok(JavaRuntime {
-            version: installed.version,
+            version: installed.version.clone(),
             ..runtime
         });
     }
 
     let manifest = fetch_manifest(client, &release.manifest).await?;
-    install_files(client, &manifest, &runtime.home, on_progress).await?;
-    write_marker(&runtime.home, &marker).await?;
+    if current.is_some() {
+        let stage = staging::stage(runtimes_dir)?;
+        let ready = stage.path().join("runtime");
+        install_files(client, &manifest, &ready, Some(&runtime.home), on_progress).await?;
+        staging::publish(stage, &runtime, &marker, guard).await?;
+    } else {
+        // A first install has no working runtime to replace. Keep verified files for retries.
+        install_files(client, &manifest, &runtime.home, None, on_progress).await?;
+        runtime.check_binaries().await?;
+        write_marker(&runtime.home, &marker).await?;
+    }
 
     Ok(runtime)
 }
@@ -392,6 +408,10 @@ where
     .await;
     if official.is_ok() {
         return official;
+    }
+    // A failed update must not prevent a launch with a compatible installation.
+    if let Some(runtime) = installed_runtime(component, major, runtimes_dir).await {
+        return Ok(runtime);
     }
     for vendor in VENDORS {
         if let Some(runtime) =
@@ -440,18 +460,41 @@ impl Vendor {
 struct Archive {
     version: String,
     sha256: String,
-    size: u64,
+    size: RangeInclusive<u64>,
     urls: Vec<String>,
+}
+
+const MAX_ARCHIVE_SIZE: u64 = 512 * 1024 * 1024;
+
+fn valid_package(name: &str, size: u64, sha256: &str) -> bool {
+    (1..=MAX_ARCHIVE_SIZE).contains(&size)
+        && sha256.len() == 64
+        && sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        && crate::fs::is_plain_name(name)
+        && name
+            .strip_suffix(".zip")
+            .is_some_and(|stem| !stem.is_empty())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.+".contains(&b))
 }
 
 async fn latest_temurin(client: &Client, major: u32, arch: &str) -> Result<Option<Archive>> {
     let url = format!(
         "{ADOPTIUM_API}{major}/hotspot?architecture={arch}&image_type=jre&os=windows&vendor=eclipse"
     );
-    let assets: Vec<AdoptiumAsset> = http::get_json(client, &url).await?;
+    let assets: Vec<AdoptiumAsset> = http::index_json(client, &url).await?;
     Ok(assets
         .into_iter()
-        .find(|asset| compatible(&asset.release_name, major))
+        .find(|asset| {
+            let package = &asset.binary.package;
+            compatible(&asset.release_name, major)
+                && valid_package(&package.name, package.size, &package.checksum)
+                && package.link.starts_with(&format!(
+                    "https://github.com/adoptium/temurin{major}-binaries/releases/download/"
+                ))
+                && package.link.rsplit('/').next() == Some(&package.name)
+        })
         .map(|asset| {
             let package = asset.binary.package;
             let mirror = format!(
@@ -461,10 +504,20 @@ async fn latest_temurin(client: &Client, major: u32, arch: &str) -> Result<Optio
             Archive {
                 version: asset.release_name,
                 sha256: package.checksum,
-                size: package.size,
-                urls: vec![package.link, mirror],
+                size: package.size..=package.size,
+                urls: http::with_copies(vec![package.link], [mirror]),
             }
         }))
+}
+
+// Azul's API rounds some Windows JRE sizes to the nearest hundred bytes.
+// The package digest always covers the exact archive from the CDN.
+fn zulu_size(bytes: u64) -> RangeInclusive<u64> {
+    if bytes >= 100 && bytes.is_multiple_of(100) {
+        bytes - 50..=bytes.saturating_add(50).min(MAX_ARCHIVE_SIZE)
+    } else {
+        bytes..=bytes
+    }
 }
 
 async fn latest_zulu(client: &Client, major: u32, arch: &str) -> Result<Option<Archive>> {
@@ -473,12 +526,27 @@ async fn latest_zulu(client: &Client, major: u32, arch: &str) -> Result<Option<A
          &java_package_type=jre&javafx_bundled=false&crac_supported=false&latest=true\
          &release_status=ga&availability_types=CA&certifications=tck&page_size=1"
     );
-    let packages: Vec<ZuluPackage> = http::get_json(client, &url).await?;
+    let packages: Vec<ZuluPackage> = http::index_json(client, &url).await?;
     let Some(package) = packages.into_iter().next() else {
         return Ok(None);
     };
+    if package.package_uuid.len() != 36
+        || !package
+            .package_uuid
+            .bytes()
+            .all(|b| b == b'-' || b.is_ascii_hexdigit())
+    {
+        return Ok(None);
+    }
     let details: ZuluDetails =
-        http::get_json(client, &format!("{ZULU_API}{}", package.package_uuid)).await?;
+        http::index_json(client, &format!("{ZULU_API}{}", package.package_uuid)).await?;
+    if !details
+        .download_url
+        .strip_prefix("https://cdn.azul.com/zulu/bin/")
+        .is_some_and(|name| valid_package(name, details.size, &details.sha256_hash))
+    {
+        return Ok(None);
+    }
     let version = details
         .java_version
         .iter()
@@ -488,7 +556,7 @@ async fn latest_zulu(client: &Client, major: u32, arch: &str) -> Result<Option<A
     Ok(Some(Archive {
         version,
         sha256: details.sha256_hash,
-        size: details.size,
+        size: zulu_size(details.size),
         urls: vec![details.download_url],
     }))
 }
@@ -506,12 +574,12 @@ where
 {
     let arch = vendor_arch(std::env::consts::OS, std::env::consts::ARCH)
         .ok_or(Error::UnsupportedPlatform)?;
-    let _guard = VENDOR_INSTALL.lock().await;
-    if let Some(runtime) = installed_runtime(&vendor.component(major), major, runtimes_dir).await {
+    let component = vendor.component(major);
+    let guard = crate::fs::lock_directory(&runtimes_dir.join(&component)).await;
+    if let Some(runtime) = installed_runtime(&component, major, runtimes_dir).await {
         return Ok(runtime);
     }
 
-    let component = vendor.component(major);
     let archive = vendor
         .latest(client, major, arch)
         .await?
@@ -529,24 +597,14 @@ where
     fs::create_dir_all(runtimes_dir)
         .await
         .map_err(|err| Error::io(runtimes_dir, err))?;
-    let staging = tempfile::Builder::new()
-        .prefix(".java-")
-        .tempdir_in(runtimes_dir)
-        .map_err(|err| Error::io(runtimes_dir, err))?;
-    let path = staging.path().join("runtime.zip");
-    let mut result = Ok(());
-    for url in &archive.urls {
-        result = fetch_archive(client, url, &archive, &path, &on_progress).await;
-        if result.is_ok() {
-            break;
-        }
-    }
-    result?;
+    let stage = staging::stage(runtimes_dir)?;
+    let path = stage.path().join("runtime.zip");
+    fetch_archive(client, &archive, &path, &on_progress).await?;
 
-    let home = runtime.home.clone();
-    tokio::task::spawn_blocking(move || {
-        let _staging = staging;
-        extract_archive(&path, &home)
+    let stage = tokio::task::spawn_blocking(move || {
+        extract_archive(&path, &stage.path().join("runtime"))?;
+        std::fs::remove_file(&path).map_err(|err| Error::io(&path, err))?;
+        Ok::<_, Error>(stage)
     })
     .await
     .map_err(|err| Error::io(&runtime.home, std::io::Error::other(err)))??;
@@ -554,7 +612,7 @@ where
         version: archive.version,
         manifest_sha1: archive.sha256,
     };
-    write_marker(&runtime.home, &marker).await?;
+    staging::publish(stage, &runtime, &marker, guard).await?;
 
     Ok(runtime)
 }
@@ -574,10 +632,8 @@ async fn installed_runtime(
         version: marker.version,
         home,
     };
-    fs::metadata(runtime.executable())
-        .await
-        .is_ok_and(|meta| meta.is_file())
-        .then_some(runtime)
+    runtime.check_binaries().await.ok()?;
+    Some(runtime)
 }
 
 /// The vendors' name for the architecture. Only Windows builds are used, since the other
@@ -592,7 +648,6 @@ fn vendor_arch(os: &str, arch: &str) -> Option<&'static str> {
 
 async fn fetch_archive<F>(
     client: &Client,
-    url: &str,
     archive: &Archive,
     path: &Path,
     on_progress: F,
@@ -600,51 +655,15 @@ async fn fetch_archive<F>(
 where
     F: Fn(Progress),
 {
-    let mut file = File::create(path)
+    // A vendor can send a short prefix and then stall on every range request.
+    download::Artifact::within(path, archive.size.clone(), &archive.sha256)
+        .with_start_idle_limit(Duration::from_secs(8))
+        .fetch::<Sha256>(client, &archive.urls, on_progress)
         .await
-        .map_err(|err| Error::io(path, err))?;
-    let mut hasher = Sha256::new();
-    let mut body = http::get(client, url)
-        .await?
-        .error_for_status()?
-        .bytes_stream();
-    let mut done = 0;
-
-    while let Some(chunk) = body.next().await {
-        let chunk = chunk?;
-        if let Some(delay) = download::throttle_delay(chunk.len()).filter(|delay| !delay.is_zero())
-        {
-            tokio::time::sleep(delay).await;
-        }
-        hasher.update(&chunk);
-        file.write_all(&chunk)
-            .await
-            .map_err(|err| Error::io(path, err))?;
-        done += chunk.len() as u64;
-        on_progress(Progress {
-            bytes_done: done,
-            bytes_total: archive.size,
-            ..Progress::default()
-        });
-    }
-    file.flush().await.map_err(|err| Error::io(path, err))?;
-
-    let actual = download::hex(&hasher.finalize());
-    if !actual.eq_ignore_ascii_case(&archive.sha256) {
-        return Err(Error::ChecksumMismatch {
-            url: url.to_owned(),
-            expected: archive.sha256.clone(),
-            actual,
-        });
-    }
-    Ok(())
 }
 
 /// Unpacks the JRE zip into `home`, dropping the archive's top folder.
 fn extract_archive(archive: &Path, home: &Path) -> Result<()> {
-    if home.exists() {
-        std::fs::remove_dir_all(home).map_err(|err| Error::io(home, err))?;
-    }
     let file = std::fs::File::open(archive).map_err(|err| Error::io(archive, err))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|err| Error::io(archive, err.into()))?;
 
@@ -652,9 +671,10 @@ fn extract_archive(archive: &Path, home: &Path) -> Result<()> {
         let mut entry = zip
             .by_index(index)
             .map_err(|err| Error::io(archive, err.into()))?;
-        let Some(name) = entry.enclosed_name() else {
-            continue;
-        };
+        let name = entry.enclosed_name().ok_or(Error::InvalidArchive)?;
+        if !crate::fs::is_plain_relative(&name) {
+            return Err(Error::InvalidArchive);
+        }
         let relative: PathBuf = name.components().skip(1).collect();
         if relative.as_os_str().is_empty() {
             continue;
@@ -667,35 +687,22 @@ fn extract_archive(archive: &Path, home: &Path) -> Result<()> {
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|err| Error::io(parent, err))?;
         }
-        let mut out = std::fs::File::create(&target).map_err(|err| Error::io(&target, err))?;
+        let mut out = std::fs::File::create_new(&target).map_err(|err| Error::io(&target, err))?;
         std::io::copy(&mut entry, &mut out).map_err(|err| Error::io(&target, err))?;
     }
     Ok(())
 }
 
 async fn fetch_manifest(client: &Client, manifest: &FileRef) -> Result<RuntimeManifest> {
-    let bytes = http::get(client, &manifest.url)
-        .await?
-        .error_for_status()?
-        .bytes()
-        .await?;
-
-    let actual = download::sha1_bytes(&bytes);
-    if !actual.eq_ignore_ascii_case(&manifest.sha1) {
-        return Err(Error::ChecksumMismatch {
-            url: manifest.url.clone(),
-            expected: manifest.sha1.clone(),
-            actual,
-        });
-    }
-
-    Ok(serde_json::from_slice(&bytes)?)
+    let (manifest, _) = cache::checked_json(client, &manifest.url, &manifest.sha1).await?;
+    Ok(manifest)
 }
 
 async fn install_files<F>(
     client: &Client,
     manifest: &RuntimeManifest,
     home: &Path,
+    previous: Option<&Path>,
     on_progress: F,
 ) -> Result<()>
 where
@@ -734,13 +741,54 @@ where
         }
     }
 
-    download::download_all(client, downloads, DOWNLOAD_CONCURRENCY, on_progress).await?;
+    if let Some(previous) = previous {
+        let source = previous.to_owned();
+        let ready = home.to_owned();
+        downloads = tokio::task::spawn_blocking(move || {
+            reuse_cached_files(&source, &ready, &downloads);
+            downloads
+        })
+        .await
+        .map_err(|err| Error::io(home, std::io::Error::other(err)))?;
+    }
+    download::install_files(
+        client,
+        downloads,
+        DOWNLOAD_CONCURRENCY,
+        download::Check::Hash,
+        on_progress,
+    )
+    .await?;
     #[cfg(unix)]
     {
         set_executable(&executables)?;
         create_links(&links)?;
     }
     Ok(())
+}
+
+/// The usual checksum pass verifies every reused file. A cache miss or a failed copy
+/// simply leaves the file for the downloader.
+fn reuse_cached_files(previous: &Path, ready: &Path, downloads: &[Download]) {
+    for entry in downloads {
+        let Ok(relative) = entry.path.strip_prefix(ready) else {
+            continue;
+        };
+        let old = previous.join(relative);
+        if entry.sha1.is_empty()
+            || crate::fs::check_unlinked(previous, relative).is_err()
+            || !old
+                .metadata()
+                .is_ok_and(|file| file.is_file() && file.len() == entry.size)
+        {
+            continue;
+        }
+        if let Some(parent) = entry.path.parent()
+            && std::fs::create_dir_all(parent).is_ok()
+        {
+            let _ = std::fs::copy(old, &entry.path);
+        }
+    }
 }
 
 /// Windows runtimes need neither: files are executable by extension and the manifest has no links.
@@ -773,9 +821,7 @@ async fn read_marker(home: &Path) -> Option<InstallMarker> {
 
 async fn write_marker(home: &Path, marker: &InstallMarker) -> Result<()> {
     let path = home.join(INSTALL_MARKER);
-    fs::write(&path, serde_json::to_vec(marker)?)
-        .await
-        .map_err(|err| Error::io(&path, err))
+    crate::fs::write_atomic(&path, &serde_json::to_vec(marker)?).await
 }
 
 #[cfg(test)]
@@ -892,6 +938,7 @@ mod tests {
             home,
         };
         let bin = runtime.executable();
+        let console = runtime.console_executable();
         fs::create_dir_all(bin.parent().unwrap()).await.unwrap();
         write_marker(
             &runtime.home,
@@ -907,7 +954,21 @@ mod tests {
                 .await
                 .is_none()
         );
+        fs::write(&bin, []).await.unwrap();
+        assert!(
+            installed_runtime("temurin-8", 8, dir.path())
+                .await
+                .is_none()
+        );
         fs::write(&bin, b"test").await.unwrap();
+        if cfg!(windows) {
+            assert!(
+                installed_runtime("temurin-8", 8, dir.path())
+                    .await
+                    .is_none()
+            );
+            fs::write(console, b"test").await.unwrap();
+        }
         assert!(
             installed_runtime("temurin-8", 8, dir.path())
                 .await
@@ -941,10 +1002,123 @@ mod tests {
     }
 
     #[test]
+    fn only_a_single_zip_name_and_a_published_digest_can_be_mirrored() {
+        let hash = "ab".repeat(32);
+        let zip = "OpenJDK21U-jre_x64_windows_hotspot_21.0.13.1_2.zip";
+        assert!(valid_package(zip, 49_108_427, &hash));
+        assert!(!valid_package(zip, 0, &hash));
+        assert!(!valid_package(zip, u64::MAX, &hash));
+        assert!(!valid_package(zip, 1, "abc"));
+        assert!(!valid_package(zip, 1, &"zz".repeat(32)));
+        for name in [
+            "../jre.zip",
+            "jre.zip?token=hidden",
+            "jre#x.zip",
+            "other%2Fjre.zip",
+            "jre.exe",
+        ] {
+            assert!(!valid_package(name, 100, &hash));
+        }
+    }
+
+    #[test]
+    fn only_rounded_zulu_sizes_allow_a_small_difference() {
+        for (reported, actual) in [
+            (40_170_300, 40_170_253),
+            (43_879_600, 43_879_601),
+            (49_379_100, 49_379_113),
+        ] {
+            let size = zulu_size(reported);
+            assert!(size.contains(&actual));
+            assert!(!size.contains(&(reported - 51)));
+            assert!(!size.contains(&(reported + 51)));
+            assert_eq!(zulu_size(actual), actual..=actual);
+        }
+        assert_eq!(*zulu_size(536_870_900).end(), MAX_ARCHIVE_SIZE);
+    }
+
+    #[tokio::test]
+    async fn a_vendor_copy_must_match_size_and_sha256() {
+        let client = Client::builder().no_proxy().build().unwrap();
+        let base = crate::test_http::serve(&[("/bad", b"xyz"), ("/good", b"abc")]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("runtime.zip");
+        let mut archive = Archive {
+            version: "21".into(),
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into(),
+            size: 4..=4,
+            urls: vec![format!("{base}/bad"), format!("{base}/good")],
+        };
+        assert!(
+            fetch_archive(&client, &archive, &path, |_| {})
+                .await
+                .is_err()
+        );
+        assert!(!path.exists());
+        archive.size = 2..=4;
+        archive.urls.truncate(1);
+        assert!(matches!(
+            fetch_archive(&client, &archive, &path, |_| {}).await,
+            Err(Error::ChecksumMismatch { .. })
+        ));
+        assert!(!path.exists());
+        archive.urls.push(format!("{base}/good"));
+        let progress = std::cell::RefCell::new(Vec::new());
+        fetch_archive(&client, &archive, &path, |p| {
+            progress.borrow_mut().push(p.bytes_done);
+        })
+        .await
+        .unwrap();
+        assert_eq!(fs::read(path).await.unwrap(), b"abc");
+        let progress = progress.into_inner();
+        assert_eq!(progress.last(), Some(&3));
+        assert!(progress.windows(2).all(|p| p[0] < p[1]));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "Downloads and extracts Temurin from TUNA without executing Java"]
+    async fn live_temurin_copy() {
+        http::fallbacks_only(check_vendor(Vendor::Temurin)).await;
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "Downloads and extracts Zulu from Azul without executing Java"]
+    async fn live_zulu_download() {
+        check_vendor(Vendor::Zulu).await;
+    }
+
+    #[cfg(windows)]
+    async fn check_vendor(vendor: Vendor) {
+        let client = http::client().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = install_vendor(&client, vendor, 21, dir.path(), |_| {})
+            .await
+            .unwrap();
+        runtime.check_binaries().await.unwrap();
+        assert!(runtime.home.join("bin/server/jvm.dll").is_file());
+        assert!(compatible(&runtime.version, 21));
+        eprintln!("{vendor:?} {} verified", runtime.version);
+    }
+
+    #[test]
     fn maps_vendor_architectures() {
         assert_eq!(vendor_arch("windows", "x86_64"), Some("x64"));
         assert_eq!(vendor_arch("windows", "aarch64"), Some("aarch64"));
         assert_eq!(vendor_arch("linux", "x86_64"), None);
+    }
+
+    #[test]
+    fn a_bad_archive_never_removes_an_existing_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("temurin-21");
+        let archive = dir.path().join("jre.zip");
+        std::fs::create_dir(&home).unwrap();
+        std::fs::write(home.join("keep"), b"previous").unwrap();
+        std::fs::write(&archive, b"incomplete").unwrap();
+        assert!(extract_archive(&archive, &home).is_err());
+        assert_eq!(std::fs::read(home.join("keep")).unwrap(), b"previous");
     }
 
     #[test]

@@ -5,20 +5,17 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::error::{CommandError, CommandResult};
-use crate::state::{Launcher, Operation};
+use crate::state::{Launcher, write_files};
 
 /// Keep launches and other writes out until the filesystem operation finishes.
-async fn change_save<T>(
+async fn change_save<T: Send + 'static>(
     launcher: &Launcher,
     id: &str,
-    work: impl Future<Output = CommandResult<T>>,
+    work: impl FnOnce(&Path) -> CommandResult<T> + Send + 'static,
 ) -> CommandResult<T> {
-    let Some(_cancelled) = launcher.start_running(id, Operation::World) else {
-        return Err(CommandError::AlreadyRunning(id.to_owned()));
-    };
-    let result = work.await;
-    launcher.stop_running(id);
-    result
+    let edit = launcher.begin_edit(id).await?;
+    let game_dir = launcher.game_dir(id)?;
+    write_files(edit, move || work(&game_dir)).await
 }
 
 #[tauri::command]
@@ -41,19 +38,16 @@ pub async fn worlds(
 pub async fn rename_world(
     launcher: State<'_, Launcher>,
     instance_id: String,
-    folder: String,
+    world: World,
     name: String,
-) -> CommandResult<()> {
+) -> CommandResult<String> {
     let name = name.trim().to_owned();
     if name.is_empty() {
-        return Ok(());
+        return Ok(world.folder);
     }
-    let game_dir = launcher.game_dir(&instance_id)?;
-    change_save(
-        &launcher,
-        &instance_id,
-        blocking(move || saves::rename_world(&game_dir, &folder, &name)),
-    )
+    change_save(&launcher, &instance_id, move |game| {
+        Ok(saves::rename_world(game, &world, &name)?)
+    })
     .await
 }
 
@@ -74,14 +68,11 @@ pub async fn back_up_world(
     app: AppHandle,
     launcher: State<'_, Launcher>,
     instance_id: String,
-    folder: String,
+    world: World,
 ) -> CommandResult<PathBuf> {
-    let game_dir = launcher.game_dir(&instance_id)?;
-    let backup = change_save(
-        &launcher,
-        &instance_id,
-        blocking(move || saves::back_up_world(&game_dir, &folder)),
-    )
+    let backup = change_save(&launcher, &instance_id, move |game| {
+        Ok(saves::back_up_world(game, &world)?)
+    })
     .await?;
     if let Err(err) = app.opener().reveal_item_in_dir(&backup) {
         log::warn!("could not reveal the saved backup: {err}");
@@ -104,10 +95,10 @@ pub async fn delete_world_backup(
     instance_id: String,
     backup: WorldBackup,
 ) -> CommandResult<()> {
-    let game_dir = launcher.game_dir(&instance_id)?;
-    change_save(&launcher, &instance_id, async move {
-        let path = blocking(move || saves::world_backup_path(&game_dir, &backup)).await?;
-        move_to_trash(path).await
+    change_save(&launcher, &instance_id, move |game| {
+        let path = saves::world_backup_path(game, &backup)?;
+        recycle(&path)?;
+        Ok(())
     })
     .await
 }
@@ -116,14 +107,11 @@ pub async fn delete_world_backup(
 pub async fn restore_world(
     launcher: State<'_, Launcher>,
     instance_id: String,
-    file: String,
+    backup: WorldBackup,
 ) -> CommandResult<String> {
-    let game_dir = launcher.game_dir(&instance_id)?;
-    change_save(
-        &launcher,
-        &instance_id,
-        blocking(move || saves::restore_world(&game_dir, &file)),
-    )
+    change_save(&launcher, &instance_id, move |game| {
+        Ok(saves::restore_world(game, &backup)?)
+    })
     .await
 }
 
@@ -132,10 +120,14 @@ pub async fn restore_world(
 pub async fn delete_world(
     launcher: State<'_, Launcher>,
     instance_id: String,
-    folder: String,
+    world: World,
 ) -> CommandResult<()> {
-    let dir = saves::world_dir(&launcher.game_dir(&instance_id)?, &folder)?;
-    change_save(&launcher, &instance_id, move_to_trash(dir)).await
+    change_save(&launcher, &instance_id, move |game| {
+        let path = world.current_dir(game)?;
+        recycle(&path)?;
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -154,12 +146,9 @@ pub async fn save_servers(
     servers: Vec<Server>,
     expected: Vec<Server>,
 ) -> CommandResult<()> {
-    let game_dir = launcher.game_dir(&instance_id)?;
-    change_save(
-        &launcher,
-        &instance_id,
-        blocking(move || saves::save_servers(&game_dir, &servers, &expected)),
-    )
+    change_save(&launcher, &instance_id, move |game| {
+        Ok(saves::save_servers(game, &servers, &expected)?)
+    })
     .await
 }
 
@@ -184,9 +173,9 @@ pub async fn open_screenshot(
     app: AppHandle,
     launcher: State<'_, Launcher>,
     instance_id: String,
-    name: String,
+    shot: Screenshot,
 ) -> CommandResult<()> {
-    let path = saves::screenshot_path(&launcher.game_dir(&instance_id)?, &name)?;
+    let path = shot.current_path(&launcher.game_dir(&instance_id)?)?;
     open_path(&app, &path)
 }
 
@@ -194,10 +183,16 @@ pub async fn open_screenshot(
 pub async fn delete_screenshot(
     launcher: State<'_, Launcher>,
     instance_id: String,
-    name: String,
+    shot: Screenshot,
 ) -> CommandResult<()> {
-    let path = saves::screenshot_path(&launcher.game_dir(&instance_id)?, &name)?;
-    move_to_trash(path).await
+    let game = launcher.game_dir(&instance_id)?;
+    tokio::task::spawn_blocking(move || {
+        let path = shot.current_path(&game)?;
+        recycle(&path)?;
+        Ok(())
+    })
+    .await
+    .map_err(std::io::Error::other)?
 }
 
 pub(crate) fn open_path(app: &AppHandle, path: &Path) -> CommandResult<()> {
@@ -206,11 +201,8 @@ pub(crate) fn open_path(app: &AppHandle, path: &Path) -> CommandResult<()> {
         .map_err(|err| CommandError::Io(std::io::Error::other(err)))
 }
 
-pub(crate) async fn move_to_trash(path: PathBuf) -> CommandResult<()> {
-    tokio::task::spawn_blocking(move || trash::delete(&path))
-        .await
-        .map_err(std::io::Error::other)?
-        .map_err(|err| CommandError::Io(std::io::Error::other(err)))
+pub(crate) fn recycle(path: &Path) -> std::io::Result<()> {
+    trash::delete(path).map_err(std::io::Error::other)
 }
 
 async fn blocking<T: Send + 'static>(

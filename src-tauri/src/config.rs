@@ -48,7 +48,14 @@ impl Config {
                     .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
         });
         self.max_downloads = self.max_downloads.filter(|&count| count > 0);
-        self.speed_limit_kib = self.speed_limit_kib.filter(|&kib| kib > 0);
+        self.speed_limit_kib = self
+            .speed_limit_kib
+            .filter(|&kib| (1..=u64::MAX / 1024).contains(&kib));
+        if let GameWindow::Custom { width, height } = self.game_window
+            && (width.min(height) < 200 || i32::try_from(width.max(height)).is_err())
+        {
+            self.game_window = GameWindow::Standard;
+        }
         self
     }
 }
@@ -74,10 +81,11 @@ pub struct ConfigFile {
 
 impl ConfigFile {
     pub fn load(path: PathBuf) -> Self {
-        let config: Config = std::fs::read(&path)
+        let config = std::fs::read(&path)
             .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+            .and_then(|bytes| serde_json::from_slice::<Config>(&bytes).ok())
+            .unwrap_or_default()
+            .cleaned();
         apply(&config);
         Self {
             path,
@@ -91,6 +99,7 @@ impl ConfigFile {
 
     /// The lock stays held while the file is written, so two quick changes land in order.
     pub fn set(&self, config: Config) -> selene_core::Result<()> {
+        let config = config.cleaned();
         let mut current = self.lock();
         selene_core::fs::write_atomic_blocking(&self.path, &serde_json::to_vec_pretty(&config)?)?;
         apply(&config);
@@ -111,4 +120,38 @@ fn apply(config: &Config) {
         config.max_downloads,
         config.speed_limit_kib.map(|kib| kib * 1024),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_invalid_values_on_load_and_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let invalid = Config {
+            speed_limit_kib: Some(u64::MAX),
+            max_downloads: Some(0),
+            game_language: Some("invalid language".into()),
+            game_window: GameWindow::Custom {
+                width: 0,
+                height: 900,
+            },
+            ..Config::default()
+        };
+        std::fs::write(&path, serde_json::to_vec(&invalid).unwrap()).unwrap();
+        let config = ConfigFile::load(path.clone());
+        let expected = Config {
+            game_window: GameWindow::Standard,
+            ..Config::default()
+        };
+        assert_eq!(config.get(), expected);
+        config.set(invalid).unwrap();
+        assert_eq!(config.get(), expected);
+        assert_eq!(
+            serde_json::from_slice::<Config>(&std::fs::read(path).unwrap()).unwrap(),
+            expected
+        );
+    }
 }

@@ -1,3 +1,4 @@
+import { ACCENTS } from "./accents.ts";
 import aurora from "./backdrops/aurora.glsl?raw";
 import bokeh from "./backdrops/bokeh.glsl?raw";
 import common from "./backdrops/common.glsl?raw";
@@ -26,13 +27,18 @@ export function isShader(kind: string): kind is ShaderBackdrop {
   return Object.hasOwn(fragments, kind);
 }
 
-const GALLERY_TIME = 40;
+export const GALLERY_TIME = 40;
+
+interface SceneClock {
+  elapsed: number;
+}
 
 /** Keep a still frame current without running an animation while the window is idle. */
 export function watchBackdrop(
   canvas: HTMLCanvasElement,
   resize: (detail: number | "still") => void,
   draw: (elapsed: number, restyle: boolean) => void,
+  clock: SceneClock = { elapsed: 0 },
 ): () => void {
   const pacing = new BackdropPacing(detectGpu());
   const layer = canvas.parentElement;
@@ -45,7 +51,7 @@ export function watchBackdrop(
   let playing = !still && !document.hidden && document.hasFocus();
   let visible = true;
   let speed = Number(canvas.dataset?.speed ?? 100) / 100;
-  let elapsed = 0;
+  let elapsed = clock.elapsed;
   let restyle = true;
 
   const tick = (now: number) => {
@@ -65,6 +71,7 @@ export function watchBackdrop(
       resized = false;
     }
     nextDraw = next;
+    clock.elapsed = elapsed;
     draw(elapsed, restyle);
     restyle = false;
   };
@@ -187,12 +194,9 @@ export function hueRotation(degrees: number) {
 }
 
 function accentColor(value: string): [number, number, number] {
-  const hex = /^#([0-9a-f]{6})$/i.exec(value)?.[1] ?? "6b5bff";
-  return [0, 2, 4].map((at) => Number.parseInt(hex.slice(at, at + 2), 16) / 255) as [
-    number,
-    number,
-    number,
-  ];
+  const hex = /^#([0-9a-f]{6})$/i.exec(value)?.[1] ?? ACCENTS.violet.slice(1);
+  const channel = (at: number) => Number.parseInt(hex.slice(at, at + 2), 16) / 255;
+  return [channel(0), channel(2), channel(4)];
 }
 
 /** The solid colour behind the canvas, or all zeros when the window itself shows through. */
@@ -200,13 +204,14 @@ function pageColor(canvas: HTMLCanvasElement): [number, number, number, number] 
   if (!canvas.isConnected) {
     return [0, 0, 0, 0];
   }
-  const channels = getComputedStyle(document.body)
-    .backgroundColor.match(/[\d.]+/g)
-    ?.map(Number);
-  if (!channels || channels.length < 3 || (channels[3] ?? 1) < 1) {
+  const [red, green, blue, alpha = 1] =
+    getComputedStyle(document.body)
+      .backgroundColor.match(/[\d.]+/g)
+      ?.map(Number) ?? [];
+  if (red === undefined || green === undefined || blue === undefined || alpha < 1) {
     return [0, 0, 0, 0];
   }
-  return [channels[0] / 255, channels[1] / 255, channels[2] / 255, 1];
+  return [red / 255, green / 255, blue / 255, 1];
 }
 
 function isLight(theme: string | undefined): boolean {
@@ -225,8 +230,7 @@ function contextFor(canvas: HTMLCanvasElement) {
 
 function createRenderer(gl: WebGLRenderingContext, kind: ShaderBackdrop) {
   const canvas = gl.canvas as HTMLCanvasElement;
-  const prelude = Object.hasOwn(landscapes, kind) ? sky : "";
-  const source = `${common}\n${prelude}\n${fragments[kind]}`;
+  const source = `${common}\n${sky}\n${fragments[kind]}`;
   const vertex = compile(gl, gl.VERTEX_SHADER, VERTEX);
   const fragment = compile(gl, gl.FRAGMENT_SHADER, source);
   const program = gl.createProgram();
@@ -268,11 +272,15 @@ function createRenderer(gl: WebGLRenderingContext, kind: ShaderBackdrop) {
   };
 }
 
-export function drawShader(canvas: HTMLCanvasElement, kind: ShaderBackdrop) {
+export function drawShader(
+  canvas: HTMLCanvasElement,
+  kind: ShaderBackdrop,
+  clock: SceneClock = { elapsed: 0 },
+) {
   let stop: (() => void) | null = null;
   const start = () => {
     canvas.hidden = false;
-    stop = startShader(canvas, kind);
+    stop = startShader(canvas, kind, clock);
     canvas.hidden = !stop;
   };
   const lost = (event: Event) => {
@@ -292,14 +300,23 @@ export function drawShader(canvas: HTMLCanvasElement, kind: ShaderBackdrop) {
   };
 }
 
-function startShader(canvas: HTMLCanvasElement, kind: ShaderBackdrop): (() => void) | null {
+export function createScene(canvas: HTMLCanvasElement, kind: ShaderBackdrop) {
   const gl = contextFor(canvas);
   if (!gl) return null;
-  const draw = createRenderer(gl, kind);
-  if (!draw) {
-    gl.getExtension("WEBGL_lose_context")?.loseContext();
+  const dispose = () => {
+    if (!gl.isContextLost()) gl.getExtension("WEBGL_lose_context")?.loseContext();
+  };
+  const paint = createRenderer(gl, kind);
+  if (!paint) {
+    dispose();
     return null;
   }
+  return { paint, dispose };
+}
+
+function startShader(canvas: HTMLCanvasElement, kind: ShaderBackdrop, clock: SceneClock) {
+  const scene = createScene(canvas, kind);
+  if (!scene) return null;
   const gpu = detectGpu();
   const resize = (detail: number | "still") => {
     const { width, height } = backdropSize(
@@ -313,7 +330,7 @@ function startShader(canvas: HTMLCanvasElement, kind: ShaderBackdrop): (() => vo
     if (canvas.height !== height) canvas.height = height;
   };
 
-  const stop = watchBackdrop(canvas, resize, (elapsed, restyle) => {
+  const paint = (elapsed: number, restyle: boolean) => {
     const root = document.documentElement;
     const palette = restyle
       ? {
@@ -322,11 +339,12 @@ function startShader(canvas: HTMLCanvasElement, kind: ShaderBackdrop): (() => vo
           hue: Number(canvas.dataset.hue ?? 0),
         }
       : undefined;
-    draw(GALLERY_TIME + elapsed / 1000, palette);
-  });
+    scene.paint(GALLERY_TIME + elapsed / 1000, palette);
+  };
+  const stop = watchBackdrop(canvas, resize, paint, clock);
   return () => {
     stop();
-    if (!gl.isContextLost()) gl.getExtension("WEBGL_lose_context")?.loseContext();
+    scene.dispose();
   };
 }
 

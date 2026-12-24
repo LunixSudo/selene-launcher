@@ -1,44 +1,72 @@
 <script lang="ts">
   import { coverOf } from "#lib/appearance.ts";
+  import DisplayName from "#lib/components/DisplayName.svelte";
+  import GameTransfer from "#lib/components/GameTransfer.svelte";
   import MoonPhase from "#lib/components/MoonPhase.svelte";
+  import ServerProgress from "#lib/components/ServerProgress.svelte";
+  import { describeError } from "#lib/errors.ts";
+  import { instanceHref } from "#lib/history.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { popup } from "#lib/popup.ts";
-  import { cancelStart, downloadItems, library } from "#lib/state/instances.svelte.ts";
+  import {
+    cancelStart,
+    downloadFailures,
+    downloadItems,
+    filesBusy,
+    library,
+    prepare,
+  } from "#lib/state/instances.svelte.ts";
+  import { installHref, serverLibrary } from "#lib/state/server-library.svelte.ts";
   import { tooltip } from "#lib/tooltip.ts";
 
   let open = $state(false);
+  let button: HTMLButtonElement;
+  let root: HTMLDivElement;
+
+  $effect(() => {
+    if (!open) return;
+    const leave = (event: FocusEvent) => {
+      if (event.target instanceof Node && !root.contains(event.target)) open = false;
+    };
+    window.addEventListener("focusin", leave);
+    return () => window.removeEventListener("focusin", leave);
+  });
 
   const items = $derived(downloadItems());
-  const percent = $derived(
-    items.length > 0
-      ? Math.round(items.reduce((sum, { busy }) => sum + busy.percent, 0) / items.length)
-      : 0,
-  );
-
-  /** A start can be called off while it downloads; add-on tasks finish on their own. */
-  function cancellable(id: string): boolean {
-    return library.launches[id]?.status === "preparing" && !library.tasks[id];
-  }
+  const failures = $derived(downloadFailures());
+  const active = $derived(items.length > 0 || !!serverLibrary.installing);
+  const failed = $derived(failures.length > 0 || !!serverLibrary.failure);
+  const percent = $derived.by(() => {
+    const values = items.map(({ busy }) => busy.percent);
+    const server = serverLibrary.installing?.progress.percent;
+    if (server != null) values.push(server);
+    return values.length
+      ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length)
+      : 0;
+  });
 
   function onkeydown(event: KeyboardEvent) {
     if (open && event.key === "Escape") {
       open = false;
+      button.focus({ preventScroll: true });
     }
   }
 </script>
 
 <svelte:window {onkeydown} />
 
-<div class="downloads">
+<div class="downloads" bind:this={root}>
   <button
+    bind:this={button}
+    aria-haspopup="dialog"
     type="button"
-    class={["toggle", { active: items.length > 0 }]}
+    class={["toggle", { active, failed }]}
     aria-expanded={open}
     aria-label={t("downloads.title")}
     {@attach tooltip(t("downloads.title"))}
     onclick={() => (open = !open)}
   >
-    {#if items.length > 0}
+    {#if active}
       <MoonPhase {percent} />
     {:else}
       <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -53,20 +81,55 @@
   {#if open}
     <div class="pop" transition:popup role="dialog" aria-label={t("downloads.title")}>
       <h2>{t("downloads.title")}</h2>
-      {#each items as { instance, busy } (instance.id)}
-        <div class="item">
-          <span class="thumb" style:background={coverOf(instance.id, instance.cover)}></span>
-          <div class="info">
-            <a href="/instance/{instance.id}" onclick={() => (open = false)}>{instance.name}</a>
-            <span class="label">
-              {busy.background ? t("downloads.ahead", { percent: busy.percent }) : busy.label}
-            </span>
-            <span class="bar"><span style:transform={`scaleX(${busy.percent / 100})`}></span></span>
-          </div>
-          {#if cancellable(instance.id)}
+      {#if serverLibrary.installing || serverLibrary.failure}
+        <div class="item reveal">
+          <span class="thumb server">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="6" rx="2" />
+              <rect x="3" y="14" width="18" height="6" rx="2" />
+              <path d="M7 7h1M7 17h1" />
+            </svg>
+          </span>
+          {#if serverLibrary.installing}
+            <ServerProgress installation={serverLibrary.installing} onopen={() => (open = false)} />
+          {:else if serverLibrary.failure}
+            {const { draft, message } = $derived(serverLibrary.failure)}
+            <div class="info">
+              <a href={installHref(draft)} onclick={() => (open = false)}
+                ><DisplayName name={draft.name} /></a
+              >
+              <span class="label error">{message}</span>
+              <a class="retry" href={installHref(draft)} onclick={() => (open = false)}
+                >{t("instances.open")}</a
+              >
+            </div>
             <button
               type="button"
               class="icon-button"
+              aria-label={t("account.dismiss")}
+              {@attach tooltip(t("account.dismiss"))}
+              onclick={() => (serverLibrary.failure = null)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17" /></svg>
+            </button>
+          {/if}
+        </div>
+      {/if}
+      {#each items as { instance, busy } (instance.id)}
+        {const launch = $derived(library.launches.get(instance.id))}
+        <div class="item reveal">
+          <span class="thumb" style:background={coverOf(instance.id, instance.cover)}></span>
+          <div class="info">
+            <a href={instanceHref(instance.id)} onclick={() => (open = false)}
+              ><DisplayName name={instance.name} /></a
+            >
+            <GameTransfer {busy} />
+          </div>
+          {#if launch?.status === "preparing" && !library.tasks.has(instance.id)}
+            <button
+              type="button"
+              class="icon-button"
+              disabled={launch.cancelling}
               aria-label={t("downloads.cancel")}
               {@attach tooltip(t("downloads.cancel"))}
               onclick={() => cancelStart(instance.id)}
@@ -75,9 +138,38 @@
             </button>
           {/if}
         </div>
-      {:else}
-        <p class="empty">{t("downloads.empty")}</p>
       {/each}
+      {#each failures as { instance, error } (instance.id)}
+        <div class="item reveal">
+          <span class="thumb" style:background={coverOf(instance.id, instance.cover)}></span>
+          <div class="info">
+            <a href={instanceHref(instance.id)} onclick={() => (open = false)}
+              ><DisplayName name={instance.name} /></a
+            >
+            <span class="label error">{describeError(error)}</span>
+            <button
+              type="button"
+              class="retry"
+              disabled={filesBusy(instance.id)}
+              onclick={() => prepare(instance.id)}
+            >
+              {t("account.retry")}
+            </button>
+          </div>
+          <button
+            type="button"
+            class="icon-button"
+            aria-label={t("account.dismiss")}
+            {@attach tooltip(t("account.dismiss"))}
+            onclick={() => library.launches.delete(instance.id)}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17" /></svg>
+          </button>
+        </div>
+      {/each}
+      {#if !active && !failed}
+        <p class="empty reveal">{t("downloads.empty")}</p>
+      {/if}
       <p class="note">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M12 3.5l7 3v5c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9v-5zM8.8 12l2.2 2.2 4.2-4.4" />
@@ -105,6 +197,7 @@
   }
 
   .toggle {
+    position: relative;
     display: grid;
     place-items: center;
     width: 32px;
@@ -130,6 +223,18 @@
     filter: drop-shadow(0 0 6px color-mix(in srgb, var(--gold) 55%, transparent));
   }
 
+  .toggle.failed::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--danger);
+    box-shadow: 0 0 0 2px var(--surface-solid);
+  }
+
   .outside {
     position: fixed;
     inset: 0;
@@ -144,6 +249,10 @@
     display: grid;
     gap: 4px;
     width: 380px;
+    max-height: calc(100dvh - var(--titlebar-height) - 16px);
+    grid-auto-rows: max-content;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 16px 14px 14px;
     border-radius: var(--radius-lg);
     background: var(--surface-strong);
@@ -175,6 +284,13 @@
     box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18);
   }
 
+  .server {
+    display: grid;
+    place-items: center;
+    background: var(--field);
+    color: var(--accent-fg);
+  }
+
   .info {
     display: grid;
     flex: 1;
@@ -182,7 +298,7 @@
     min-width: 0;
   }
 
-  .info a {
+  .info a:not(.retry) {
     overflow: hidden;
     color: var(--text);
     font-size: 14.5px;
@@ -198,21 +314,24 @@
     font-weight: 650;
   }
 
-  .bar {
-    height: 4px;
-    margin-top: 3px;
-    overflow: hidden;
-    border-radius: 999px;
-    background: var(--field);
+  .label.error {
+    color: var(--danger-text);
+    overflow-wrap: anywhere;
   }
 
-  .bar span {
-    display: block;
-    height: 100%;
-    border-radius: inherit;
-    background: var(--accent);
-    transform-origin: left center;
-    transition: transform 200ms var(--ease);
+  .retry {
+    text-decoration: none;
+    justify-self: start;
+    padding: 3px 0;
+    background: none;
+    border: none;
+    font-size: 13px;
+    font-weight: 800;
+    color: var(--accent-fg);
+  }
+
+  .retry:hover:not(:disabled) {
+    text-decoration: underline;
   }
 
   .icon-button svg {

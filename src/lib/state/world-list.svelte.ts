@@ -1,7 +1,9 @@
 import { api, type World, type WorldBackup } from "#lib/api.ts";
 import { describeError } from "#lib/errors.ts";
-import { relativeTime } from "#lib/format.ts";
+import { relativeTime, sizeFormatter } from "#lib/format.ts";
 import { locale, t } from "#lib/i18n/index.svelte.ts";
+
+import type { InstanceWorlds } from "./instance-worlds.svelte.ts";
 
 export function worldTitle({ name, folder }: World): string {
   return name === folder ? name : `${name} · ${folder}`;
@@ -15,8 +17,6 @@ export function worldDetails(world: World): string {
 }
 
 export class WorldListState {
-  worlds = $state.raw<World[] | null>(null);
-  loadError = $state("");
   error = $state("");
   notice = $state("");
   working = $state(false);
@@ -34,37 +34,41 @@ export class WorldListState {
   restoreError = $state("");
   deletingBackup = $state.raw<WorldBackup>();
   deleteBackupOpen = $state(false);
-  private revision = 0;
   private backupRevision = 0;
   private active = true;
 
   constructor(
-    private readonly instanceId: string,
+    private readonly directory: InstanceWorlds,
     readonly busy: boolean,
   ) {}
 
+  private get instanceId() {
+    return this.directory.instanceId;
+  }
+
+  get worlds() {
+    return this.directory.entries;
+  }
+
+  get loadError() {
+    return this.directory.error;
+  }
+
   connect() {
     this.active = true;
-    void this.load();
+    const disconnect = this.directory.connect();
     return () => {
       this.active = false;
-      this.revision++;
       this.backupRevision++;
+      disconnect();
     };
   }
 
-  async load() {
-    const revision = ++this.revision;
-    this.worlds = null;
-    this.loadError = "";
+  load() {
+    this.error = "";
     this.confirming = false;
     this.renameOpen = false;
-    try {
-      const worlds = await api.worlds(this.instanceId);
-      if (revision === this.revision) this.worlds = worlds;
-    } catch (error) {
-      if (revision === this.revision) this.loadError = describeError(error);
-    }
+    return this.directory.load();
   }
 
   private canChange(world: World) {
@@ -87,7 +91,7 @@ export class WorldListState {
     this.error = "";
     this.notice = t("worlds.backingUp");
     try {
-      await api.backUpWorld(this.instanceId, world.folder);
+      await api.backUpWorld(this.instanceId, world);
       this.notice = t("worlds.saved");
     } catch (error) {
       this.notice = "";
@@ -109,7 +113,7 @@ export class WorldListState {
     this.notice = "";
     this.error = "";
     try {
-      await api.deleteWorld(this.instanceId, world.folder);
+      await api.deleteWorld(this.instanceId, world);
       if (this.active) await this.load();
     } finally {
       this.working = false;
@@ -133,8 +137,10 @@ export class WorldListState {
     this.notice = "";
     this.error = "";
     try {
-      await api.renameWorld(this.instanceId, world.folder, name);
-      if (this.active) await this.load();
+      const folder = await api.renameWorld(this.instanceId, world, name);
+      if (!this.active) return;
+      this.directory.followRename(world.folder, folder);
+      await this.load();
     } catch (error) {
       this.renameError = describeError(error);
     } finally {
@@ -199,21 +205,20 @@ export class WorldListState {
       if (this.file === backup.file)
         this.file = this.backups[Math.min(index, this.backups.length - 1)]?.file ?? "";
       this.deleteBackupOpen = false;
-    } catch (error) {
-      this.restoreError = describeError(error);
     } finally {
       this.working = false;
     }
   }
 
   async restore() {
+    const backup = this.backups?.find((item) => item.file === this.file);
     if (
       !this.active ||
       this.busy ||
       this.working ||
       !this.backupsOpen ||
       this.deleteBackupOpen ||
-      !this.backups?.some((backup) => backup.file === this.file)
+      !backup
     ) {
       return;
     }
@@ -221,7 +226,7 @@ export class WorldListState {
     this.restoreError = "";
     this.notice = t("worlds.restoring");
     try {
-      const folder = await api.restoreWorld(this.instanceId, this.file);
+      const folder = await api.restoreWorld(this.instanceId, backup);
       if (!this.active) return;
       this.backupsOpen = false;
       this.notice = t("worlds.restored", { folder });
@@ -237,14 +242,11 @@ export class WorldListState {
 }
 
 export function backupFormatter() {
-  const language = locale();
-  const date = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });
-  const units = ["byte", "kilobyte", "megabyte", "gigabyte"].map(
-    (unit) => new Intl.NumberFormat(language, { style: "unit", unit, maximumFractionDigits: 1 }),
-  );
+  const date = new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeStyle: "short" });
+  const formatSize = sizeFormatter();
   return ({ modified, size }: WorldBackup) => {
-    const index = size < 1000 ? 0 : size < 1_000_000 ? 1 : size < 1_000_000_000 ? 2 : 3;
-    const amount = units[index].format(size / 1000 ** index);
-    return modified ? `${date.format(Date.parse(modified))} · ${amount}` : amount;
+    const amount = formatSize(size);
+    const time = modified ? Date.parse(modified) : Number.NaN;
+    return Number.isFinite(time) ? `${date.format(time)} · ${amount}` : amount;
   };
 }

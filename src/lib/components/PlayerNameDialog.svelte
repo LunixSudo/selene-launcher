@@ -2,7 +2,12 @@
   import { api, type NameChange, type NameStatus } from "#lib/api.ts";
   import { describeError } from "#lib/errors.ts";
   import { locale, t } from "#lib/i18n/index.svelte.ts";
-  import { activeAccount, savePlayerName, session } from "#lib/state/accounts.svelte.ts";
+  import {
+    activeAccount,
+    cancelSignIn,
+    savePlayerName,
+    session,
+  } from "#lib/state/accounts.svelte.ts";
   import Dialog from "./Dialog.svelte";
 
   const CHECK_DELAY_MS = 400;
@@ -19,57 +24,74 @@
   const open = $derived(session.naming !== null);
   const creating = $derived(session.naming === "create");
   const valid = $derived(NAME_PATTERN.test(name));
-  const blocked = $derived(!creating && change !== null && !change.allowed);
+  const blocked = $derived(!creating && change?.allowed === false);
+  const changed = $derived(creating || name !== activeAccount()?.name);
+  const canSave = $derived(
+    !saving &&
+      valid &&
+      changed &&
+      (creating || change?.allowed) &&
+      status !== "taken" &&
+      status !== "notAllowed",
+  );
+  let lookupError = $state("");
+  let attempt = $state(0);
 
   $effect(() => {
-    if (!open) {
-      return;
-    }
+    if (!open) return;
     name = creating ? "" : (activeAccount()?.name ?? "");
-    status = null;
     error = null;
+  });
+
+  $effect(() => {
+    void attempt;
     change = null;
-    confirming = false;
-    if (!creating) {
-      api
-        .nameChange()
-        .then((value) => {
-          change = value;
-        })
-        .catch((err) => {
-          error = describeError(err);
-        });
-    }
+    lookupError = "";
+    if (!open || creating) return;
+    let active = true;
+    void api.nameChange().then(
+      (value) => {
+        if (active) change = value;
+      },
+      (err) => {
+        if (active) lookupError = describeError(err);
+      },
+    );
+    return () => {
+      active = false;
+    };
   });
 
   $effect(() => {
     const wanted = name;
     status = null;
     confirming = false;
-    if (!open || !NAME_PATTERN.test(wanted) || wanted === activeAccount()?.name) {
-      return;
-    }
+    if (!open || !valid || !changed || (!creating && !change?.allowed)) return;
+
+    let active = true;
     const timer = setTimeout(() => {
-      api
-        .playerNameStatus(wanted)
-        .then((value) => {
-          if (name === wanted) {
-            status = value;
-          }
-        })
-        .catch(() => {});
+      void api.playerNameStatus(wanted).then(
+        (value) => {
+          if (active) status = value;
+        },
+        () => {}, // The server checks availability again on submit.
+      );
     }, CHECK_DELAY_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   });
 
   function close(value: boolean) {
     if (!value) {
-      if (creating && !saving) void api.cancelSignIn();
+      if (creating && !saving) void cancelSignIn();
       session.naming = null;
     }
   }
 
   async function save() {
+    if (!canSave) return;
     if (!creating && !confirming) {
       confirming = true;
       return;
@@ -85,14 +107,18 @@
     }
   }
 
-  function nextChange(date: string): string {
-    return new Intl.DateTimeFormat(locale(), { dateStyle: "long" }).format(new Date(date));
-  }
+  const nextChange = $derived.by(() => {
+    const date = change?.nextChange ? Date.parse(change.nextChange) : Number.NaN;
+    return Number.isFinite(date)
+      ? new Intl.DateTimeFormat(locale(), { dateStyle: "long" }).format(date)
+      : null;
+  });
 </script>
 
 <Dialog
   bind:open={() => open, close}
   title={t(creating ? "playerName.createTitle" : "playerName.changeTitle")}
+  busy={saving}
   onsubmit={save}
 >
   <p class="hint">{t(creating ? "playerName.createHint" : "playerName.changeHint")}</p>
@@ -100,18 +126,26 @@
     <span>{t("playerName.label")}</span>
     <input
       bind:value={name}
+      oninput={() => (error = null)}
       maxlength="16"
       spellcheck="false"
       autocomplete="off"
       disabled={blocked}
     >
   </label>
-  {#if blocked && change?.nextChange}
-    <p class="hint">{t("playerName.cooldown", { date: nextChange(change.nextChange) })}</p>
+  {#if lookupError}
+    <p class="error" role="alert">{lookupError}</p>
+    <button class="pill-button" type="button" onclick={() => attempt++}>
+      {t("account.retry")}
+    </button>
+  {:else if blocked}
+    <p class="hint">
+      {nextChange ? t("playerName.cooldown", { date: nextChange }) : t("playerName.blocked")}
+    </p>
   {:else if name && !valid}
     <p class="hint">{t("playerName.rules")}</p>
   {:else if status}
-    <p class="status" class:ok={status === "available"}>{t(`playerName.status.${status}`)}</p>
+    <p class={["status", { ok: status === "available" }]}>{t(`playerName.status.${status}`)}</p>
   {/if}
   {#if confirming}
     <p class="warning" role="alert">{t("playerName.confirm", { name })}</p>
@@ -122,11 +156,7 @@
 
   {#snippet actions()}
     <button type="button" onclick={() => close(false)}>{t("create.cancel")}</button>
-    <button
-      type="submit"
-      class="primary"
-      disabled={saving || blocked || !valid || status === "taken" || status === "notAllowed"}
-    >
+    <button type="submit" class="primary" disabled={!canSave}>
       {t(
         creating
           ? "playerName.create"
@@ -148,11 +178,11 @@
   }
 
   .status {
-    color: var(--danger);
+    color: var(--danger-text);
   }
 
   .status.ok {
-    color: var(--accent);
+    color: var(--ok);
   }
 
   .warning {
@@ -166,7 +196,7 @@
 
   .error {
     margin: 0;
-    color: var(--danger);
+    color: var(--danger-text);
     font-size: 13px;
   }
 </style>

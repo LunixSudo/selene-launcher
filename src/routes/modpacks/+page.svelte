@@ -1,24 +1,29 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { CatalogHit, CatalogSort, Instance, Source } from "#lib/api.ts";
+  import type { CatalogHit, CatalogSort, Instance } from "#lib/api.ts";
   import BackLink from "#lib/components/BackLink.svelte";
-  import CatalogPagination from "#lib/components/CatalogPagination.svelte";
   import CatalogResult from "#lib/components/CatalogResult.svelte";
+  import CatalogResults from "#lib/components/CatalogResults.svelte";
+  import CatalogSource from "#lib/components/CatalogSource.svelte";
+  import ImportStatus from "#lib/components/ImportStatus.svelte";
   import ModpackDialog from "#lib/components/ModpackDialog.svelte";
-  import Segmented from "#lib/components/Segmented.svelte";
+  import PackDownloads from "#lib/components/PackDownloads.svelte";
   import Select from "#lib/components/Select.svelte";
+  import { instanceHref } from "#lib/history.ts";
   import { locale, t } from "#lib/i18n/index.svelte.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
   import { projectKey } from "#lib/state/catalog-search.svelte.ts";
   import { library } from "#lib/state/instances.svelte.ts";
   import { installedPacks, Modpacks } from "#lib/state/modpacks.svelte.ts";
-  import { goto } from "$app/navigation";
+  import { goto, snapshot } from "$app/navigation";
+  import { navigating } from "$app/state";
 
   const search = new Modpacks();
-  const SOURCES: { value: Source; label: string }[] = [
-    { value: "modrinth", label: "Modrinth" },
-    { value: "curseforge", label: "CurseForge" },
-  ];
+  snapshot({
+    id: "modpacks",
+    capture: () => search.capture(),
+    restore: (view) => search.restore(view),
+  });
   const SORTS: CatalogSort[] = ["relevance", "downloads", "newest", "updated"];
 
   let dialogOpen = $state(false);
@@ -35,7 +40,8 @@
   onMount(() => {
     void search.loadReleases();
   });
-  $effect(() => search.schedule());
+  const returning = $derived(navigating.type === "popstate");
+  $effect(() => (returning ? undefined : search.schedule()));
   $effect(() => search.checkInstalled(library.instances));
 
   function choose(hit: CatalogHit, instances: Instance[]) {
@@ -43,22 +49,19 @@
     dialogOpen = true;
   }
 
-  function trackInstall(hit: CatalogHit, done: Promise<Instance | null>) {
-    return search.trackInstall(hit, done, () =>
-      library.importError ? t(`errors.${library.importError.kind}`) : "",
-    );
-  }
-
   const numberFormat = $derived(new Intl.NumberFormat(locale(), { notation: "compact" }));
 </script>
 
-<section class="page">
-  <header>
+<section class="page catalog">
+  <header class="reveal">
     <BackLink />
-    <h1 class="page-title">{t("modpacks.title")}</h1>
+    <div class="heading">
+      <h1 class="page-title">{t("modpacks.title")}</h1>
+      <PackDownloads />
+    </div>
   </header>
 
-  <div class="filters">
+  <div class="filters reveal">
     <input
       class="search"
       type="search"
@@ -67,12 +70,7 @@
       placeholder={t("modpacks.search")}
       aria-label={t("modpacks.search")}
     >
-    <Segmented
-      bind:value={search.source}
-      options={SOURCES}
-      name="modpack-source"
-      label={t("instance.source")}
-    />
+    <CatalogSource bind:value={search.source} name="modpack-source" />
     <div class="select">
       <Select bind:value={search.gameVersion} options={versionOptions} />
     </div>
@@ -89,82 +87,69 @@
       </button>
     </div>
   {/if}
-  {#if search.installError}
-    <p class="error" role="alert">{search.installError}</p>
-  {/if}
+  <ImportStatus />
 
   <div class="scroll" {@attach scrollFade}>
-    {#if search.loading && !search.hits.length}
-      <p class="center" role="status">{t("instance.loadingMore")}</p>
-    {:else if !search.hits.length && !search.error}
-      <p class="center">{t("instance.nothingFound")}</p>
-    {/if}
-
-    <ul class="catalog-results">
-      {#each search.hits as hit (projectKey(hit))}
-        {@const key = projectKey(hit)}
-        {@const instances = installedPacks(hit, library.instances)}
-        {@const pending = instances.find((item) => item.pack?.installing)}
+    <CatalogResults {search}>
+      {#snippet row(hit)}
+        {const key = $derived(projectKey(hit))}
+        {const instances = $derived(installedPacks(hit, library.instances))}
+        {const single = $derived(instances.length === 1 ? instances[0] : undefined)}
+        {const pending = $derived(instances.find((item) => item.pack?.installing))}
+        {#snippet action(
+          label: string,
+          onclick?: () => void,
+          variant?: "ghost" | "done",
+          title?: string,
+        )}
+          <button
+            type="button"
+            class={["install", variant]}
+            aria-label={`${label} · ${hit.title}`}
+            disabled={!onclick}
+            {title}
+            {onclick}
+          >
+            {label}
+          </button>
+        {/snippet}
         <CatalogResult {hit} downloads={numberFormat.format(hit.downloads)}>
-          {#if search.installing[key]}
-            <button type="button" class="install" disabled>{t("modpacks.installing")}</button>
+          {#if library.imports.pending.has(key)}
+            {@render action(t("modpacks.installing"))}
           {:else if pending}
-            <button type="button" class="install" onclick={() => goto(`/instance/${pending.id}`)}>
-              {t("updates.resumePack")}
-            </button>
+            {@render action(t("updates.resumePack"), () => goto(instanceHref(pending.id)))}
           {:else if instances.length > 0}
-            <button
-              type="button"
-              class="install done"
-              title={instances.map((instance) => instance.name).join(", ")}
-              onclick={() =>
-                instances.length === 1 ? goto(`/instance/${instances[0].id}`) : goto("/")}
-            >
-              {instances.length === 1
+            {@render action(
+              single
                 ? t("modpacks.installed")
-                : t("modpacks.installedCount", { count: instances.length })}
-            </button>
+                : t("modpacks.installedCount", { count: instances.length }),
+              () => goto(single ? instanceHref(single.id) : "/"),
+              "done",
+              instances.map((instance) => instance.name).join(", "),
+            )}
             {#if search.checkErrors[key]}
-              <button
-                type="button"
-                class="install ghost"
-                title={search.checkErrors[key]}
-                onclick={() => search.check(hit, true)}
-              >
-                {t("account.retry")}
-              </button>
+              {@render action(
+                t("account.retry"),
+                () => search.check(hit, true),
+                "ghost",
+                search.checkErrors[key],
+              )}
             {:else if instances.length > 1 ||
-              (search.latest[key] && search.latest[key] !== instances[0].pack?.versionId)}
-              <button type="button" class="install ghost" onclick={() => choose(hit, instances)}>
-                {t("modpacks.update")}
-              </button>
+              (single && search.latest[key] && search.latest[key] !== single.pack?.versionId)}
+              {@render action(t("modpacks.update"), () => choose(hit, instances), "ghost")}
             {/if}
-            <button type="button" class="install ghost" onclick={() => choose(hit, [])}>
-              {t("modpacks.add")}
-            </button>
+            {@render action(t("modpacks.add"), () => choose(hit, []), "ghost")}
           {:else}
-            <button type="button" class="install" onclick={() => choose(hit, [])}>
-              {t("modpacks.install")}
-            </button>
+            {@render action(t("modpacks.install"), () => choose(hit, []))}
           {/if}
         </CatalogResult>
-      {/each}
-    </ul>
-
-    {#if search.error}
-      <div class="error" role="alert">
-        <span>{search.error}</span>
-        <button type="button" class="pill-button" onclick={() => search.retry()}>
-          {t("account.retry")}
-        </button>
-      </div>
-    {/if}
-    <CatalogPagination {search} />
+      {/snippet}
+    </CatalogResults>
   </div>
 </section>
 
 {#if chosen}
-  {@const hit = chosen.hit}
+  {const hit = $derived(chosen.hit)}
   <ModpackDialog
     bind:open={dialogOpen}
     source={hit.source}
@@ -172,13 +157,19 @@
     title={hit.title}
     instances={chosen.instances}
     gameVersion={search.gameVersion}
-    oninstall={(done) => trackInstall(hit, done)}
   />
 {/if}
 
 <style>
   .page {
     container: packs / inline-size;
+  }
+
+  .heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
   }
 
   header {
@@ -232,12 +223,6 @@
     margin: 0 -18px -24px;
     overflow-y: auto;
     padding: 0 18px 24px;
-  }
-
-  .center {
-    padding: 32px 0;
-    text-align: center;
-    color: var(--text-muted);
   }
 
   .install.done,

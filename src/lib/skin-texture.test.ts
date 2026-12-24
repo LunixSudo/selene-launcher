@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
 import { watchTexture } from "./skin-texture.ts";
 
 const decode = vi.fn<() => Promise<void>>();
@@ -40,8 +40,10 @@ test("retry restores the failed portraits and swatches for just that texture", a
   expect(decode).toHaveBeenCalledTimes(3);
   expect(avatar).toHaveBeenCalledOnce();
   expect(swatch).toHaveBeenCalledOnce();
-  expect(avatar.mock.calls[0][0]).toBe(model.mock.calls[0][0]);
-  expect(swatch.mock.calls[0][0]).toBe(model.mock.calls[0][0]);
+  const image = model.mock.calls[0]?.[0];
+  assert.isDefined(image);
+  expect(avatar.mock.calls[0]?.[0]).toBe(image);
+  expect(swatch.mock.calls[0]?.[0]).toBe(image);
   expect(unrelated).not.toHaveBeenCalled();
   const stopCached = watchTexture("same", vi.fn());
   await settle();

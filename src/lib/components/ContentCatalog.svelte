@@ -1,19 +1,15 @@
 <script lang="ts">
-  import { openUrl } from "@tauri-apps/plugin-opener";
   import { tick } from "svelte";
   import type { CatalogHit, CatalogSort, ContentKind, Instance } from "#lib/api.ts";
   import { categoryName } from "#lib/categories.ts";
+  import { openExternal } from "#lib/external-links.svelte.ts";
   import { locale, t } from "#lib/i18n/index.svelte.ts";
   import { CatalogActions, IRIS } from "#lib/state/catalog-actions.svelte.ts";
-  import {
-    type CatalogPreviews,
-    CatalogSearch,
-    projectKey,
-  } from "#lib/state/catalog-search.svelte.ts";
-  import type { DataPackWorlds } from "#lib/state/data-pack-worlds.svelte.ts";
-  import CatalogPagination from "./CatalogPagination.svelte";
-  import CatalogPending from "./CatalogPending.svelte";
+  import { type CatalogPreviews, CatalogSearch } from "#lib/state/catalog-search.svelte.ts";
+  import type { InstanceWorlds } from "#lib/state/instance-worlds.svelte.ts";
+  import { filesBusy, library } from "#lib/state/instances.svelte.ts";
   import CatalogResult from "./CatalogResult.svelte";
+  import CatalogResults from "./CatalogResults.svelte";
   import CatalogSearchBar from "./CatalogSearchBar.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import InstallPreviewDialog from "./InstallPreviewDialog.svelte";
@@ -34,18 +30,26 @@
     previews: CatalogPreviews;
     kinds: ContentKind[];
     kind?: ContentKind;
-    worlds: DataPackWorlds;
+    worlds: InstanceWorlds;
     oninstall: () => void;
   } = $props();
 
   const SORTS: CatalogSort[] = ["relevance", "downloads", "newest", "updated"];
 
   const instanceId = $derived(instance.id);
+  const gameVersion = $derived(instance.version);
+  const loader = $derived(instance.loader?.loader);
+  const loaderVersion = $derived(instance.loader?.version);
+  const target = $derived({
+    id: instanceId,
+    version: gameVersion,
+    loader: loader && loaderVersion !== undefined ? { loader, version: loaderVersion } : null,
+  });
   const search = $derived(new CatalogSearch(previews));
   let categoryField: HTMLDivElement;
   let shownHit = $state.raw<CatalogHit | null>(null);
   let showing = $state(false);
-  const kind = $derived(kinds.includes(chosenKind) ? chosenKind : kinds[0]);
+  const kind = $derived(kinds.includes(chosenKind) ? chosenKind : (kinds[0] ?? "resourcePack"));
   const kindOptions = $derived(
     kinds.map((value) => ({ value, label: t(`content.kinds.${value}`) })),
   );
@@ -56,19 +60,29 @@
     search.categories.map((tag) => ({ value: tag.id, label: categoryName(tag.name) })),
   );
 
-  const world = $derived(kind === "dataPack" ? worlds.folder : null);
+  const world = $derived(kind === "dataPack" ? worlds.dataPackFolder : null);
   const actions = $derived(
-    new CatalogActions(instanceId, kind, world, () => oninstall(), search.source),
+    new CatalogActions(target.id, kind, world, () => oninstall(), search.source),
   );
-  const error = $derived(actions.error || search.error);
+  const canChange = $derived(actions.canChange && !filesBusy(instanceId));
+  const labels = $derived({
+    busy: t("instance.adding"),
+    done: t("catalog.remove"),
+    available: actions.reading ? t("instance.loadingMore") : t("instance.add"),
+  });
   const numberFormat = $derived(new Intl.NumberFormat(locale(), { notation: "compact" }));
 
-  $effect(() => search.loadCategories(kind));
-  $effect(() => search.schedule(instance, kind));
+  $effect(() => search.loadCategories(kind, instanceId));
+  $effect(() => search.schedule(target, kind));
+  $effect(() => {
+    if (!library.updatingPacks.has(instanceId)) void actions.refresh();
+  });
   $effect(() => {
     const current = actions;
-    void current.refresh();
-    return () => current.dispose();
+    return () => {
+      current.dispose();
+      showing = false;
+    };
   });
 
   function showProject(hit: CatalogHit) {
@@ -87,7 +101,7 @@
 </script>
 
 {#if kinds.length > 1}
-  <div class="kinds">
+  <div class="kinds reveal">
     <Segmented
       bind:value={() => kind, (value) => (chosenKind = value)}
       options={kindOptions}
@@ -107,7 +121,7 @@
   hint={t("catalog.search")}
 />
 
-<div class="filters">
+<div class="filters reveal">
   <div class="filter" tabindex="-1" bind:this={categoryField}>
     {#if search.categoriesFailed}
       <button type="button" class="pill-button retry-categories" onclick={retryCategories}>
@@ -147,7 +161,7 @@
     <button
       type="button"
       class="pill-button primary"
-      disabled={!actions.canChange}
+      disabled={!canChange}
       onclick={() => actions.requestInstall(IRIS, "mod")}
     >
       {t("content.addIris")}
@@ -155,80 +169,56 @@
   </div>
 {/if}
 
-{#if error}
-  <p class="error" role="alert">
-    {error}
-    {#if !actions.error && search.error}
-      <button type="button" class="pill-button" onclick={() => search.retry()}>
-        {t("account.retry")}
-      </button>
-    {/if}
-  </p>
+{#if actions.error}
+  <p class="error" role="alert">{actions.error}</p>
 {/if}
 
 {#if actions.manual.length > 0}
   <div class="manual" role="alert">
     <p>{t("instance.manualDownload")}</p>
     {#each actions.manual as download (download.url)}
-      <button type="button" class="link" onclick={() => openUrl(download.url)}>
+      <button type="button" class="link" onclick={() => openExternal(download.url)}>
         {download.title}
       </button>
     {/each}
   </div>
 {/if}
 
-{#if !search.loading && search.hits.length === 0 && !error}
-  <p class="center">{t("instance.nothingFound")}</p>
-{/if}
-
-{#if search.loading && search.hits.length === 0}
-  <CatalogPending />
-{/if}
-
-{#key search.hits[0]}
-  <ul class={["catalog-results", { populated: search.hits.length > 0 }]} aria-busy={search.loading}>
-    {#each search.hits as hit (projectKey(hit))}
-      {@const status = actions.status(hit)}
-      <CatalogResult
-        {hit}
-        downloads={numberFormat.format(hit.downloads)}
-        onshow={() => showProject(hit)}
+<CatalogResults {search}>
+  {#snippet row(hit)}
+    {const status = $derived(actions.status(hit))}
+    {const label = $derived(labels[status ?? "available"])}
+    <CatalogResult
+      {hit}
+      downloads={numberFormat.format(hit.downloads)}
+      onshow={() => showProject(hit)}
+    >
+      <button
+        type="button"
+        class={["add", { done: status === "done" }]}
+        aria-label={`${label} · ${hit.title}`}
+        disabled={!canChange}
+        onclick={() => (status === "done" ? actions.askRemove(hit) : actions.requestInstall(hit))}
       >
-        <button
-          type="button"
-          class={["add", { done: status === "done" }]}
-          disabled={!actions.canChange}
-          onclick={() => (status === "done" ? actions.askRemove(hit) : actions.requestInstall(hit))}
-        >
-          {#if status === "busy"}
-            {t("instance.adding")}
-          {:else if status === "done"}
-            <span class="installed-label">{t("instance.added")}</span>
-            <span class="remove-label">{t("catalog.remove")}</span>
-          {:else if !actions.canChange &&
-            !actions.pending &&
-            !actions.snapshotError &&
-            (kind !== "dataPack" || world)}
-            {t("instance.loadingMore")}
-          {:else}
-            {t("instance.add")}
-          {/if}
-        </button>
-      </CatalogResult>
-    {/each}
-  </ul>
-{/key}
-
-<CatalogPagination {search} />
+        {#if status === "done"}
+          <span class="installed-label">{t("instance.added")}</span>
+          <span class="remove-label">{label}</span>
+        {:else}
+          {label}
+        {/if}
+      </button>
+    </CatalogResult>
+  {/snippet}
+</CatalogResults>
 
 {#if actions.removing}
-  {@const hit = actions.removing}
+  {const hit = $derived(actions.removing)}
   <ConfirmDialog
     bind:open={actions.confirmingRemove}
     title={t("catalog.removeTitle", { name: hit.title })}
-    message={t(`catalog.removeMessage.${kind}`)}
+    message={t("catalog.removeMessage", { file: hit.file.fileName })}
     confirmLabel={t("catalog.remove")}
-    onconfirm={() => actions.remove(hit)}
+    onconfirm={() => actions.remove()}
   />
 {/if}
 
@@ -267,6 +257,10 @@
     width: min(220px, calc(50% - 4px));
   }
 
+  .filter :global(.field) {
+    background: var(--panel-bg);
+  }
+
   .retry-categories {
     width: 100%;
     height: 36px;
@@ -287,24 +281,7 @@
     margin: 0;
   }
 
-  .center {
-    color: var(--text-muted);
-    padding: 32px 0;
-    text-align: center;
-  }
-
-  :global(:root[data-motion="on"]) .populated {
-    animation: results-in 210ms var(--ease);
-  }
-
-  @keyframes results-in {
-    from {
-      opacity: 0;
-      transform: translateY(4px);
-    }
-  }
-
-  .populated .add {
+  .add {
     width: 10em;
     padding-inline: 8px;
   }
@@ -313,9 +290,6 @@
     background: var(--field);
     color: var(--text);
     opacity: 1;
-    transition:
-      background 150ms var(--ease),
-      color 150ms var(--ease);
   }
 
   .add.done:is(:hover, :focus-visible):enabled {

@@ -14,18 +14,54 @@ vi.mock("#lib/errors.ts", () => ({ describeError: String }));
 vi.mock("#lib/i18n/index.svelte.ts", () => ({ t: (key: string) => key }));
 vi.mock("./accounts.svelte.ts", () => ({ activeAccount: () => undefined, loadAccounts: vi.fn() }));
 vi.mock("#lib/api.ts", () => ({
-  api: { savedSkins: vi.fn(), addSkin: vi.fn(), setSkinVariant: vi.fn(), removeSkin: vi.fn() },
+  api: {
+    savedSkins: vi.fn(),
+    skinImage: vi.fn(),
+    addSkin: vi.fn(),
+    setSkinVariant: vi.fn(),
+    removeSkin: vi.fn(),
+  },
 }));
 
-const skin = (id: string): SavedSkin => ({ id, name: id, image: id, variant: "classic" });
+const skin = (id: string): SavedSkin => ({ id, name: id, variant: "classic" });
 
 beforeEach(() => {
   vi.resetAllMocks();
   vi.stubGlobal("document", { createElement: vi.fn() });
   vi.mocked(api.savedSkins).mockResolvedValue([skin("one"), skin("two")]);
+  vi.mocked(api.skinImage).mockImplementation(async (id) => id);
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+test("loading the index reads no pictures and a missing PNG only affects its own tile", async () => {
+  const skins = new Skins();
+  await skins.load();
+  const [first, second] = skins.library;
+  if (!first || !second) throw new Error("Missing test entries");
+  expect(api.skinImage).not.toHaveBeenCalled();
+  vi.mocked(api.skinImage).mockRejectedValueOnce("missing");
+  await Promise.all([first.load(), first.load(), second.load()]);
+  expect(api.skinImage).toHaveBeenCalledTimes(2);
+  expect(first.image).toBeNull();
+  expect(second.image).toBe("two");
+  expect(skins.loadError).toBe("");
+  expect(skins.canWrite).toBe(true);
+});
+
+test("a delayed thumbnail read cannot replace a reimported skin", async () => {
+  const skins = new Skins();
+  await skins.load();
+  const deferred = Promise.withResolvers<string>();
+  vi.mocked(api.skinImage).mockReturnValueOnce(deferred.promise);
+  const reading = skins.library[0]?.load();
+  vi.mocked(open).mockResolvedValue("one.png");
+  vi.mocked(api.addSkin).mockResolvedValue(skin("one"));
+  await skins.add();
+  deferred.resolve("outdated");
+  await reading;
+  expect(skins.preview?.image).toBe("one");
 });
 
 test("a failed library read can be retried without enabling mutations", async () => {
@@ -70,17 +106,17 @@ test("a failed arm change rolls back the correct item and releases the controls"
   const saving = Promise.withResolvers<void>();
   vi.mocked(api.setSkinVariant).mockReturnValueOnce(saving.promise);
   const change = skins.setVariant("one", "slim");
-  expect(skins.library[0].variant).toBe("slim");
+  expect(skins.library[0]?.variant).toBe("slim");
   expect(skins.canWrite).toBe(false);
   await skins.remove("one");
   expect(api.removeSkin).not.toHaveBeenCalled();
   saving.reject("disk");
   await change;
-  expect(skins.library[0].variant).toBe("classic");
+  expect(skins.library[0]?.variant).toBe("classic");
   expect(skins.canWrite).toBe(true);
   expect(skins.actionError).toBe("disk");
   await skins.setVariant("one", "slim");
-  expect(skins.library[0].variant).toBe("slim");
+  expect(skins.library[0]?.variant).toBe("slim");
   expect(skins.actionError).toBe("");
 });
 

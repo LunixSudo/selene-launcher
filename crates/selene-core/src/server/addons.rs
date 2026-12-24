@@ -1,5 +1,7 @@
+mod commands;
 mod curseforge;
 mod inventory;
+pub use commands::{DeclaredCommand, declared_commands};
 pub use inventory::{Report, Update, inspect_addons, remove_addon};
 
 pub use curseforge::install_curseforge_addon;
@@ -16,7 +18,7 @@ use super::{Engine, Server, invalid};
 use crate::download::{self, Download};
 use crate::modrinth::{self, DependencyType, Target, Version};
 use crate::mods::RemoteFile;
-use crate::{Error, Result, http};
+use crate::{Error, Result};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
 pub struct Addon {
@@ -155,8 +157,7 @@ async fn resolve(
         if !project_key(&id) || chosen.len() >= 128 {
             return Err(invalid("invalidAddon"));
         }
-        let project: Project =
-            http::get_json(client, &format!("https://api.modrinth.com/v2/project/{id}")).await?;
+        let project: Project = modrinth::project_info(client, &id).await?;
         if project.server_side == "unsupported" {
             return Err(invalid("incompatibleAddon"));
         }
@@ -465,6 +466,7 @@ mod tests {
     use super::*;
     use crate::content::{Source, search_server_addons};
     use crate::curseforge::CurseForge;
+    use crate::http;
     use std::io::Write;
 
     fn server(engine: Engine) -> Server {
@@ -610,9 +612,10 @@ mod tests {
                     .to_ascii_lowercase()
                     .contains(&text.to_ascii_lowercase())
             }));
-            assert!(
-                matches!(install().await, Err(Error::Server(reason)) if reason == "alreadyInstalled")
-            );
+            assert!(matches!(
+                install().await,
+                Err(Error::Server("alreadyInstalled"))
+            ));
             assert_eq!(
                 files.len(),
                 addons(&server, temp.path()).await.unwrap().len()

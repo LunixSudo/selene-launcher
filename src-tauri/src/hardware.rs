@@ -65,27 +65,33 @@ fn read_summary() -> String {
     line
 }
 
-/// Free space and kind of the disk that holds `path`.
-pub fn disk(path: &Path) -> String {
-    let Ok(disks) = Disks::new_with_refreshed_list() else {
-        return "unknown disk".to_owned();
-    };
-    let Some(disk) = disks
+fn volume(path: &Path) -> Option<(DiskKind, u64, u64)> {
+    let disks = Disks::new_with_refreshed_list().ok()?;
+    let disk = disks
         .iter()
         .filter(|disk| path.starts_with(disk.mount_point()))
-        .max_by_key(|disk| disk.mount_point().as_os_str().len())
-    else {
+        .max_by_key(|disk| disk.mount_point().as_os_str().len())?;
+    Some((disk.kind(), disk.available_space(), disk.total_space()))
+}
+
+pub fn available_bytes(path: &Path) -> Option<u64> {
+    volume(path).map(|(_, free, _)| free)
+}
+
+/// Free space and kind of the disk that holds `path`.
+pub fn disk(path: &Path) -> String {
+    let Some((kind, free, total)) = volume(path) else {
         return "unknown disk".to_owned();
     };
-    let kind = match disk.kind() {
+    let kind = match kind {
         DiskKind::SSD => "SSD",
         DiskKind::HDD => "HDD",
         DiskKind::Unknown(_) => "disk",
     };
     format!(
         "{} MB free of {} MB on {kind}",
-        disk.available_space() / (1024 * 1024),
-        disk.total_space() / (1024 * 1024)
+        free / (1024 * 1024),
+        total / (1024 * 1024)
     )
 }
 

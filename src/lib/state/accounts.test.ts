@@ -7,6 +7,7 @@ vi.mock("#lib/api.ts", () => ({
   api: {
     accounts: vi.fn(),
     signIn: vi.fn(),
+    cancelSignIn: vi.fn(),
     signOut: vi.fn(),
     setActiveAccount: vi.fn(),
   },
@@ -23,6 +24,69 @@ const saved = { accounts: [first, second], active: first.id };
 beforeEach(() => {
   vi.resetModules();
   vi.resetAllMocks();
+});
+
+test("repeated cancellation sends one command and a cancelled sign-in stays quiet", async () => {
+  const { cancelSignIn, signIn, session } = await import("./accounts.svelte.ts");
+  const pending = Promise.withResolvers<never>();
+  const stopping = Promise.withResolvers<void>();
+  vi.mocked(api.signIn).mockReturnValueOnce(pending.promise);
+  vi.mocked(api.cancelSignIn).mockReturnValue(stopping.promise);
+  const result = signIn();
+  const first = cancelSignIn();
+  const second = cancelSignIn();
+  stopping.resolve();
+  pending.reject({ kind: "signInCancelled", message: "" });
+  await Promise.all([first, second]);
+  expect(await result).toBe(false);
+  expect(api.cancelSignIn).toHaveBeenCalledTimes(1);
+  expect(session.error).toBeNull();
+  expect(session.signingIn).toBe(false);
+});
+
+test("cancelling during account reload keeps the list in sync without starting a game", async () => {
+  const { activeAccount, cancelSignIn, signInToPlay } = await import("./accounts.svelte.ts");
+  const reload = Promise.withResolvers<AccountList>();
+  vi.mocked(api.signIn).mockResolvedValueOnce(first);
+  vi.mocked(api.accounts).mockReturnValueOnce(reload.promise);
+  vi.mocked(api.cancelSignIn).mockResolvedValueOnce();
+
+  const ready = signInToPlay({ kind: "notSignedIn", message: "" });
+  await vi.waitFor(() => expect(api.accounts).toHaveBeenCalledOnce());
+  await cancelSignIn();
+  reload.resolve(saved);
+
+  expect(await ready).toBe(false);
+  expect(activeAccount()).toEqual(first);
+  expect(prepareAll).not.toHaveBeenCalled();
+});
+
+test("a late player name request cannot reopen a cancelled sign-in", async () => {
+  const { cancelSignIn, signIn, session } = await import("./accounts.svelte.ts");
+  const pending = Promise.withResolvers<never>();
+  vi.mocked(api.signIn).mockReturnValueOnce(pending.promise);
+  vi.mocked(api.cancelSignIn).mockResolvedValueOnce();
+  const result = signIn();
+  await cancelSignIn();
+  pending.reject({ kind: "needsPlayerName", message: "" });
+  expect(await result).toBe(false);
+  expect(session.naming).toBeNull();
+  expect(session.error).toBeNull();
+});
+
+test("a failed cancel can be retried while the original sign-in is pending", async () => {
+  const { cancelSignIn, signIn, session } = await import("./accounts.svelte.ts");
+  const pending = Promise.withResolvers<never>();
+  vi.mocked(api.signIn).mockReturnValueOnce(pending.promise);
+  vi.mocked(api.cancelSignIn).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce();
+  const result = signIn();
+  await cancelSignIn();
+  expect(session.signingIn).toBe(true);
+  await cancelSignIn();
+  pending.reject({ kind: "signInCancelled", message: "" });
+  expect(await result).toBe(false);
+  expect(api.cancelSignIn).toHaveBeenCalledTimes(2);
+  expect(session.error).toBeNull();
 });
 
 test("a failed account read can be retried without opening Microsoft sign-in", async () => {

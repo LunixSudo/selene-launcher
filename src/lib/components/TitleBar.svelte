@@ -5,13 +5,45 @@
   import AccountMenu from "#lib/components/AccountMenu.svelte";
   import Downloads from "#lib/components/Downloads.svelte";
   import { t } from "#lib/i18n/index.svelte.ts";
+  import { UI_ICONS } from "#lib/icons.ts";
+  import { saveBeforeExit } from "#lib/state/exit.ts";
+  import { toast } from "#lib/state/toasts.svelte.ts";
   import { ui } from "#lib/state/ui.svelte.ts";
-  import { installUpdate, launcherUpdate } from "#lib/state/update.svelte.ts";
+  import { launcherUpdate, updateLabel } from "#lib/state/update.svelte.ts";
   import { tooltip } from "#lib/tooltip.ts";
   import { listenForClose, minimize } from "#lib/window-motion.ts";
 
   const appWindow = getCurrentWindow();
-  onMount(() => listenForClose(appWindow));
+  let maximized = $state(false);
+
+  async function canClose() {
+    const issue = await saveBeforeExit();
+    if (issue) toast({ kind: "error", ...issue });
+    return !issue;
+  }
+
+  onMount(() => {
+    const off = listenForClose(appWindow, canClose);
+    let timer: ReturnType<typeof setTimeout>;
+    let revision = 0;
+    async function readSize() {
+      const current = ++revision;
+      const value = await appWindow.isMaximized().catch(() => undefined);
+      if (value !== undefined && current === revision) maximized = value;
+    }
+    function onResize() {
+      clearTimeout(timer);
+      timer = setTimeout(readSize, 80);
+    }
+    void readSize();
+    window.addEventListener("resize", onResize);
+    return () => {
+      revision++;
+      clearTimeout(timer);
+      window.removeEventListener("resize", onResize);
+      off();
+    };
+  });
 </script>
 
 <header class="titlebar" data-tauri-drag-region>
@@ -21,24 +53,35 @@
   </a>
 
   <div class="controls">
-    <button type="button" class="search" onclick={() => (ui.paletteOpen = true)}>
+    <button
+      type="button"
+      class="commands"
+      aria-label={t("palette.title")}
+      {@attach tooltip(t("palette.title"))}
+      aria-haspopup="dialog"
+      aria-keyshortcuts="Control+K"
+      onclick={() => (ui.paletteOpen = true)}
+    >
       <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5 20 20" />
+        <path d={UI_ICONS.search} />
       </svg>
-      <span class="search-label">{t("palette.title")}</span>
+      <span>{t("palette.commands")}</span>
       <kbd>Ctrl K</kbd>
     </button>
     {#if launcherUpdate.available}
       <button
         type="button"
         class="update"
-        disabled={launcherUpdate.installing}
-        {@attach tooltip(launcherUpdate.error ?? launcherUpdate.available.notes)}
-        onclick={installUpdate}
+        disabled={launcherUpdate.installing || launcherUpdate.checking}
+        aria-label={updateLabel(launcherUpdate.available)}
+        {@attach tooltip(launcherUpdate.error ?? updateLabel(launcherUpdate.available))}
+        aria-haspopup="dialog"
+        onclick={() => (launcherUpdate.open = true)}
       >
-        {launcherUpdate.installing
-          ? t("update.installing")
-          : t("update.available", { version: launcherUpdate.available.version })}
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d={launcherUpdate.available.portable ? UI_ICONS.shortcut : UI_ICONS.backup} />
+        </svg>
+        <span>{launcherUpdate.available.version}</span>
       </button>
     {/if}
     <a class="settings" href="/friends#invitations" {@attach tooltip(t("social.invitations"))}>
@@ -57,21 +100,33 @@
         <circle cx="9" cy="17" r="2" />
       </svg>
     </a>
-    <button type="button" aria-label={t("window.minimize")} onclick={() => minimize(appWindow)}>
+    <button
+      type="button"
+      class="caption"
+      aria-label={t("window.minimize")}
+      onclick={() => minimize(appWindow)}
+    >
       <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 5h8" /></svg>
     </button>
     <button
       type="button"
-      aria-label={t("window.maximize")}
+      class="caption"
+      aria-label={t(maximized ? "window.restore" : "window.maximize")}
       onclick={() => appWindow.toggleMaximize()}
     >
-      <svg viewBox="0 0 10 10" aria-hidden="true">
-        <rect x="1.5" y="1.5" width="7" height="7" rx="1" />
-      </svg>
+      {#if maximized}
+        <svg class="restore" viewBox="0 0 24 24" aria-hidden="true">
+          <path d={UI_ICONS.copy} />
+        </svg>
+      {:else}
+        <svg viewBox="0 0 10 10" aria-hidden="true">
+          <rect x="1" y="1" width="8" height="8" rx="1" />
+        </svg>
+      {/if}
     </button>
     <button
       type="button"
-      class="close"
+      class="caption close"
       aria-label={t("window.close")}
       onclick={() => appWindow.close()}
     >
@@ -109,55 +164,58 @@
     font-weight: var(--display-weight);
   }
 
-  .controls > .search {
+  .commands,
+  .update {
     display: flex;
-    gap: 10px;
-    width: 250px;
+    align-items: center;
+    gap: 7px;
     height: 32px;
-    margin-right: 8px;
-    padding: 0 6px 0 12px;
+    margin-right: 6px;
+    padding: 0 7px 0 10px;
+    border: 0;
     border-radius: var(--radius-sm);
-    background: var(--surface);
-    box-shadow:
-      inset 0 1px 0 var(--edge-top),
-      inset 0 0 0 1px var(--border);
-    color: var(--text-muted);
-    font-size: 13.5px;
-    font-weight: 650;
-    backdrop-filter: var(--glass);
-  }
-
-  .controls > .search:hover {
-    background: var(--surface-hover);
+    background: transparent;
     color: var(--text-2);
+    font-size: 13px;
+    font-weight: 680;
+    white-space: nowrap;
   }
 
-  .search-label {
-    flex: 1;
-    text-align: left;
+  .commands:hover {
+    background: var(--surface-hover);
+    color: var(--text);
   }
 
   kbd {
-    padding: 2px 7px;
-    border-radius: 6px;
+    padding: 1px 5px;
+    border-radius: 5px;
     background: var(--field);
     box-shadow: 0 0 0 1px var(--border);
-    color: var(--text-2);
-    font-family: inherit;
-    font-size: 11.5px;
-    font-weight: 750;
+    font: inherit;
+    font-size: 11px;
   }
 
   .update {
-    width: auto;
-    height: 26px;
-    margin-right: 6px;
-    padding: 0 12px;
-    border-radius: 999px;
+    padding-right: 10px;
     background: var(--accent);
     color: var(--accent-text);
-    font-size: 12px;
-    font-weight: 600;
+    font-weight: 750;
+  }
+
+  .update:enabled:hover {
+    background: var(--accent-hover);
+  }
+
+  .update span {
+    max-width: 13ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  @media (max-width: 1000px) {
+    .commands:has(+ .update) kbd {
+      display: none;
+    }
   }
 
   .controls {
@@ -166,7 +224,7 @@
     height: 100%;
   }
 
-  .controls > button,
+  .caption,
   .settings {
     display: grid;
     place-items: center;
@@ -177,7 +235,7 @@
     transition: background 120ms var(--ease);
   }
 
-  .controls > button:hover {
+  .caption:hover {
     background: var(--surface-hover);
   }
 
@@ -207,7 +265,7 @@
     color: #ffffff;
   }
 
-  .controls svg {
+  .caption svg {
     width: 10px;
     height: 10px;
     fill: none;
@@ -215,20 +273,22 @@
     stroke-width: 1;
   }
 
-  .settings svg {
-    width: 16px;
-    height: 16px;
-    stroke-width: 1.6;
-    stroke-linecap: round;
+  .caption .restore {
+    width: 14px;
+    height: 14px;
+    stroke-width: 1.8;
   }
 
-  .controls > .search svg {
+  .settings svg,
+  .commands svg,
+  .update svg {
     flex: none;
     width: 16px;
     height: 16px;
     fill: none;
     stroke: currentColor;
-    stroke-width: 1.8;
+    stroke-width: 1.7;
     stroke-linecap: round;
+    stroke-linejoin: round;
   }
 </style>

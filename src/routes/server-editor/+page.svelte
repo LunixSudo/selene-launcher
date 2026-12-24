@@ -6,6 +6,7 @@
   import { serverText } from "#lib/i18n/local-servers.ts";
   import { engines } from "#lib/local-servers.ts";
   import { editorPage } from "#lib/state/server-editor-page.svelte.ts";
+  import { overflowTooltip } from "#lib/tooltip.ts";
   import { page } from "$app/state";
 
   const id = $derived(page.url.searchParams.get("server") ?? "");
@@ -19,7 +20,7 @@
   <title>{server ? `${server.name} · ` : ""}{t("workbench.editorTitle")} · Selene</title>
 </svelte:head>
 
-<section class={["studio", { detached }]}>
+<section class={["studio", "reveal", { detached }]}>
   <header>
     {#if !detached}
       <a
@@ -32,14 +33,16 @@
     {:else}
       <EditorIcon name="editor" size={18} />
     {/if}
-    <h1 title={server?.name}>{server?.name ?? t("workbench.editorTitle")}</h1>
+    <h1 {@attach overflowTooltip(server?.name ?? t("workbench.editorTitle"))}>
+      {server?.name ?? t("workbench.editorTitle")}
+    </h1>
     {#if server}
       <span>{engines[server.engine]} {server.version}</span>
       <span class="title">{t("workbench.editorTitle")}</span>
     {/if}
   </header>
   {#if editor.error}
-    <div class="feedback">
+    <div class="feedback reveal">
       <p role="alert">{editor.error}</p>
       <button type="button" class="pill-button" onclick={editor.reload}>
         {t("account.retry")}
@@ -47,10 +50,17 @@
     </div>
   {:else if server}
     {#key id}
-      <ServerWorkspace {id} {initialPath} {detached} expanded running={editor.running} />
+      <ServerWorkspace
+        {id}
+        version={server.version}
+        {initialPath}
+        {detached}
+        expanded
+        running={editor.running}
+      />
     {/key}
   {:else}
-    <p role="status" class="feedback">{serverText("loading")}</p>
+    <p role="status" class="feedback reveal">{serverText("loading")}</p>
   {/if}
 </section>
 

@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { tick } from "svelte";
   import MoonPhase from "#lib/components/MoonPhase.svelte";
   import PlayerHead from "#lib/components/PlayerHead.svelte";
   import PlayerNameDialog from "#lib/components/PlayerNameDialog.svelte";
   import SignInProblem from "#lib/components/SignInProblem.svelte";
+  import { openExternal } from "#lib/external-links.svelte.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
+  import { focusMenuItem, navigateMenu } from "#lib/menu.ts";
   import { preloadAccountViewer } from "#lib/navigation.ts";
   import { popup } from "#lib/popup.ts";
   import {
@@ -17,59 +19,72 @@
     switchAccount,
   } from "#lib/state/accounts.svelte.ts";
 
-  let open = $state(false);
+  let open = $state<"accounts" | "waiting" | null>(null);
   let root: HTMLDivElement;
 
   const active = $derived(activeAccount());
   const expired = $derived(Boolean(active && session.expired.includes(active.id)));
   const retry = $derived(session.loadFailed && !session.signingIn);
 
+  let button: HTMLButtonElement;
+  let menu = $state<HTMLDivElement>();
+  const hasMenu = $derived(
+    !retry &&
+      (session.signingIn ||
+        (session.accounts.length > 0 && (!expired || session.accounts.length > 1))),
+  );
+
   $effect(() => {
-    if (!open) {
+    if (!open) return;
+    if (!hasMenu || (open === "waiting" && !session.signingIn)) {
+      dismiss();
       return;
     }
-    const close = (event: PointerEvent) => {
-      if (!root.contains(event.target as Node)) {
-        open = false;
-      }
+    const closeOutside = (event: Event) => {
+      if (!(event.target instanceof Node) || !root.contains(event.target)) open = null;
     };
-    window.addEventListener("pointerdown", close);
-    return () => window.removeEventListener("pointerdown", close);
+    window.addEventListener("pointerdown", closeOutside);
+    window.addEventListener("focusin", closeOutside);
+    return () => {
+      window.removeEventListener("pointerdown", closeOutside);
+      window.removeEventListener("focusin", closeOutside);
+    };
   });
 
+  async function show(key: "Home" | "End" = "Home") {
+    open = session.signingIn ? "waiting" : "accounts";
+    await tick();
+    if (open && menu) focusMenuItem(menu, key);
+  }
+
+  function dismiss() {
+    open = null;
+    button.focus({ preventScroll: true });
+  }
+
   function toggle() {
-    if (retry) {
-      open = false;
-      void loadAccounts();
-      return;
-    }
-    // With nothing else to pick, the button does what it says.
-    const lone = session.accounts.length === 0 || (expired && session.accounts.length === 1);
-    if (lone && !session.signingIn && !open) {
-      void signIn();
-    } else {
-      open = !open;
-    }
+    if (open) dismiss();
+    else if (retry) void loadAccounts();
+    else if (hasMenu) void show();
+    else void signIn();
   }
 
   function onkeydown(event: KeyboardEvent) {
-    if (open && event.key === "Escape") {
-      open = false;
-    }
+    if (!hasMenu || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
+    event.preventDefault();
+    void show(event.key === "ArrowDown" ? "Home" : "End");
   }
 
-  async function choose(id: string) {
-    await switchAccount(id);
-    open = false;
+  function choose(id: string) {
+    dismiss();
+    void switchAccount(id);
   }
 
   function act(action: () => unknown) {
-    open = false;
+    dismiss();
     void action();
   }
 </script>
-
-<svelte:window {onkeydown} />
 
 {#snippet icon(path: string)}
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg>
@@ -78,11 +93,13 @@
 <div class="account" bind:this={root}>
   <button
     type="button"
+    bind:this={button}
+    {onkeydown}
     class={["pill", { expired: retry || (expired && !session.signingIn) }]}
     disabled={session.changing || (session.loading && !session.signingIn)}
     title={retry ? t("account.loadFailed") : undefined}
-    aria-haspopup={retry ? undefined : "menu"}
-    aria-expanded={retry ? undefined : open}
+    aria-haspopup={hasMenu ? "menu" : undefined}
+    aria-expanded={hasMenu ? !!open : undefined}
     onclick={toggle}
   >
     {#if session.signingIn}
@@ -104,11 +121,19 @@
     {/if}
   </button>
 
-  {#if open && !retry}
-    <div class="menu" transition:popup role="menu" aria-label={t("account.menu")}>
+  {#if open && hasMenu}
+    <div
+      class="menu"
+      bind:this={menu}
+      transition:popup
+      role="menu"
+      aria-label={t("account.menu")}
+      tabindex="-1"
+      onkeydown={(event) => navigateMenu(event, dismiss)}
+    >
       {#each session.accounts as account (account.id)}
-        {@const current = account.id === session.active}
-        {@const lapsed = session.expired.includes(account.id)}
+        {const current = $derived(account.id === session.active)}
+        {const lapsed = $derived(session.expired.includes(account.id))}
         <div class="who">
           <button
             type="button"
@@ -134,7 +159,12 @@
             {/if}
           </button>
           {#if lapsed && !session.signingIn}
-            <button type="button" class="pill-button again" onclick={() => act(signIn)}>
+            <button
+              type="button"
+              role="menuitem"
+              class="pill-button again"
+              onclick={() => act(signIn)}
+            >
               {t("account.signInAgain")}
             </button>
           {/if}
@@ -142,10 +172,12 @@
       {/each}
 
       {#if session.signingIn}
-        <div class="waiting">
+        <div class="waiting reveal">
           <span class="moon"><MoonPhase percent={50} /></span>
           <span>{t("account.waiting")}</span>
-          <button type="button" class="cancel" onclick={cancelSignIn}>{t("account.cancel")}</button>
+          <button type="button" role="menuitem" class="cancel" onclick={() => act(cancelSignIn)}>
+            {t("account.cancel")}
+          </button>
         </div>
       {/if}
 
@@ -177,7 +209,7 @@
           href="/skins"
           onpointerenter={preloadAccountViewer}
           onfocus={preloadAccountViewer}
-          onclick={() => (open = false)}
+          onclick={() => (open = null)}
         >
           {@render icon("M9 3.5 4 6l2 4 2-1v11h8V9l2 1 2-4-5-2.5a3 3 0 0 1-6 0z")}
           {t("account.skin")}
@@ -187,7 +219,7 @@
         type="button"
         role="menuitem"
         class="item"
-        onclick={() => act(() => openUrl("https://account.microsoft.com/"))}
+        onclick={() => act(() => openExternal("https://account.microsoft.com/"))}
       >
         {@render icon("M14 5h5v5M19 5l-8 8M17 13.5V19H5V7h5.5")}
         {t("account.microsoft")}
@@ -218,6 +250,14 @@
 </div>
 
 <style>
+  :global(:root[data-motion="on"]) .pill > span {
+    transition: opacity 170ms ease-out;
+
+    @starting-style {
+      opacity: 0;
+    }
+  }
+
   .account {
     position: relative;
     display: flex;
@@ -308,6 +348,9 @@
     right: 0;
     z-index: 31;
     width: 340px;
+    max-height: calc(100dvh - var(--titlebar-height) - 16px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     border-radius: var(--radius-lg);
     background: var(--surface-strong);
     box-shadow:
@@ -319,6 +362,7 @@
 
   .menu {
     display: grid;
+    grid-auto-rows: max-content;
     gap: 2px;
     padding: 8px;
   }
@@ -355,6 +399,7 @@
       color 140ms var(--ease);
   }
 
+  .pick:focus-visible,
   .pick:hover {
     background: var(--field);
   }
@@ -454,6 +499,7 @@
     opacity: 0.5;
   }
 
+  .item:focus-visible,
   .item:hover:enabled,
   a.item:hover {
     background: var(--field);

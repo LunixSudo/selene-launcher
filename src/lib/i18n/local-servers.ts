@@ -1,7 +1,19 @@
-import { type Locale, locale } from "#lib/i18n/index.svelte.ts";
+import { isCommandError } from "#lib/api.ts";
+import { describeError } from "#lib/errors.ts";
+import { type Locale, locale, t } from "#lib/i18n/index.svelte.ts";
+import { ru } from "./ru";
 
 const messages = {
   en: {
+    importTitle: "Import server",
+    importStage: "Copying server files…",
+    archiveFormat: "Choose a Selene ZIP or a server folder zipped with server.properties.",
+    archiveTrust:
+      "Only import trusted archives. Mods and plugins can run code when the new server starts.",
+    matchVersion: "Choose the original server software and Minecraft version.",
+    chooseVersion: "Select a version",
+    singleArchive: "Drop one server ZIP at a time.",
+    dropFiles: "Drop a server ZIP or a modpack here",
     pluginCatalog: "Plugin catalog",
     modCatalog: "Mod catalog",
     findPlugin: "Find plugins",
@@ -15,10 +27,13 @@ const messages = {
     findInstalled: "Search installed add-ons",
     checkFailed: "Could not check for updates",
     changeEngine: "Change software and version",
+    versionUnavailable: "This version is no longer available. Choose another version.",
     engineHint:
       "Selene keeps the world and saves a full backup before switching. Downgrades require a backup.",
     keepAddons:
       "Reinstall compatible add-ons before starting. The old JARs stay in the backup. Modded blocks may be lost without their mods.",
+    installerStage: "Downloading the installer…",
+    librariesStage: "Downloading libraries…",
     loaderStage: "Installing the loader…",
     worldPanel: "World & backups",
     worldHint:
@@ -26,7 +41,7 @@ const messages = {
     restoreCopy: "Restore server",
     restoreAsk:
       "Replace the world, server software, add-ons and settings? Selene will first back up the current server.",
-    noCopies: "Backups will appear after a reset, import or software change.",
+    noCopies: "Backups are also created automatically before a reset, import or software change.",
     copyAddress: "Copy address",
     removeHint: "Only the JAR moves to backups. Configuration files stay on the server.",
     vanillaHint: "Browse add-ons now. To install, change the software on this server.",
@@ -51,6 +66,16 @@ const messages = {
     console: "Console",
     consoleIdle: "Server messages will appear here after startup.",
     command: "Server command",
+    paperSuggest: "Paper suggestions",
+    paperNotice:
+      "Click Paper or press Ctrl+Shift+Space to send the text before the cursor to your local server. Its plugins can read this text. The command won’t run. Tab stays local. This choice lasts until the server restarts.",
+    paperAsk: "Ask Paper",
+    paperLoading: "Asking Paper…",
+    paperEmpty: "No matches from Paper",
+    paperFailed: "Paper didn’t respond",
+    paperLimit: "The prefix exceeds 4 KB",
+    commandsFailed: "Command suggestions could not load. Press Ctrl+Space to retry.",
+    commandsPartial: "Some command suggestions are missing. Press Ctrl+Space to retry.",
     addons: "Plugins and mods",
     project: "Modrinth project ID or slug",
     enabled: "Enabled",
@@ -70,6 +95,15 @@ const messages = {
     loading: "Loading…",
   },
   ru: {
+    importTitle: "Импорт сервера",
+    importStage: "Копирование файлов сервера…",
+    archiveFormat: "Выберите ZIP из Selene или архив папки сервера с файлом server.properties.",
+    archiveTrust:
+      "Используйте только проверенные архивы. Моды и плагины могут выполнять код при запуске нового сервера.",
+    matchVersion: "Укажите ядро и версию Minecraft исходного сервера.",
+    chooseVersion: "Выберите версию",
+    singleArchive: "Переносите серверы по одному ZIP-архиву.",
+    dropFiles: "Перетащите сюда ZIP сервера или сборку",
     pluginCatalog: "Каталог плагинов",
     modCatalog: "Каталог модов",
     findPlugin: "Найти плагин",
@@ -83,10 +117,13 @@ const messages = {
     findInstalled: "Поиск по установленным",
     checkFailed: "Не удалось проверить обновления",
     changeEngine: "Сменить ядро и версию",
+    versionUnavailable: "Эта версия больше недоступна. Выберите другую.",
     engineHint:
       "Мир сохранится. Перед сменой Selene сделает полную копию. Вернуться на более раннюю версию можно из копии.",
     keepAddons:
       "До запуска установи совместимые дополнения. Старые JAR останутся в копии. Без модов их блоки могут исчезнуть из мира.",
+    installerStage: "Скачивание установщика…",
+    librariesStage: "Скачивание библиотек…",
     loaderStage: "Установка загрузчика…",
     worldPanel: "Мир и копии",
     worldHint:
@@ -94,7 +131,7 @@ const messages = {
     restoreCopy: "Вернуть сервер из копии",
     restoreAsk:
       "Заменить мир, ядро, дополнения и настройки файлами из этой копии? Текущее состояние сервера сохранится отдельно.",
-    noCopies: "Здесь появятся копии после сброса, импорта или смены ядра.",
+    noCopies: "Перед сбросом, импортом или сменой ядра Selene создаёт копию автоматически.",
     copyAddress: "Скопировать адрес",
     removeHint:
       "Только этот JAR переместится в резервные копии. Настройки дополнения останутся на сервере.",
@@ -120,6 +157,16 @@ const messages = {
     console: "Консоль",
     consoleIdle: "Сообщения появятся здесь после запуска сервера.",
     command: "Команда сервера",
+    paperSuggest: "Подсказки от Paper",
+    paperNotice:
+      "По кнопке Paper или по Ctrl+Shift+Пробел текст до курсора получит локальный сервер. Его смогут прочитать установленные плагины. Команда не выполнится. Tab работает в лаунчере. Выбор действует до перезапуска сервера.",
+    paperAsk: "Запросить подсказки",
+    paperLoading: "Ждём ответ Paper…",
+    paperEmpty: "У Paper нет подсказок",
+    paperFailed: "Paper не ответил",
+    paperLimit: "До курсора больше 4 КБ",
+    commandsFailed: "Подсказки команд не загрузились. Нажми Ctrl+Пробел, чтобы повторить.",
+    commandsPartial: "Часть подсказок не загрузилась. Нажми Ctrl+Пробел, чтобы повторить.",
     addons: "Плагины и моды",
     project: "ID или короткое имя проекта на Modrinth",
     enabled: "Включено",
@@ -139,6 +186,16 @@ const messages = {
     loading: "Загрузка…",
   },
   de: {
+    importTitle: "Server importieren",
+    importStage: "Serverdateien werden kopiert…",
+    archiveFormat:
+      "Wähle eine ZIP aus Selene oder einen gezippten Serverordner mit server.properties.",
+    archiveTrust:
+      "Importiere nur vertrauenswürdige Archive. Mods und Plugins können beim Start des neuen Servers Code ausführen.",
+    matchVersion: "Wähle die Serversoftware und Minecraft-Version des ursprünglichen Servers.",
+    chooseVersion: "Version auswählen",
+    singleArchive: "Importiere jeweils nur eine Server-ZIP.",
+    dropFiles: "Server-ZIP oder Modpack hier ablegen",
     pluginCatalog: "Plugin-Katalog",
     modCatalog: "Mod-Katalog",
     findPlugin: "Plugins suchen",
@@ -152,10 +209,13 @@ const messages = {
     findInstalled: "Installierte durchsuchen",
     checkFailed: "Suche nach Updates fehlgeschlagen",
     changeEngine: "Software und Version ändern",
+    versionUnavailable: "Diese Version ist nicht mehr verfügbar. Wähle eine andere Version aus.",
     engineHint:
       "Die Welt bleibt erhalten. Selene sichert den Server vorher. Ältere Versionen lassen sich per Sicherung wiederherstellen.",
     keepAddons:
       "Passende Erweiterungen vor dem Start neu installieren. Alte JARs bleiben in der Sicherung. Ohne Mods können Blöcke verloren gehen.",
+    installerStage: "Installer wird heruntergeladen…",
+    librariesStage: "Bibliotheken werden heruntergeladen…",
     loaderStage: "Loader wird installiert…",
     worldPanel: "Welt und Sicherungen",
     worldHint:
@@ -163,7 +223,8 @@ const messages = {
     restoreCopy: "Server wiederherstellen",
     restoreAsk:
       "Welt, Software, Erweiterungen und Einstellungen ersetzen? Der aktuelle Server wird vorher gesichert.",
-    noCopies: "Nach dem Zurücksetzen, Import oder Softwarewechsel erscheinen hier Sicherungen.",
+    noCopies:
+      "Vor dem Zurücksetzen, einem Import oder einem Softwarewechsel erstellt Selene automatisch eine Sicherung.",
     copyAddress: "Adresse kopieren",
     removeHint: "Nur die JAR-Datei wird gesichert. Die Konfiguration bleibt auf dem Server.",
     vanillaHint: "Durchsuche den Katalog. Zum Installieren wechsle die Serversoftware.",
@@ -188,6 +249,17 @@ const messages = {
     console: "Konsole",
     consoleIdle: "Nach dem Start erscheinen hier die Servermeldungen.",
     command: "Serverbefehl",
+    paperSuggest: "Vorschläge von Paper",
+    paperNotice:
+      "Mit Paper oder Strg+Umschalt+Leertaste sendest du den Text vor dem Cursor an deinen lokalen Server. Seine Plugins können ihn lesen. Der Befehl wird nicht ausgeführt. Tab bleibt lokal. Die Auswahl gilt bis zum Serverneustart.",
+    paperAsk: "Paper fragen",
+    paperLoading: "Warte auf Paper…",
+    paperEmpty: "Keine Vorschläge von Paper",
+    paperFailed: "Paper antwortet nicht",
+    paperLimit: "Mehr als 4 KB vor dem Cursor",
+    commandsFailed:
+      "Befehlsvorschläge konnten nicht geladen werden. Strg+Leertaste zum erneuten Laden drücken.",
+    commandsPartial: "Einige Vorschläge fehlen. Drücke Strg+Leertaste, um es erneut zu versuchen.",
     addons: "Plugins und Mods",
     project: "Projekt-ID oder Kurzname auf Modrinth",
     enabled: "Aktiviert",
@@ -207,6 +279,15 @@ const messages = {
     loading: "Lädt…",
   },
   uk: {
+    importTitle: "Імпорт сервера",
+    importStage: "Копіювання файлів сервера…",
+    archiveFormat: "Виберіть ZIP із Selene або архів папки сервера з файлом server.properties.",
+    archiveTrust:
+      "Використовуйте лише перевірені архіви. Моди й плагіни можуть виконувати код під час запуску нового сервера.",
+    matchVersion: "Укажіть ядро й версію Minecraft вихідного сервера.",
+    chooseVersion: "Виберіть версію",
+    singleArchive: "Переносьте сервери по одному ZIP-архіву.",
+    dropFiles: "Перетягніть сюди ZIP сервера або збірку",
     pluginCatalog: "Каталог плагінів",
     modCatalog: "Каталог модів",
     findPlugin: "Знайти плагін",
@@ -220,10 +301,13 @@ const messages = {
     findInstalled: "Пошук серед встановлених",
     checkFailed: "Не вдалося перевірити оновлення",
     changeEngine: "Змінити ядро й версію",
+    versionUnavailable: "Ця версія більше недоступна. Виберіть іншу.",
     engineHint:
       "Світ збережеться. Selene створить повну копію. Попередню версію можна відновити з копії.",
     keepAddons:
       "До запуску встанови сумісні доповнення. Старі JAR залишаться в копії. Без модів їхні блоки можуть зникнути.",
+    installerStage: "Завантаження інсталятора…",
+    librariesStage: "Завантаження бібліотек…",
     loaderStage: "Встановлення завантажувача…",
     worldPanel: "Світ і копії",
     worldHint:
@@ -231,7 +315,7 @@ const messages = {
     restoreCopy: "Відновити сервер",
     restoreAsk:
       "Замінити світ, ядро, доповнення та налаштування? Поточний сервер буде збережено окремо.",
-    noCopies: "Копії з’являться після скидання, імпорту або зміни ядра.",
+    noCopies: "Перед скиданням, імпортом або зміною ядра Selene створює копію автоматично.",
     copyAddress: "Скопіювати адресу",
     removeHint: "Лише цей JAR буде перенесено в копії. Налаштування залишаться на сервері.",
     vanillaHint: "Каталог можна переглядати. Для встановлення зміни ядро сервера.",
@@ -256,6 +340,16 @@ const messages = {
     console: "Консоль",
     consoleIdle: "Після запуску тут з’являться повідомлення сервера.",
     command: "Команда сервера",
+    paperSuggest: "Підказки від Paper",
+    paperNotice:
+      "Кнопка Paper або Ctrl+Shift+Пробіл надішле текст до курсора локальному серверу. Його зможуть прочитати встановлені плагіни. Команда не виконається. Tab працює в лаунчері. Вибір діє до перезапуску сервера.",
+    paperAsk: "Запитати підказки",
+    paperLoading: "Чекаємо на Paper…",
+    paperEmpty: "У Paper немає підказок",
+    paperFailed: "Paper не відповів",
+    paperLimit: "До курсора понад 4 КБ",
+    commandsFailed: "Не вдалося завантажити підказки команд. Натисни Ctrl+Пробіл, щоб повторити.",
+    commandsPartial: "Частина підказок не завантажилася. Натисни Ctrl+Пробіл, щоб повторити.",
     addons: "Плагіни та моди",
     project: "ID або коротка назва проєкту на Modrinth",
     enabled: "Увімкнено",
@@ -275,6 +369,15 @@ const messages = {
     loading: "Завантаження…",
   },
   es: {
+    importTitle: "Importar servidor",
+    importStage: "Copiando archivos del servidor…",
+    archiveFormat: "Elige un ZIP de Selene o una carpeta de servidor en ZIP con server.properties.",
+    archiveTrust:
+      "Importa solo archivos de confianza. Los mods y plugins pueden ejecutar código al iniciar el nuevo servidor.",
+    matchVersion: "Elige el software y la versión de Minecraft del servidor original.",
+    chooseVersion: "Elige una versión",
+    singleArchive: "Importa un solo ZIP de servidor a la vez.",
+    dropFiles: "Suelta aquí el ZIP del servidor o un modpack",
     pluginCatalog: "Catálogo de plugins",
     modCatalog: "Catálogo de mods",
     findPlugin: "Buscar plugins",
@@ -288,10 +391,13 @@ const messages = {
     findInstalled: "Buscar instalados",
     checkFailed: "No se pudieron comprobar las actualizaciones",
     changeEngine: "Cambiar software y versión",
+    versionUnavailable: "Esta versión ya no está disponible. Elige otra.",
     engineHint:
       "Se conserva el mundo y se crea una copia completa. Para volver a una versión anterior, restaura una copia.",
     keepAddons:
       "Instala complementos compatibles antes de iniciar. Los JAR se guardarán en la copia. Sin los mods se pueden perder sus bloques.",
+    installerStage: "Descargando el instalador…",
+    librariesStage: "Descargando bibliotecas…",
     loaderStage: "Instalando el cargador…",
     worldPanel: "Mundo y copias",
     worldHint:
@@ -299,7 +405,8 @@ const messages = {
     restoreCopy: "Restaurar servidor",
     restoreAsk:
       "¿Reemplazar el mundo, el software, los complementos y los ajustes? Se guardará una copia del servidor actual.",
-    noCopies: "Aquí aparecerán las copias tras restablecer, importar o cambiar de software.",
+    noCopies:
+      "Selene crea una copia automática antes de restablecer, importar o cambiar de software.",
     copyAddress: "Copiar dirección",
     removeHint: "Solo se moverá el JAR a las copias. Se conservarán los ajustes.",
     vanillaHint: "Explora el catálogo. Para instalar cambia el software de este servidor.",
@@ -324,6 +431,17 @@ const messages = {
     console: "Consola",
     consoleIdle: "Los mensajes aparecerán aquí al iniciar el servidor.",
     command: "Comando del servidor",
+    paperSuggest: "Sugerencias de Paper",
+    paperNotice:
+      "Pulsa Paper o Ctrl+Mayús+Espacio para enviar el texto anterior al cursor a tu servidor local. Sus plugins pueden leerlo. El comando no se ejecutará. Tab funciona en el lanzador. Esta elección dura hasta que reinicies el servidor.",
+    paperAsk: "Consultar a Paper",
+    paperLoading: "Consultando a Paper…",
+    paperEmpty: "Paper no tiene sugerencias",
+    paperFailed: "Paper no respondió",
+    paperLimit: "Hay más de 4 KB antes del cursor",
+    commandsFailed:
+      "No se cargaron las sugerencias de comandos. Pulsa Ctrl+Espacio para reintentar.",
+    commandsPartial: "Faltan algunas sugerencias. Pulsa Ctrl+Espacio para volver a intentarlo.",
     addons: "Plugins y mods",
     project: "ID o nombre corto del proyecto en Modrinth",
     enabled: "Activado",
@@ -343,6 +461,16 @@ const messages = {
     loading: "Cargando…",
   },
   "pt-BR": {
+    importTitle: "Importar servidor",
+    importStage: "Copiando arquivos do servidor…",
+    archiveFormat:
+      "Escolha um ZIP do Selene ou uma pasta de servidor compactada em ZIP com server.properties.",
+    archiveTrust:
+      "Importe apenas arquivos confiáveis. Mods e plugins podem executar código ao iniciar o novo servidor.",
+    matchVersion: "Escolha o software e a versão do Minecraft do servidor original.",
+    chooseVersion: "Escolha uma versão",
+    singleArchive: "Importe um ZIP de servidor por vez.",
+    dropFiles: "Solte aqui o ZIP de um servidor ou um modpack",
     pluginCatalog: "Catálogo de plugins",
     modCatalog: "Catálogo de mods",
     findPlugin: "Buscar plugins",
@@ -356,10 +484,13 @@ const messages = {
     findInstalled: "Buscar instalados",
     checkFailed: "Falha ao verificar atualizações",
     changeEngine: "Alterar software e versão",
+    versionUnavailable: "Esta versão não está mais disponível. Escolha outra.",
     engineHint:
       "O mundo será mantido e uma cópia completa será criada. Restaure uma cópia para voltar a uma versão anterior.",
     keepAddons:
       "Instale complementos compatíveis antes de iniciar. Os JARs ficarão na cópia. Sem os mods, os blocos podem sumir.",
+    installerStage: "Baixando o instalador…",
+    librariesStage: "Baixando bibliotecas…",
     loaderStage: "Instalando o carregador…",
     worldPanel: "Mundo e backups",
     worldHint:
@@ -367,7 +498,8 @@ const messages = {
     restoreCopy: "Restaurar servidor",
     restoreAsk:
       "Substituir o mundo, o software, os complementos e ajustes? O servidor atual será salvo em outra cópia.",
-    noCopies: "As cópias aparecerão após redefinir, importar ou alterar o software.",
+    noCopies:
+      "O Selene cria um backup automático antes de redefinir, importar ou trocar o software.",
     copyAddress: "Copiar endereço",
     removeHint: "Apenas o JAR será movido para os backups. As configurações serão mantidas.",
     vanillaHint: "Explore o catálogo. Para instalar, altere o software deste servidor.",
@@ -392,6 +524,18 @@ const messages = {
     console: "Console",
     consoleIdle: "As mensagens aparecerão aqui quando o servidor iniciar.",
     command: "Comando do servidor",
+    paperSuggest: "Sugestões do Paper",
+    paperNotice:
+      "Clique em Paper ou pressione Ctrl+Shift+Espaço para enviar o texto antes do cursor ao servidor local. Os plugins podem ler o texto. O comando não será executado. Tab funciona no launcher. A escolha vale até reiniciar o servidor.",
+    paperAsk: "Consultar o Paper",
+    paperLoading: "Consultando o Paper…",
+    paperEmpty: "O Paper não tem sugestões",
+    paperFailed: "O Paper não respondeu",
+    paperLimit: "Há mais de 4 KB antes do cursor",
+    commandsFailed:
+      "Não foi possível carregar as sugestões de comandos. Pressione Ctrl+Espaço para tentar de novo.",
+    commandsPartial:
+      "Algumas sugestões não foram carregadas. Pressione Ctrl+Espaço para tentar de novo.",
     addons: "Plugins e mods",
     project: "ID ou nome curto do projeto no Modrinth",
     enabled: "Ativado",
@@ -411,6 +555,16 @@ const messages = {
     loading: "Carregando…",
   },
   pl: {
+    importTitle: "Importuj serwer",
+    importStage: "Kopiowanie plików serwera…",
+    archiveFormat:
+      "Wybierz ZIP z Selene lub archiwum ZIP folderu serwera z plikiem server.properties.",
+    archiveTrust:
+      "Importuj tylko zaufane archiwa. Mody i wtyczki mogą wykonywać kod przy starcie nowego serwera.",
+    matchVersion: "Wybierz oprogramowanie i wersję Minecraft z oryginalnego serwera.",
+    chooseVersion: "Wybierz wersję",
+    singleArchive: "Importuj po jednym archiwum ZIP serwera.",
+    dropFiles: "Upuść tu ZIP serwera lub paczkę modów",
     pluginCatalog: "Katalog wtyczek",
     modCatalog: "Katalog modów",
     findPlugin: "Szukaj wtyczek",
@@ -424,17 +578,20 @@ const messages = {
     findInstalled: "Wyszukaj w zainstalowanych",
     checkFailed: "Nie udało się sprawdzić aktualizacji",
     changeEngine: "Zmień silnik i wersję",
+    versionUnavailable: "Ta wersja nie jest już dostępna. Wybierz inną.",
     engineHint:
       "Świat zostanie zachowany. Selene wykona pełną kopię. Starszą wersję można przywrócić z kopii.",
     keepAddons:
       "Zainstaluj zgodne dodatki przed startem. Stare pliki JAR zostaną w kopii. Bez modów ich bloki mogą zniknąć.",
+    installerStage: "Pobieranie instalatora…",
+    librariesStage: "Pobieranie bibliotek…",
     loaderStage: "Instalowanie programu ładującego…",
     worldPanel: "Świat i kopie",
     worldHint: "Reset odtworzy świat, Nether i End. Ustawienia i dodatki zostaną zachowane.",
     restoreCopy: "Przywróć serwer",
     restoreAsk:
       "Zastąpić świat, silnik, dodatki i ustawienia? Bieżący serwer zostanie zapisany osobno.",
-    noCopies: "Kopie pojawią się po resecie, imporcie lub zmianie silnika.",
+    noCopies: "Przed resetem, importem lub zmianą silnika Selene automatycznie tworzy kopię.",
     copyAddress: "Kopiuj adres",
     removeHint: "Tylko plik JAR trafi do kopii. Konfiguracja pozostanie na serwerze.",
     vanillaHint: "Przeglądaj katalog. Aby instalować, zmień silnik tego serwera.",
@@ -459,6 +616,17 @@ const messages = {
     console: "Konsola",
     consoleIdle: "Po uruchomieniu serwera pojawią się tu jego komunikaty.",
     command: "Polecenie serwera",
+    paperSuggest: "Podpowiedzi Paper",
+    paperNotice:
+      "Przycisk Paper lub Ctrl+Shift+Spacja wysyła tekst przed kursorem do lokalnego serwera. Jego wtyczki mogą go przeczytać. Polecenie nie zostanie wykonane. Tab działa lokalnie. Wybór obowiązuje do ponownego uruchomienia serwera.",
+    paperAsk: "Zapytaj Paper",
+    paperLoading: "Czekam na Paper…",
+    paperEmpty: "Paper nie ma podpowiedzi",
+    paperFailed: "Paper nie odpowiada",
+    paperLimit: "Ponad 4 KB przed kursorem",
+    commandsFailed:
+      "Nie udało się wczytać podpowiedzi poleceń. Naciśnij Ctrl+Spacja, aby ponowić próbę.",
+    commandsPartial: "Brakuje części podpowiedzi. Naciśnij Ctrl+Spację, aby spróbować ponownie.",
     addons: "Wtyczki i mody",
     project: "Identyfikator lub krótka nazwa projektu w Modrinth",
     enabled: "Włączone",
@@ -478,6 +646,16 @@ const messages = {
     loading: "Wczytywanie…",
   },
   tr: {
+    importTitle: "Sunucuyu içe aktar",
+    importStage: "Sunucu dosyaları kopyalanıyor…",
+    archiveFormat:
+      "Selene’den bir ZIP veya server.properties içeren sıkıştırılmış sunucu klasörü seçin.",
+    archiveTrust:
+      "Yalnızca güvendiğiniz arşivleri içe aktarın. Modlar ve eklentiler yeni sunucu başlatıldığında kod çalıştırabilir.",
+    matchVersion: "Kaynak sunucunun yazılımını ve Minecraft sürümünü seçin.",
+    chooseVersion: "Sürüm seçin",
+    singleArchive: "Her seferinde tek bir sunucu ZIP dosyası bırakın.",
+    dropFiles: "Sunucu ZIP dosyasını veya mod paketini buraya bırakın",
     pluginCatalog: "Eklenti kataloğu",
     modCatalog: "Mod kataloğu",
     findPlugin: "Eklenti ara",
@@ -491,16 +669,20 @@ const messages = {
     findInstalled: "Yüklü eklentilerde ara",
     checkFailed: "Güncellemeler denetlenemedi",
     changeEngine: "Yazılımı ve sürümü değiştir",
+    versionUnavailable: "Bu sürüm artık kullanılamıyor. Başka bir sürüm seçin.",
     engineHint: "Dünya korunur ve tam yedek alınır. Eski bir sürüm için yedeği geri yükleyin.",
     keepAddons:
       "Başlatmadan önce uyumlu eklentileri yükleyin. Eski JAR dosyaları yedekte kalır. Modsuz bloklar kaybolabilir.",
+    installerStage: "Kurulum dosyası indiriliyor…",
+    librariesStage: "Kütüphaneler indiriliyor…",
     loaderStage: "Yükleyici kuruluyor…",
     worldPanel: "Dünya ve yedekler",
     worldHint: "Sıfırlama dünya, Nether ve End’i yeniler. Ayarlar ve eklentiler korunur.",
     restoreCopy: "Sunucuyu geri yükle",
     restoreAsk:
       "Dünya, yazılım, eklentiler ve ayarlar değiştirilsin mi? Mevcut sunucu ayrıca yedeklenecek.",
-    noCopies: "Sıfırlama, içe aktarma veya yazılım değişiminden sonra yedekler burada görünür.",
+    noCopies:
+      "Selene sıfırlama, içe aktarma veya yazılım değişikliğinden önce otomatik olarak yedek oluşturur.",
     copyAddress: "Adresi kopyala",
     removeHint: "Yalnızca JAR yedeklere taşınır. Ayarlar sunucuda kalır.",
     vanillaHint: "Kataloğa göz atın. Kurulum için sunucu yazılımını değiştirin.",
@@ -525,6 +707,16 @@ const messages = {
     console: "Konsol",
     consoleIdle: "Sunucu başlatıldığında iletileri burada görünür.",
     command: "Sunucu komutu",
+    paperSuggest: "Paper önerileri",
+    paperNotice:
+      "Paper düğmesi veya Ctrl+Shift+Boşluk ile imleçten önceki metni yerel sunucuya gönderirsin. Sunucudaki eklentiler bu metni okuyabilir. Komut çalıştırılmaz. Tab yerel olarak çalışır. Bu seçim sunucu yeniden başlatılana kadar geçerlidir.",
+    paperAsk: "Paper’a sor",
+    paperLoading: "Paper bekleniyor…",
+    paperEmpty: "Paper öneri sunmadı",
+    paperFailed: "Paper yanıt vermedi",
+    paperLimit: "İmleçten önce 4 KB sınırı aşıldı",
+    commandsFailed: "Komut önerileri yüklenemedi. Yeniden denemek için Ctrl+Boşluk tuşlarına bas.",
+    commandsPartial: "Bazı öneriler yüklenemedi. Tekrar denemek için Ctrl+Boşluk tuşlarına bas.",
     addons: "Eklentiler ve modlar",
     project: "Modrinth proje kimliği veya kısa adı",
     enabled: "Etkin",
@@ -544,6 +736,14 @@ const messages = {
     loading: "Yükleniyor…",
   },
   "zh-CN": {
+    importTitle: "导入服务器",
+    importStage: "正在复制服务器文件…",
+    archiveFormat: "请选择 Selene 导出的 ZIP 或包含 server.properties 的服务器文件夹压缩包。",
+    archiveTrust: "请仅导入可信的压缩包。模组和插件可能在新服务器启动时执行代码。",
+    matchVersion: "请选择原服务器所用的服务端和 Minecraft 版本。",
+    chooseVersion: "选择版本",
+    singleArchive: "一次只能导入一个服务器 ZIP。",
+    dropFiles: "将服务器 ZIP 或整合包拖放到此处",
     pluginCatalog: "插件目录",
     modCatalog: "模组目录",
     findPlugin: "搜索插件",
@@ -556,14 +756,17 @@ const messages = {
     findInstalled: "搜索已安装的扩展",
     checkFailed: "无法检查更新",
     changeEngine: "更换服务端和版本",
+    versionUnavailable: "此版本已不可用。请选择其他版本。",
     engineHint: "世界将保留，切换前会创建完整备份。请从备份恢复旧版。",
     keepAddons: "启动前请重新安装兼容的扩展。旧 JAR 保留在备份中。缺少模组可能导致方块丢失。",
+    installerStage: "正在下载安装程序…",
+    librariesStage: "正在下载依赖库…",
     loaderStage: "正在安装加载器…",
     worldPanel: "世界与备份",
     worldHint: "重置会重新生成世界、下界和末地。服务器设置和扩展将保留。",
     restoreCopy: "恢复服务器",
     restoreAsk: "要替换世界、服务端、扩展和设置吗？将先备份当前服务器。",
-    noCopies: "重置、导入或更换服务端后的备份会显示在此处。",
+    noCopies: "重置、导入或更换服务端之前，Selene 会自动创建备份。",
     copyAddress: "复制地址",
     removeHint: "只有 JAR 将移至备份，配置文件将保留在服务器上。",
     vanillaHint: "可浏览目录。请更换此服务器的软件以安装扩展。",
@@ -587,6 +790,16 @@ const messages = {
     console: "控制台",
     consoleIdle: "服务器启动后，日志将显示在这里。",
     command: "服务器命令",
+    paperSuggest: "Paper 补全建议",
+    paperNotice:
+      "点击 Paper 或按 Ctrl+Shift+空格键，会将光标前的文本发送到本地服务器。已安装的插件可以读取这些文本。命令不会执行。Tab 键仍在启动器内补全。此选择在服务器重启前有效。",
+    paperAsk: "请求建议",
+    paperLoading: "正在等待 Paper…",
+    paperEmpty: "Paper 没有建议",
+    paperFailed: "Paper 未响应",
+    paperLimit: "光标前的文本超过 4 KB",
+    commandsFailed: "无法加载命令提示。按 Ctrl+空格键重试。",
+    commandsPartial: "部分命令提示未能加载。按 Ctrl+空格键重试。",
     addons: "插件与模组",
     project: "Modrinth 项目 ID 或短名称",
     enabled: "已启用",
@@ -611,98 +824,37 @@ export function serverText(key: keyof typeof messages.en): string {
   return messages[locale()][key];
 }
 
-const errors: Record<string, readonly [string, string]> = {
-  curseforgeUnavailable: [
-    "CurseForge is unavailable in this build. Try Modrinth.",
-    "В этой сборке CurseForge недоступен. Попробуйте Modrinth.",
-  ],
-  manualDownload: [
-    "The author only allows downloads from the CurseForge website.",
-    "Автор разрешает скачивание только с сайта CurseForge.",
-  ],
-  noDowngrade: [
-    "Restore a backup to go back to an older Minecraft version.",
-    "Для возврата на прежнюю версию Minecraft восстанови резервную копию.",
-  ],
-  serverChanged: [
-    "The server changed. Reopen it and try again.",
-    "Сервер изменился. Открой его заново и повтори действие.",
-  ],
-  worldConflict: [
-    "Conflicting world folders. The original server is unchanged.",
-    "Обнаружены две папки одного измерения. Сервер оставлен без изменений.",
-  ],
-  staleAddon: [
-    "The add-on changed. Check for updates again.",
-    "Файл изменился. Проверь обновления ещё раз.",
-  ],
-  invalidAddon: [
-    "The downloaded add-on could not be verified.",
-    "Не удалось проверить файл дополнения.",
-  ],
-  editorOpen: [
-    "Close the editor window for this server first.",
-    "Сначала закройте окно редактора этого сервера.",
-  ],
-  notEnoughMemory: [
-    "The memory limit exceeds the RAM installed on this computer.",
-    "Лимит превышает объём оперативной памяти этого компьютера. Уменьшите его в настройках сервера.",
-  ],
-  invalidPackUrl: [
-    "Use a direct HTTP or HTTPS link to the resource pack.",
-    "Укажите прямую HTTP- или HTTPS-ссылку на ресурспак.",
-  ],
-  invalidPackHash: [
-    "SHA-1 must contain 40 hexadecimal digits.",
-    "SHA-1 должен содержать 40 шестнадцатеричных цифр.",
-  ],
-  invalidSettings: [
-    "Check the server name, port and memory limit.",
-    "Проверьте название, порт и лимит памяти.",
-  ],
-  portUnavailable: [
-    "This port is in use. Choose another port.",
-    "Порт занят. Выберите другой порт.",
-  ],
-  noStableBuild: [
-    "No stable build is available for this Minecraft version.",
-    "Для этой версии Minecraft нет стабильной сборки ядра.",
-  ],
-  incompatibleAddon: [
-    "No compatible server release for this project.",
-    "У проекта нет совместимого выпуска для этого сервера.",
-  ],
-  alreadyInstalled: ["This project is already installed.", "Проект уже установлен."],
-  addonDisabled: [
-    "A required project is disabled. Enable it first.",
-    "Одно из нужных дополнений выключено. Сначала включите его.",
-  ],
-  dependencyConflict: [
-    "Required and installed dependencies conflict.",
-    "Обязательные зависимости несовместимы с выбранными дополнениями.",
-  ],
-  busy: [
-    "Another server operation is in progress.",
-    "Дождитесь завершения другой операции с сервером.",
-  ],
-  stopFirst: [
-    "Stop the server before changing its files.",
-    "Перед изменением файлов остановите сервер.",
-  ],
-  consoleClosed: ["The server console is closed.", "Консоль сервера закрыта."],
-  noServerJar: [
-    "Mojang has no server file for this version.",
-    "Для этой версии у Mojang нет серверного файла.",
-  ],
-  eulaRequired: [
-    "Read and accept the Minecraft EULA to install a server.",
-    "Для установки прочитайте и примите лицензионное соглашение Minecraft.",
-  ],
-};
+function serverIssue(key: string): key is keyof typeof ru.serverErrors {
+  return Object.hasOwn(ru.serverErrors, key);
+}
 
-export function serverError(err: unknown, fallback?: (error: unknown) => string): string {
-  const message =
-    typeof err === "object" && err !== null && "message" in err ? String(err.message) : String(err);
-  const translated = errors[message.replace(/^local server: /, "")];
-  return translated?.[locale() === "ru" ? 1 : 0] ?? fallback?.(err) ?? message;
+export function serverError(error: unknown): string {
+  const code = isCommandError(error)
+    ? error.serverCode
+    : error instanceof Error
+      ? error.message
+      : error;
+
+  if (typeof code !== "string") return describeError(error);
+  if (serverIssue(code)) return t(`serverErrors.${code}`);
+
+  switch (code) {
+    case "stopFirst":
+      return t("workbench.stop");
+    case "editorOpen":
+      return t("errors.serverEditorOpen");
+    case "unknownVersion":
+    case "curseforgeUnavailable":
+    case "io":
+      return t(`errors.${code}`);
+    case "readOnly":
+    case "editConflict":
+    case "fileTooLarge":
+    case "invalidPath":
+    case "incompatibleArchive":
+    case "noWorlds":
+      return t(`workbench.${code}`);
+    default:
+      return describeError(error);
+  }
 }

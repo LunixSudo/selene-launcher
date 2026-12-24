@@ -14,7 +14,7 @@
     title: string;
     message: string;
     confirmLabel: string;
-    onconfirm: () => Promise<void>;
+    onconfirm: () => Promise<void> | Promise<string | undefined>;
   } = $props();
 
   let working = $state(false);
@@ -27,11 +27,13 @@
   });
 
   async function confirm() {
+    if (working) return;
     working = true;
     error = null;
     try {
-      await onconfirm();
-      open = false;
+      const problem = await onconfirm();
+      if (problem) error = problem;
+      else open = false;
     } catch (err) {
       error = describeError(err);
     } finally {
@@ -40,7 +42,7 @@
   }
 </script>
 
-<Dialog bind:open {title} onsubmit={confirm}>
+<Dialog bind:open {title} onsubmit={confirm} busy={working}>
   <p>{message}</p>
   {#if error}
     <p class="error" role="alert">{error}</p>
@@ -55,12 +57,13 @@
 <style>
   p {
     margin: 0;
+    overflow-wrap: anywhere;
     color: var(--text-muted);
     font-size: 13px;
     line-height: 1.5;
   }
 
   .error {
-    color: var(--danger);
+    color: var(--danger-text);
   }
 </style>

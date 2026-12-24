@@ -1,16 +1,22 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { innerHeight, innerWidth } from "svelte/reactivity/window";
   import BackLink from "#lib/components/BackLink.svelte";
+  import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
   import PlayerHead from "#lib/components/PlayerHead.svelte";
+  import QuickFilter from "#lib/components/QuickFilter.svelte";
   import Segmented from "#lib/components/Segmented.svelte";
   import SkinViewer from "#lib/components/SkinViewer.svelte";
   import TextureCrop from "#lib/components/TextureCrop.svelte";
   import { t } from "#lib/i18n/index.svelte.ts";
+  import { UI_ICONS } from "#lib/icons.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
   import { preloadSkinViewer } from "#lib/skin-texture.ts";
-  import { SKIN_ANIMATIONS, settings } from "#lib/state/settings.svelte.ts";
+  import { DeferredRows } from "#lib/state/deferred-rows.svelte.ts";
+  import { motionEnabled, SKIN_ANIMATIONS, settings } from "#lib/state/settings.svelte.ts";
   import { Skins } from "#lib/state/skins.svelte.ts";
-  import { tooltip } from "#lib/tooltip.ts";
+  import { overflowTooltip, tooltip } from "#lib/tooltip.ts";
+  import { snapshot } from "$app/navigation";
 
   const animationIcons = {
     idle: "M10 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0ZM6 14l2-5h8l2 5M10 10v5l-1 6m5-11v5l1 6M10 15h4",
@@ -21,8 +27,56 @@
   };
 
   const skins = new Skins();
-  let hoveredCape = $state<string | null>(null);
-  let focusedCape = $state<string | null>(null);
+  const tiles = new DeferredRows(".content", ".skins li", 320);
+  const firstScreen = $derived(
+    Math.ceil((innerWidth.current ?? 900) / 190) * Math.ceil((innerHeight.current ?? 580) / 106),
+  );
+  let query = $state("");
+  let position = $state.raw({ top: 0 });
+  snapshot({
+    id: "skin-library",
+    capture: () => ({ query, position }),
+    restore: (view) => {
+      query = view.query;
+      position = view.position;
+    },
+  });
+  let confirming = $state(false);
+  let action = $state.raw<{
+    title: string;
+    message: string;
+    label: string;
+    confirm: () => Promise<string | undefined>;
+  }>();
+  const matches = $derived.by(() => {
+    const term = query.trim().toLowerCase();
+    return term
+      ? skins.library.filter((skin) => skin.name.toLowerCase().includes(term))
+      : skins.library;
+  });
+  const searchable = $derived(skins.library.length > 8 || !!query);
+
+  function askRemove(id: string, name: string, keepFile: boolean) {
+    action = {
+      title: t("skins.remove"),
+      message: t(keepFile ? "skins.forgetMessage" : "skins.removeMessage", { name }),
+      label: t("skins.remove"),
+      confirm: () => skins.remove(id, keepFile),
+    };
+    confirming = true;
+  }
+
+  function askReset() {
+    if (!account) return;
+    const { id, name } = account;
+    action = {
+      title: t("skins.reset"),
+      message: t("skins.resetMessage", { name }),
+      label: t("skins.resetButton"),
+      confirm: () => skins.reset(id),
+    };
+    confirming = true;
+  }
   let refresh = $state(0);
 
   const account = $derived(skins.account);
@@ -38,9 +92,15 @@
     { id: "none", name: t("skins.noCape"), url: null, active: !!profile && !activeCape },
     ...(profile?.capes ?? []),
   ]);
-  const previewCape = $derived(hoveredCape ?? focusedCape);
+  type CapeOption = (typeof capeOptions)[number];
+  let hoveredCape = $state.raw<CapeOption>();
+  let focusedCape = $state.raw<CapeOption>();
   const shownCape = $derived(
-    (capeOptions.find((cape) => cape.id === previewCape) ?? activeCape)?.url ?? null,
+    (
+      capeOptions.find((cape) => cape === hoveredCape) ??
+      capeOptions.find((cape) => cape === focusedCape) ??
+      activeCape
+    )?.url ?? null,
   );
   const savedCurrent = $derived(skins.savedUrl !== null && skins.savedUrl === profile?.skin?.url);
   const animationOptions = $derived(
@@ -56,8 +116,6 @@
   });
   $effect(() => {
     void refresh;
-    hoveredCape = null;
-    focusedCape = null;
     return skins.watchProfile(accountId);
   });
 
@@ -127,17 +185,16 @@
         </div>
       {/if}
       {#if shownSkin}
-        <fieldset class="animations">
+        <fieldset class="animations reveal">
           <legend class="sr-only">{t("skins.animation")}</legend>
           {#each animationOptions as option (option.value)}
-            <label>
+            <label {@attach overflowTooltip(option.label, "span")}>
               <input
                 type="radio"
                 name="skin-animation"
                 value={option.value}
                 aria-label={option.label}
                 bind:group={settings.skinAnimation}
-                {@attach tooltip(option.label)}
               >
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d={animationIcons[option.value]} />
@@ -148,7 +205,7 @@
         </fieldset>
       {/if}
       {#if preview}
-        <p class="caption preview-name" {@attach tooltip(preview.name)}>
+        <p class="caption preview-name reveal" {@attach overflowTooltip(preview.name)}>
           {t("skins.previewing", { name: preview.name })}
         </p>
         <fieldset class="variant" disabled={busy}>
@@ -166,7 +223,7 @@
           <button
             type="button"
             class="pill-button primary"
-            disabled={busy || !profile}
+            disabled={busy || !profile || !preview.image}
             onclick={() => skins.apply(preview.id)}
           >
             {skins.busy ? t("skins.applying") : t("skins.apply")}
@@ -193,23 +250,28 @@
           {#each capeOptions as cape (cape.id)}
             <button
               type="button"
-              class="cape"
-              class:selected={cape.active}
+              class={["cape", { selected: cape.active }]}
               aria-pressed={cape.active}
               disabled={busy || !profile?.capes.length}
               aria-label={cape.name}
               {@attach tooltip(cape.name)}
-              onpointerenter={() => (hoveredCape = cape.id)}
-              onpointerleave={() => (hoveredCape = null)}
+              onpointerenter={() => (hoveredCape = cape)}
+              onpointerleave={() => (hoveredCape = undefined)}
               onfocus={(event) => {
-                if (event.currentTarget.matches(":focus-visible")) focusedCape = cape.id;
+                if (!event.currentTarget.matches(":focus-visible")) return;
+                focusedCape = cape;
+                event.currentTarget.scrollIntoView({
+                  block: "nearest",
+                  inline: "nearest",
+                  behavior: motionEnabled() ? "smooth" : "instant",
+                });
               }}
-              onblur={() => (focusedCape = null)}
+              onblur={() => (focusedCape = undefined)}
               onclick={() => skins.setCape(cape.id)}
             >
-              <span class="cape-art" class:none={!cape.url} aria-hidden="true">
+              <span class={["cape-art", { none: !cape.url }]} aria-hidden="true">
                 {#if cape.url}
-                  <TextureCrop src={cape.url} x={1} y={1} width={10} height={16} />
+                  <TextureCrop src={cape.url} x={1} y={1} width={10} height={16} reveal />
                 {:else}
                   <svg viewBox="0 0 20 20" aria-hidden="true">
                     <circle cx="10" cy="10" r="7" />
@@ -219,6 +281,9 @@
               </span>
             </button>
           {/each}
+          {#if waitingForProfile}
+            <span class="cape loading-cape" aria-hidden="true"><span class="cape-art"></span></span>
+          {/if}
           {#if !profile?.capes.length}
             <span class="caption" role="status">
               {waitingForProfile
@@ -232,7 +297,7 @@
       {/if}
     </aside>
 
-    <div class="content" {@attach scrollFade}>
+    <div class="content" {@attach (node) => scrollFade(node, position)}>
       {#if !account}
         <p class="notice">{t("skins.signIn")}</p>
       {:else if skins.profileError}
@@ -243,7 +308,7 @@
           </button>
         </div>
       {/if}
-      {#if skins.actionError}
+      {#if skins.actionError && !confirming}
         <p class="notice error" role="alert">{skins.actionError}</p>
       {/if}
 
@@ -255,11 +320,16 @@
               <p>{t("skins.libraryHint")}</p>
             {/if}
           </div>
+          {#if searchable}
+            <QuickFilter bind:query label={t("skins.library")} />
+          {/if}
           <button
             type="button"
             class="pill-button primary add"
             disabled={!skins.canWrite}
-            onclick={() => skins.add()}
+            onclick={async () => {
+              if (await skins.add()) query = "";
+            }}
           >
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M10 4v12" /></svg>
             {t("skins.add")}
@@ -274,35 +344,62 @@
           </div>
         {:else if !skins.loaded}
           <p role="status">{t("instance.loadingMore")}</p>
-        {:else if skins.library.length}
-          <div class="skins">
-            {#each skins.library as skin (skin.id)}
-              <div class="tile" class:selected={skin.id === skins.selected}>
-                <button
-                  type="button"
-                  class="pick"
-                  aria-pressed={skins.selected === skin.id}
-                  {@attach tooltip(skin.name)}
-                  onpointerenter={shownSkin ? undefined : preloadSkinViewer}
-                  onfocus={shownSkin ? undefined : preloadSkinViewer}
-                  onclick={() => (skins.selected = skin.id)}
+        {:else if matches.length}
+          <ul class="skins reveal-rows" onfocusin={tiles.prepareNeighbours}>
+            {#each matches as skin, index (skin.id)}
+              {const deferred = $derived(
+                index < firstScreen || index === matches.length - 1 ? null : tiles.defer(),
+              )}
+              {#if deferred && !deferred.ready}
+                <li class="pending" aria-hidden="true" {@attach deferred.observe}></li>
+              {:else}
+                {const missing = $derived(skin.image === null)}
+                <li
+                  class={["tile", { selected: skin.id === skins.selected, missing }]}
+                  {@attach skin.mount}
                 >
-                  <PlayerHead skin={skin.image} name={skin.name} size={44} />
-                  <span class="tile-name">{skin.name}</span>
-                </button>
-                <button
-                  type="button"
-                  class="icon-button danger remove"
-                  aria-label={t("skins.remove")}
-                  {@attach tooltip(t("skins.remove"))}
-                  disabled={!skins.canWrite}
-                  onclick={() => skins.remove(skin.id)}
-                >
-                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    class="pick"
+                    aria-pressed={skin.id === skins.selected}
+                    aria-busy={skin.image === undefined}
+                    disabled={!skin.image}
+                    {@attach missing
+                      ? tooltip(t("skins.textureError"))
+                      : overflowTooltip(skin.name)}
+                    onpointerenter={shownSkin ? undefined : preloadSkinViewer}
+                    onfocus={shownSkin ? undefined : preloadSkinViewer}
+                    onclick={() => (skins.selected = skin.id)}
+                  >
+                    {#if missing}
+                      <span class="unavailable">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="M12 8v5m0 3h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0" />
+                        </svg>
+                        <span class="sr-only">{t("skins.textureError")}</span>
+                      </span>
+                    {:else}
+                      <PlayerHead skin={skin.image ?? null} name={skin.name} size={44} />
+                    {/if}
+                    <span class="tile-name">{skin.name}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="icon-button danger remove"
+                    aria-haspopup="dialog"
+                    aria-label={`${t("skins.remove")} · ${skin.name}`}
+                    {@attach tooltip(t("skins.remove"))}
+                    disabled={!skins.canWrite || skin.image === undefined}
+                    onclick={() => askRemove(skin.id, skin.name, missing)}
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.delete} /></svg>
+                  </button>
+                </li>
+              {/if}
             {/each}
-          </div>
+          </ul>
+        {:else if !empty}
+          <p role="status">{t("instance.nothingFound")}</p>
         {/if}
       </section>
 
@@ -316,8 +413,9 @@
             <button
               type="button"
               class="pill-button"
-              disabled={busy || !profile}
-              onclick={() => skins.reset()}
+              disabled={busy || !profile?.skin}
+              aria-haspopup="dialog"
+              onclick={askReset}
             >
               {t("skins.resetButton")}
             </button>
@@ -327,6 +425,16 @@
     </div>
   </div>
 </section>
+
+{#if action}
+  <ConfirmDialog
+    bind:open={confirming}
+    title={action.title}
+    message={action.message}
+    confirmLabel={action.label}
+    onconfirm={action.confirm}
+  />
+{/if}
 
 <style>
   .page {
@@ -342,7 +450,7 @@
   .layout {
     display: grid;
     flex: 1;
-    grid-template-columns: clamp(244px, 36cqi, 368px) minmax(0, 1fr);
+    grid-template-columns: clamp(244px, min(46cqi, 60vh), 510px) minmax(0, 1fr);
     gap: clamp(12px, 2cqi, 20px);
     min-height: 0;
   }
@@ -506,6 +614,10 @@
   .skins {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+    grid-auto-rows: 96px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
     gap: 10px;
   }
 
@@ -557,6 +669,13 @@
     background: var(--surface-hover);
   }
 
+  .animations span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .animations label:has(input:checked) {
     background: var(--accent);
     color: var(--accent-text);
@@ -587,12 +706,36 @@
     margin-bottom: 8px;
   }
 
+  .pending {
+    border-radius: var(--radius-md);
+    background: var(--field);
+  }
+
+  .unavailable {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    color: var(--text-2);
+  }
+
+  .unavailable svg {
+    width: 28px;
+    height: 28px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+  }
+
   .tile {
     position: relative;
+    min-width: 0;
   }
 
   .cape {
     flex: none;
+    scroll-margin-inline: 4px;
     display: grid;
     place-items: center;
     width: 42px;
@@ -612,6 +755,7 @@
     justify-items: center;
     gap: 8px;
     width: 100%;
+    height: 100%;
     padding: 14px 8px 10px;
     border: 1px solid transparent;
     border-radius: var(--radius-md);
@@ -620,7 +764,7 @@
   }
 
   .cape:where(:hover, :focus-visible):enabled,
-  .pick:is(:hover, :focus-visible) {
+  .pick:where(:enabled):is(:hover, :focus-visible) {
     border-color: var(--text-muted);
     background: var(--surface-hover);
   }
@@ -650,6 +794,7 @@
     opacity: 0;
   }
 
+  .missing .remove,
   .tile:hover .remove,
   .tile:focus-within .remove {
     opacity: 1;
@@ -668,13 +813,17 @@
     border-radius: 4px;
   }
 
+  .cape-art:not(.none) {
+    background: var(--field);
+  }
+
   .cape-art.none {
     display: grid;
     place-items: center;
     color: var(--text-2);
   }
 
-  @container (max-width: 310px) {
+  @container (max-width: 332px) {
     .animations span {
       display: none;
     }
@@ -718,13 +867,24 @@
       grid-template-rows: clamp(140px, 34vh, 240px);
     }
   }
-  :global(:root[data-motion="on"]) .cape:not(:first-of-type) {
-    animation: cape-in 150ms var(--ease);
+  :global(:root[data-motion="on"]) .capes button:not(:first-of-type) {
+    animation: cape-in 180ms var(--ease);
+  }
+
+  :global(:root[data-motion="on"]) .loading-cape .cape-art {
+    animation: loading-cape 1100ms ease-in-out infinite alternate;
+  }
+
+  @keyframes loading-cape {
+    to {
+      background: var(--surface-hover);
+    }
   }
 
   @keyframes cape-in {
     from {
       opacity: 0;
+      translate: 0 3px;
     }
   }
 </style>

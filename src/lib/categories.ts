@@ -66,9 +66,8 @@ const RUSSIAN: Record<string, string> = {
 };
 
 export function categoryName(name: string): string {
-  if (locale() === "ru" && name in RUSSIAN) {
-    return RUSSIAN[name];
-  }
+  const translation = locale() === "ru" ? RUSSIAN[name] : undefined;
+  if (typeof translation === "string") return translation;
   return name
     .split("-")
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))

@@ -5,30 +5,30 @@
   import { motionEnabled } from "#lib/state/settings.svelte.ts";
   import { dismissToast, type Toast, toasts } from "#lib/state/toasts.svelte.ts";
 
-  /** Long enough to read two lines; a pointer over the message holds it. */
   const SHOWN_MS = 5000;
+  const marks = {
+    success: "M5 12.5l4.5 4.5L19 7",
+    error: "M12 7v6m0 4h.01M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0Z",
+    info: "M12 7h.01M11 11h1v6h1M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0Z",
+  };
 
-  const duration = $derived(motionEnabled() ? 330 : 0);
+  const duration = $derived(motionEnabled() ? 220 : 0);
 
-  /** Starts the countdown, held while the pointer or focus is on the message. */
   function countdown(id: number) {
     return (node: HTMLElement) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const start = () => {
         clearTimeout(timer);
-        timer = setTimeout(() => dismissToast(id), SHOWN_MS);
+        timer = setTimeout(() => {
+          if (!node.matches(":hover, :focus-within")) dismissToast(id);
+        }, SHOWN_MS);
       };
-      const hold = () => clearTimeout(timer);
       start();
-      node.addEventListener("pointerenter", hold);
       node.addEventListener("pointerleave", start);
-      node.addEventListener("focusin", hold);
       node.addEventListener("focusout", start);
       return () => {
         clearTimeout(timer);
-        node.removeEventListener("pointerenter", hold);
         node.removeEventListener("pointerleave", start);
-        node.removeEventListener("focusin", hold);
         node.removeEventListener("focusout", start);
       };
     };
@@ -40,18 +40,18 @@
   }
 </script>
 
-<section class="toaster" aria-live="polite">
+<div class="toaster" aria-live="polite" aria-relevant="additions">
   {#each toasts as entry (entry.id)}
     <div
       class="toast"
-      role="status"
+      data-kind={entry.kind}
       animate:flip={{ duration }}
-      in:fly={{ y: 14, duration, opacity: 0 }}
+      in:fly={{ y: 10, duration, opacity: 0 }}
       out:fade={{ duration: duration ? 140 : 0 }}
       {@attach countdown(entry.id)}
     >
-      <span class="mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9" /></svg>
+      <span class="mark">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={marks[entry.kind]} /></svg>
       </span>
       <div class="text">
         <strong>{entry.title}</strong>
@@ -72,7 +72,7 @@
       </button>
     </div>
   {/each}
-</section>
+</div>
 
 <style>
   .toaster {
@@ -107,11 +107,19 @@
     display: grid;
     flex: none;
     place-items: center;
-    width: 38px;
-    height: 38px;
+    width: 36px;
+    height: 36px;
     border-radius: 12px;
-    background: var(--ok);
-    color: var(--background);
+    background: color-mix(in srgb, currentColor 12%, transparent);
+    color: var(--accent-fg);
+  }
+
+  [data-kind="success"] .mark {
+    color: var(--ok);
+  }
+
+  [data-kind="error"] .mark {
+    color: var(--danger-text);
   }
 
   svg {
@@ -135,12 +143,12 @@
     flex: 1;
     gap: 2px;
     min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   strong {
     font-size: 14.5px;
     font-weight: 800;
-    overflow-wrap: anywhere;
   }
 
   .text span {

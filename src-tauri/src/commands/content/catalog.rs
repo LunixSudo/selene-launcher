@@ -7,6 +7,11 @@ use selene_core::mods::{CatalogSort, ContentKind};
 use tauri::State;
 
 #[tauri::command]
+pub fn has_curseforge(launcher: State<'_, Launcher>) -> bool {
+    launcher.content().curseforge.is_some()
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments, reason = "one argument per search filter")]
 pub async fn search_catalog(
     launcher: State<'_, Launcher>,
@@ -75,6 +80,7 @@ pub async fn install_version(
     version_id: String,
     file_name: String,
 ) -> CommandResult<()> {
+    let _edit = launcher.begin_edit(&instance_id).await?;
     Ok(launcher
         .content()
         .install_version(

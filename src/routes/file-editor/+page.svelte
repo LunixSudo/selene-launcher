@@ -4,6 +4,7 @@
   import ServerCodeEditor from "#lib/components/ServerCodeEditor.svelte";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { FileEditor } from "#lib/state/file-editor.svelte.ts";
+  import { overflowTooltip } from "#lib/tooltip.ts";
 
   const editor = new FileEditor();
   const file = $derived(editor.file);
@@ -18,7 +19,7 @@
 
 <section aria-busy={editor.busy}>
   <header>
-    <h1 {title}>{title}</h1>
+    <h1 {@attach overflowTooltip(title)}>{title}</h1>
     {#if file}
       {#if editor.dirty}
         <span class="dirty">{t("workbench.dirty")}</span>
@@ -52,7 +53,7 @@
     {/if}
   </header>
   {#if editor.error}
-    <div role="alert" class:empty={!file}>
+    <div role="alert" class={{ empty: !file }}>
       {editor.error}
       {#if !file}
         <button type="button" class="pill-button" disabled={editor.busy} onclick={editor.reload}>
@@ -79,8 +80,8 @@
   bind:open={
     () => !!editor.confirm,
     (open) => {
-    if (!open) editor.confirm = null;
-  }
+      if (!open) editor.confirm = null;
+    }
   }
   title={t("workbench.dirty")}
   message={t("workbench.discardAsk", { path: title })}

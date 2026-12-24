@@ -1,49 +1,61 @@
-const commands = [
-  "ban ",
-  "difficulty easy",
-  "difficulty hard",
-  "difficulty normal",
-  "difficulty peaceful",
-  "gamemode adventure ",
-  "gamemode creative ",
-  "gamemode spectator ",
-  "gamemode survival ",
-  "gamerule ",
-  "help",
-  "kick ",
-  "list",
-  "op ",
-  "pardon ",
-  "save-all",
-  "say ",
-  "stop",
-  "time set day",
-  "time set night",
-  "weather clear",
-  "weather rain",
-  "weather thunder",
-  "whitelist add ",
-  "whitelist list",
-  "whitelist remove ",
-];
+import type { Candidate, CommandHelp } from "./minecraft/commands.ts";
 
-export function commandSuggestions(input: string, logs: readonly string[]): string[] {
-  const prefix = input.trimStart().replace(/^\//, "");
-  if (!prefix) return [];
-  const candidates = new Set(commands);
-  const playerCommand = /^(?:(?:op|kick|ban|tp) |gamemode \w+ |whitelist (?:add|remove) )/i.exec(
-    prefix,
+export const MAX_COMMAND_BYTES = 32 * 1024;
+const encoder = new TextEncoder();
+
+export function commandMenu(logHeight: number) {
+  // Two 12px gaps around the log, minus the 6px gap above the input.
+  const maxHeight = logHeight + 18;
+  const frame = 10;
+  const compact = maxHeight < 3 * 29 + 32 + frame;
+  const rowHeight = compact ? 24 : 29;
+  const footerHeight = compact ? 26 : 32;
+  const capacity = Math.floor((maxHeight - footerHeight - frame) / rowHeight);
+  const rows = Math.max(1, Math.min(5, capacity));
+  return { rows, rowHeight, footerHeight, maxHeight };
+}
+
+export function commandText(input: string) {
+  return input.trim().replace(/^\//, "").trimStart();
+}
+
+export function invalidCommand(input: string) {
+  const text = commandText(input);
+  return (
+    /\p{Cc}/u.test(text) ||
+    (text.length * 3 > MAX_COMMAND_BYTES && encoder.encode(text).length > MAX_COMMAND_BYTES)
   );
-  if (playerCommand) {
-    const players = new Set<string>();
-    for (const line of logs) {
-      const event = /:\s+([A-Za-z0-9_]{1,16}) (joined|left) the game/.exec(line);
-      if (event?.[2] === "joined") players.add(event[1]);
-      if (event?.[2] === "left") players.delete(event[1]);
-    }
-    for (const player of players) candidates.add(playerCommand[0] + player);
+}
+
+export function completeCommand(value: string, help: CommandHelp, candidate: Candidate) {
+  const { from, to } = help;
+  const suffix = value.slice(to);
+  const separator = candidate.separator ?? "";
+  const replacement = candidate.label + (suffix ? "" : separator);
+  const text = value.slice(0, from) + replacement + suffix;
+  const caret = from + replacement.length + (suffix.startsWith(separator) ? separator.length : 0);
+  return { text, caret };
+}
+
+export class CommandHistory {
+  readonly #sent: string[] = [];
+  #index = 0;
+  #draft = "";
+
+  remember(input: string) {
+    if (this.#sent.at(-1) !== input) this.#sent.push(input);
+    if (this.#sent.length > 50) this.#sent.shift();
+    this.reset();
   }
-  return [...candidates].filter(
-    (item) => item.toLowerCase().startsWith(prefix.toLowerCase()) && item !== prefix,
-  );
+
+  reset() {
+    this.#index = this.#sent.length;
+    this.#draft = "";
+  }
+
+  move(delta: 1 | -1, input: string) {
+    if (this.#index === this.#sent.length) this.#draft = input;
+    this.#index = Math.max(0, Math.min(this.#sent.length, this.#index + delta));
+    return this.#sent[this.#index] ?? this.#draft;
+  }
 }

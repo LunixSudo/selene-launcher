@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
@@ -14,10 +15,10 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 
 use crate::error::{CommandError, CommandResult};
+use crate::installation::INSTALLATION;
 
-/// The service used for Microsoft refresh tokens in the OS credential store.
-const KEYRING_SERVICE: &str = "io.github.lunixsudo.selene";
 const SIGN_IN_TIMEOUT: Duration = Duration::from_mins(10);
+const MAX_ACCOUNT_LIST: u64 = 8 * 1024 * 1024;
 /// Sessions this close to expiring are renewed before launch so the game never gets a stale one.
 const EXPIRY_MARGIN: Duration = Duration::from_mins(5);
 
@@ -37,7 +38,7 @@ pub struct Account {
     pub skin: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountList {
     pub accounts: Vec<Account>,
@@ -46,31 +47,36 @@ pub struct AccountList {
 
 pub struct Accounts {
     path: PathBuf,
-    list: Mutex<AccountList>,
+    list: Mutex<Option<AccountList>>,
     sessions: tokio::sync::Mutex<HashMap<String, MinecraftSession>>,
     cancel_sign_in: Mutex<Option<oneshot::Sender<()>>>,
+    profile_request: tokio::sync::Mutex<()>,
     /// A sign-in that stopped because the account owns the game but has no player yet. It
     /// finishes once a name is picked; the tokens stay in memory only.
     unnamed: tokio::sync::Mutex<Option<(MicrosoftTokens, MinecraftToken)>>,
 }
 
 impl Accounts {
-    pub fn load(path: PathBuf) -> Self {
-        let list = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+    pub fn new(path: PathBuf) -> Self {
         Self {
             path,
-            list: Mutex::new(list),
+            list: Mutex::new(None),
             sessions: tokio::sync::Mutex::new(HashMap::new()),
             cancel_sign_in: Mutex::new(None),
+            profile_request: tokio::sync::Mutex::new(()),
             unnamed: tokio::sync::Mutex::new(None),
         }
     }
 
-    pub fn list(&self) -> AccountList {
-        lock(&self.list).clone()
+    fn current<'a>(&self, cache: &'a mut Option<AccountList>) -> CommandResult<&'a AccountList> {
+        if let Some(list) = cache {
+            return Ok(list);
+        }
+        Ok(cache.insert(read_list(&self.path)?))
+    }
+
+    pub fn list(&self) -> CommandResult<AccountList> {
+        self.current(&mut lock(&self.list)).cloned()
     }
 
     pub async fn sign_in(
@@ -78,6 +84,7 @@ impl Accounts {
         client: &Client,
         open: impl FnOnce(&str) -> CommandResult<()>,
     ) -> CommandResult<Account> {
+        self.current(&mut lock(&self.list))?;
         let (cancel, cancelled) = oneshot::channel();
         if let Some(previous) = lock(&self.cancel_sign_in).replace(cancel) {
             let _ = previous.send(());
@@ -98,18 +105,29 @@ impl Accounts {
             };
             Ok::<_, CommandError>((login, token, profile))
         };
-        let (tokens, token, profile) = tokio::select! {
+        self.complete_sign_in(cancelled, verify).await
+    }
+
+    async fn complete_sign_in(
+        &self,
+        cancelled: oneshot::Receiver<()>,
+        verify: impl Future<Output = CommandResult<(MicrosoftTokens, MinecraftToken, Option<Profile>)>>,
+    ) -> CommandResult<Account> {
+        let finish = async {
+            let (tokens, token, profile) = tokio::time::timeout(SIGN_IN_TIMEOUT, verify)
+                .await
+                .map_err(|_| CommandError::SignInCancelled)??;
+            let Some(profile) = profile else {
+                *self.unnamed.lock().await = Some((tokens, token));
+                return Err(CommandError::NeedsPlayerName);
+            };
+            self.finish_sign_in(&tokens, token, profile).await
+        };
+        tokio::select! {
             biased;
-            _ = cancelled => return Err(CommandError::SignInCancelled),
-            result = tokio::time::timeout(SIGN_IN_TIMEOUT, verify) => {
-                result.map_err(|_| CommandError::SignInCancelled)??
-            }
-        };
-        let Some(profile) = profile else {
-            *self.unnamed.lock().await = Some((tokens, token));
-            return Err(CommandError::NeedsPlayerName);
-        };
-        self.finish_sign_in(&tokens, token, profile).await
+            _ = cancelled => Err(CommandError::SignInCancelled),
+            result = finish => result,
+        }
     }
 
     pub async fn player_name_status(
@@ -139,14 +157,21 @@ impl Accounts {
         Ok(names::name_change(client, &token).await?)
     }
 
-    pub async fn change_name(&self, client: &Client, name: &str) -> CommandResult<Account> {
-        let token = self.session(client).await?.access_token;
-        let profile = names::change_name(client, &token, name).await?;
-        self.set_profile(&profile).await?;
+    pub async fn change_name(
+        &self,
+        client: &Client,
+        id: &str,
+        name: &str,
+    ) -> CommandResult<Account> {
+        let profile = self
+            .with_profile(client, id, async |token| {
+                names::change_name(client, token, name).await
+            })
+            .await?;
         Ok(Account {
-            id: profile.id.clone(),
-            name: profile.name.clone(),
             skin: active_skin(&profile),
+            id: profile.id,
+            name: profile.name,
         })
     }
 
@@ -173,6 +198,7 @@ impl Accounts {
             list.accounts.retain(|known| known.id != account.id);
             list.accounts.push(account.clone());
             list.active = Some(account.id.clone());
+            Ok(())
         })?;
         sessions.insert(account.id.clone(), session);
         Ok(account)
@@ -187,6 +213,9 @@ impl Accounts {
 
     pub async fn sign_out(&self, id: &str) -> CommandResult<()> {
         let mut sessions = self.sessions.lock().await;
+        if !self.list()?.accounts.iter().any(|account| account.id == id) {
+            return Err(CommandError::NotSignedIn);
+        }
         match credential(id)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => {}
             Err(err) => return Err(err.into()),
@@ -197,46 +226,65 @@ impl Accounts {
             if list.active.as_deref() == Some(id) {
                 list.active = list.accounts.first().map(|account| account.id.clone());
             }
+            Ok(())
         })?;
         Ok(())
     }
 
     pub fn set_active(&self, id: &str) -> CommandResult<()> {
         self.update(|list| {
-            if list.accounts.iter().any(|account| account.id == id) {
-                list.active = Some(id.to_owned());
+            if !list.accounts.iter().any(|account| account.id == id) {
+                return Err(CommandError::NotSignedIn);
             }
+            list.active = Some(id.to_owned());
+            Ok(())
         })
     }
 
-    /// The active account with a fresh game session, renewed through Microsoft when needed.
-    pub async fn launch_account(&self, client: &Client) -> CommandResult<LaunchAccount> {
-        if self.list().active.is_none() {
-            return dev_account().ok_or(CommandError::NotSignedIn);
-        }
-        let session = match self.session(client).await {
-            Ok(session) => session,
-            // Like the official launcher, an account that has signed in before can still play
-            // single player when Microsoft cannot be reached at all.
-            Err(CommandError::Core(selene_core::Error::Http(err))) if err.status().is_none() => {
-                return self.offline_account();
-            }
-            Err(err) => return Err(err),
+    fn active_id(&self) -> CommandResult<Option<String>> {
+        Ok(self.current(&mut lock(&self.list))?.active.clone())
+    }
+
+    pub fn check_player(&self, id: &str) -> CommandResult<()> {
+        let mut cache = lock(&self.list);
+        let selected = match self.current(&mut cache)?.active.as_deref() {
+            Some(active) => active == id,
+            None => dev_account().is_some_and(|player| player.uuid == id),
         };
-        Ok(LaunchAccount {
-            name: session.profile.name,
-            uuid: session.profile.id,
-            access_token: session.access_token,
-            xuid: None,
-        })
+        if !selected {
+            return Err(CommandError::Cancelled);
+        }
+        Ok(())
     }
 
-    fn offline_account(&self) -> CommandResult<LaunchAccount> {
-        let list = self.list();
+    pub async fn launch_account(&self, client: &Client) -> CommandResult<LaunchAccount> {
+        let Some(id) = self.active_id()? else {
+            return dev_account().ok_or(CommandError::NotSignedIn);
+        };
+        match self.session_for(client, &id).await {
+            Ok(session) => Ok(LaunchAccount {
+                name: session.profile.name,
+                uuid: session.profile.id,
+                access_token: session.access_token,
+                xuid: None,
+            }),
+            Err(CommandError::Core(selene_core::Error::Http(err))) if err.status().is_none() => {
+                self.offline_account(&id)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn offline_account(&self, id: &str) -> CommandResult<LaunchAccount> {
+        let mut cache = lock(&self.list);
+        let list = self.current(&mut cache)?;
+        if list.active.as_deref() != Some(id) {
+            return Err(CommandError::Cancelled);
+        }
         let account = list
             .accounts
             .iter()
-            .find(|account| Some(&account.id) == list.active.as_ref())
+            .find(|account| account.id == id)
             .ok_or(CommandError::NotSignedIn)?;
         Ok(LaunchAccount {
             name: account.name.clone(),
@@ -246,34 +294,64 @@ impl Accounts {
         })
     }
 
-    /// A game session for the active account, for calls to Minecraft Services.
     pub async fn session(&self, client: &Client) -> CommandResult<MinecraftSession> {
-        let id = self.list().active.ok_or(CommandError::NotSignedIn)?;
-        let mut sessions = self.sessions.lock().await;
-        let fresh = sessions
-            .get(&id)
-            .is_some_and(|session| session.expires_at > SystemTime::now() + EXPIRY_MARGIN);
-        if !fresh {
-            let refresh_token = saved_refresh_token(&id)?;
-            let tokens = auth::refresh(client, &refresh_token).await?;
-            // Microsoft rotates refresh tokens, so the new one replaces the old right away.
-            store_refresh_token(&id, &tokens)?;
-            let session = auth::minecraft_login(client, &tokens.access_token).await?;
-            if session.profile.id != id {
-                return Err(expired());
-            }
-            self.remember(&session.profile)?;
-            sessions.insert(id.clone(), session);
-        }
-        Ok(sessions[&id].clone())
+        let id = self.active_id()?.ok_or(CommandError::NotSignedIn)?;
+        self.session_for(client, &id).await
     }
 
-    /// Keeps the cached session and the saved account in step after a skin or cape change.
-    pub async fn set_profile(&self, profile: &Profile) -> CommandResult<()> {
-        if let Some(session) = self.sessions.lock().await.get_mut(&profile.id) {
-            session.profile = profile.clone();
+    pub(crate) async fn session_for(
+        &self,
+        client: &Client,
+        id: &str,
+    ) -> CommandResult<MinecraftSession> {
+        let mut sessions = self.sessions.lock().await;
+        self.check_player(id)?;
+        if let Some(session) = sessions.get(id)
+            && session.expires_at > SystemTime::now() + EXPIRY_MARGIN
+        {
+            return Ok(session.clone());
         }
-        self.remember(profile)
+        let refreshed = self.refresh_session(client, id).await;
+        self.check_player(id)?;
+        let session = refreshed?;
+        sessions.insert(id.to_owned(), session.clone());
+        Ok(session)
+    }
+
+    async fn refresh_session(&self, client: &Client, id: &str) -> CommandResult<MinecraftSession> {
+        let refresh_token = saved_refresh_token(id)?;
+        let tokens = auth::refresh(client, &refresh_token).await?;
+        // Microsoft can rotate the refresh token before Minecraft accepts the login.
+        store_refresh_token(id, &tokens)?;
+        let session = auth::minecraft_login(client, &tokens.access_token).await?;
+        if session.profile.id != id {
+            return Err(expired());
+        }
+        self.remember(&session.profile)?;
+        Ok(session)
+    }
+
+    /// Keep a slow refresh from overwriting a subsequent skin, cape or name change.
+    pub async fn with_profile(
+        &self,
+        client: &Client,
+        id: &str,
+        request: impl AsyncFnOnce(&str) -> selene_core::Result<Profile>,
+    ) -> CommandResult<Profile> {
+        let _request = self.profile_request.lock().await;
+        let session = self.session_for(client, id).await?;
+        let profile = request(&session.access_token).await?;
+        if profile.id != id {
+            return Err(expired());
+        }
+        let mut sessions = self.sessions.lock().await;
+        let cached = sessions.get_mut(id).ok_or(CommandError::Cancelled)?;
+        if cached.access_token != session.access_token {
+            return Err(CommandError::Cancelled);
+        }
+        self.remember(&profile)?;
+        cached.profile.clone_from(&profile);
+        Ok(profile)
     }
 
     /// The name and skin can change on minecraft.net too, so they are taken from every
@@ -288,18 +366,49 @@ impl Accounts {
                 account.name.clone_from(&profile.name);
                 account.skin = active_skin(profile);
             }
+            Ok(())
         })
     }
 
-    fn update(&self, change: impl FnOnce(&mut AccountList)) -> CommandResult<()> {
-        let mut list = lock(&self.list);
-        change(&mut list);
-        write_list(&self.path, &list)
+    fn update(
+        &self,
+        change: impl FnOnce(&mut AccountList) -> CommandResult<()>,
+    ) -> CommandResult<()> {
+        let mut cache = lock(&self.list);
+        let current = self.current(&mut cache)?;
+        let mut next = current.clone();
+        change(&mut next)?;
+        if &next != current {
+            write_list(&self.path, &next)?;
+            *cache = Some(next);
+        }
+        Ok(())
     }
+}
+
+fn read_list(path: &Path) -> CommandResult<AccountList> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Err(io::Error::from(io::ErrorKind::InvalidData).into()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(AccountList::default()),
+        Err(err) => return Err(err.into()),
+    }
+    let file = std::fs::File::open(path)?;
+    let bytes = selene_core::fs::read_limited(file, MAX_ACCOUNT_LIST)?;
+    let list: AccountList = serde_json::from_slice(&bytes).map_err(selene_core::Error::from)?;
+    if let Some(id) = &list.active
+        && !list.accounts.iter().any(|account| &account.id == id)
+    {
+        return Err(io::Error::from(io::ErrorKind::InvalidData).into());
+    }
+    Ok(list)
 }
 
 fn write_list(path: &Path, list: &AccountList) -> CommandResult<()> {
     let bytes = serde_json::to_vec_pretty(list).map_err(selene_core::Error::from)?;
+    if bytes.len() as u64 > MAX_ACCOUNT_LIST {
+        return Err(io::Error::from(io::ErrorKind::InvalidData).into());
+    }
     selene_core::fs::write_atomic_blocking(path, &bytes)?;
     Ok(())
 }
@@ -315,10 +424,7 @@ fn active_skin(profile: &Profile) -> Option<String> {
 /// Removes the saved renewal credentials from the system credential store. The
 /// uninstaller asks for it when the player deletes everything, since the store outlives it.
 pub fn forget_all(path: &Path) {
-    let Some(list) = std::fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<AccountList>(&bytes).ok())
-    else {
+    let Ok(list) = read_list(path) else {
         return;
     };
     for account in list.accounts {
@@ -329,7 +435,7 @@ pub fn forget_all(path: &Path) {
 }
 
 fn credential(id: &str) -> CommandResult<Entry> {
-    Ok(Entry::new(KEYRING_SERVICE, id)?)
+    Ok(Entry::new(&INSTALLATION.service, id)?)
 }
 
 /// A credential that went missing, for example cleared in Windows Credential Manager, asks
@@ -383,14 +489,4 @@ fn dev_account() -> Option<LaunchAccount> {
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn browser_tokens_remain_usable_and_old_broker_references_require_sign_in() {
-        assert_eq!(
-            super::decode_refresh_token(b"refresh".to_vec()).unwrap(),
-            "refresh"
-        );
-        assert!(super::decode_refresh_token(b"\0WAM\0id".to_vec()).is_err());
-        assert!(super::decode_refresh_token(Vec::new()).is_err());
-    }
-}
+mod tests;

@@ -3,7 +3,7 @@ use crate::error::CommandResult;
 use crate::state::Launcher;
 use crate::watch::FolderWatch;
 use selene_core::content::{ContentLabel, ContentUpdate, InstalledFile, Source};
-use selene_core::mods::ContentKind;
+use selene_core::mods::{ContentKind, FileRef};
 use std::collections::HashMap;
 use tauri::{AppHandle, State};
 
@@ -14,7 +14,7 @@ pub async fn installed_projects(
     kind: ContentKind,
     world: Option<String>,
     source: Option<Source>,
-) -> CommandResult<HashMap<String, String>> {
+) -> CommandResult<HashMap<String, FileRef>> {
     Ok(launcher
         .content()
         .installed_projects(&instance_id, kind, world.as_deref(), source)
@@ -86,6 +86,7 @@ pub async fn set_content_enabled(
     file_name: String,
     enabled: bool,
 ) -> CommandResult<()> {
+    let _edit = launcher.begin_edit(&instance_id).await?;
     Ok(launcher
         .content()
         .set_content_enabled(&instance_id, kind, world.as_deref(), &file_name, enabled)
@@ -98,11 +99,18 @@ pub async fn remove_content(
     instance_id: String,
     kind: ContentKind,
     world: Option<String>,
-    file_name: String,
+    file: FileRef,
 ) -> CommandResult<()> {
+    let _edit = launcher.begin_edit(&instance_id).await?;
     Ok(launcher
         .content()
-        .remove_content(&instance_id, kind, world.as_deref(), &file_name)
+        .remove_content(
+            &instance_id,
+            kind,
+            world.as_deref(),
+            file,
+            crate::commands::saves::recycle,
+        )
         .await?)
 }
 
@@ -148,6 +156,7 @@ pub async fn update_content(
     kind: ContentKind,
     world: Option<String>,
 ) -> CommandResult<u32> {
+    let _edit = launcher.begin_edit(&instance_id).await?;
     update_all(&app, &launcher, &instance_id, kind, world.as_deref()).await
 }
 

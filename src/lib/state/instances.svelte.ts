@@ -1,3 +1,4 @@
+import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import {
   api,
   type CommandError,
@@ -7,27 +8,41 @@ import {
   type DiscordPresence,
   type ImportResult,
   type Instance,
+  type InstanceRef,
   isCommandError,
   type LaunchProgress,
   type LoaderVersion,
   type ManualDownload,
-  type Source,
 } from "#lib/api.ts";
+import { describeError } from "#lib/errors.ts";
 import { t } from "#lib/i18n/index.svelte.ts";
 import { LOADER_NAMES } from "#lib/loaders.ts";
 import { notify } from "#lib/notify.ts";
-import { goto } from "$app/navigation";
-import { signInToPlay } from "./accounts.svelte";
+import { session, signInToPlay } from "./accounts.svelte";
+import { ExternalImports } from "./external-imports.svelte.ts";
+import { PackImports } from "./pack-imports.svelte.ts";
 import { settings } from "./settings.svelte";
 
 export type LaunchState =
-  | { status: "preparing"; stage: LaunchProgress["stage"] | null; percent: number }
+  | {
+      status: "preparing";
+      stage: LaunchProgress["stage"] | null;
+      percent: number;
+      transfer?: LaunchProgress["transfer"];
+      cancelling?: boolean;
+      cancelQueuedPlay?: boolean;
+    }
   | { status: "running"; since: number; stopping?: boolean }
-  | { status: "failed"; error: CommandError };
+  | {
+      status: "failed";
+      error: CommandError;
+      server: string | null;
+      world: string | null;
+      background?: true;
+    };
 
-/** An add-on download of an instance: an import, an install or an update. */
 export interface ContentTask {
-  stage: ContentStage;
+  stage: ContentStage | "copying";
   filesDone: number;
   filesTotal: number;
   percent: number;
@@ -35,19 +50,55 @@ export interface ContentTask {
 
 const UNKNOWN_ERROR: CommandError = { kind: "core", message: "unknown error" };
 
-export const library = $state({
-  instances: [] as Instance[],
-  loaded: false,
-  loadError: null as CommandError | null,
-  importing: 0,
-  importError: null as CommandError | null,
-  importManual: [] as ManualDownload[],
-  packErrors: {} as Record<string, CommandError>,
-  updatingPacks: {} as Record<string, boolean>,
-  launches: {} as Record<string, LaunchState>,
-  tasks: {} as Record<string, ContentTask>,
-  crashes: {} as Record<string, CrashReport>,
-});
+class InstanceLibrary {
+  instances = $state.raw<Instance[]>([]);
+  byId = $derived(new Map(this.instances.map((item) => [item.id, item])));
+  loaded = $state(false);
+  loading = $state(false);
+  loadError = $state<CommandError | null>(null);
+  readonly imports = new PackImports(addToLibrary, refreshInstances);
+  readonly external = new ExternalImports((instance) => addCreated(instance, "first"));
+  readonly #manual = new SvelteMap<string, { createdAt: string; files: ManualDownload[] }>();
+  readonly manualPacks = $derived.by(() => {
+    const groups = [];
+    for (const [id, { createdAt, files }] of this.#manual) {
+      const instance = this.byId.get(id);
+      if (instance?.createdAt === createdAt) groups.push({ instance, files });
+    }
+    return groups;
+  });
+  readonly packErrors = this.imports.byInstance;
+  readonly updatingPacks = new SvelteMap<string, InstanceRef>();
+  readonly launches = new SvelteMap<string, LaunchState>();
+  readonly tasks = new SvelteMap<string, ContentTask>();
+  readonly crashes = new SvelteMap<string, CrashReport>();
+
+  setDownloads({ id, createdAt }: Instance, files: ManualDownload[]) {
+    if (!files.length) {
+      this.#manual.delete(id);
+      return;
+    }
+    const unique = new Map(files.map((file) => [file.url, file]));
+    this.#manual.set(id, { createdAt, files: [...unique.values()] });
+  }
+
+  dismissDownloads({ id, createdAt }: InstanceRef) {
+    if (this.#manual.get(id)?.createdAt === createdAt) this.#manual.delete(id);
+  }
+
+  setLaunch(id: string, value: LaunchState) {
+    const launch = $state(value);
+    this.launches.set(id, launch);
+  }
+
+  setTask(id: string, value: ContentTask) {
+    const task = $state(value);
+    this.tasks.set(id, task);
+    return task;
+  }
+}
+
+export const library = new InstanceLibrary();
 
 let listing: Promise<void> | undefined;
 let listChanged = false;
@@ -64,6 +115,7 @@ export function refreshInstances() {
 }
 
 async function readInstances() {
+  library.loading = true;
   // All callers wait for a fresh snapshot if the library changes during a read.
   do {
     listChanged = false;
@@ -78,56 +130,130 @@ async function readInstances() {
   } while (listChanged);
   listing = undefined;
   library.loaded = true;
+  library.loading = false;
 }
 
-export async function duplicateInstance(id: string, name: string) {
-  const copy = await api.duplicateInstance(id, name);
+function addCreated(instance: Instance, position: "first" | "last") {
+  const current = library.instances.find((item) => item.id === instance.id);
+  if (current && current.createdAt !== instance.createdAt) {
+    throw { kind: "unknownInstance", message: "Instance was replaced" } satisfies CommandError;
+  }
+  // A refresh can see the new folder before the create command returns.
+  const saved = current ?? instance;
+  const others = current
+    ? library.instances.filter((item) => item.id !== saved.id)
+    : library.instances;
   listChanged = true;
-  library.instances = [...library.instances, copy];
+  library.instances = position === "first" ? [saved, ...others] : [...others, saved];
+  return saved;
+}
+
+export async function duplicateInstance(source: InstanceRef, name: string) {
+  const { id, createdAt } = source;
+  if (filesBusy(id)) return;
+  const downloading = isPreparing(id);
+  const task = library.setTask(id, { stage: "copying", filesDone: 0, filesTotal: 0, percent: 0 });
+  try {
+    addCreated(await api.duplicateInstance(source, name), "last");
+  } finally {
+    if (library.tasks.get(id) === task) {
+      library.tasks.delete(id);
+      if (downloading && library.byId.get(id)?.createdAt === createdAt) prepare(id);
+    }
+  }
 }
 
 export async function createInstance(
   name: string,
   version: string,
   loader: LoaderVersion | null,
+  modrinthMods: readonly string[] = [],
 ): Promise<Instance> {
-  const instance = await api.createInstance(name, version, loader);
-  listChanged = true;
-  library.instances = [instance, ...library.instances];
-  prepare(instance.id);
+  const instance = addCreated(await api.createInstance(name, version, loader), "first");
+  if (modrinthMods.length) void installStarterMods(instance, modrinthMods);
+  else prepare(instance.id);
   return instance;
 }
 
+async function installStarterMods({ id, name, createdAt }: Instance, mods: readonly string[]) {
+  const task = library.setTask(id, {
+    stage: "installing",
+    filesDone: 0,
+    filesTotal: 0,
+    percent: 0,
+  });
+  const items = mods.map((project) => ({ source: "modrinth" as const, id: project }));
+  try {
+    await api.installContent(id, "mod", null, items);
+  } catch (error) {
+    if (library.byId.get(id)?.createdAt !== createdAt) return;
+    const none = isCommandError(error) && error.kind === "noCompatibleVersion";
+    void notify({
+      kind: none ? "info" : "error",
+      title: name,
+      body: none ? t("welcome.noFpsMods") : describeError(error),
+    });
+  } finally {
+    if (library.tasks.get(id) === task) library.tasks.delete(id);
+  }
+  // Installing mods would cancel a game download started before this edit.
+  if (library.byId.get(id)?.createdAt === createdAt && !library.tasks.has(id)) prepare(id);
+}
+
 /** Background downloads of new instances, which a start has to wait for. */
-const preparing = new Map<string, Promise<void>>();
+const preparing = new SvelteMap<string, Promise<boolean>>();
 
 /** Downloads the instance's game right away, so the first start is quick. */
-export function prepare(id: string) {
-  if (starting.has(id) || library.launches[id]?.status === "running" || pendingPack(id)) return;
-  const task: Promise<void> = api
+export function prepare(id: string, { startup = false } = {}) {
+  if (starting.has(id) || library.launches.get(id)?.status === "running" || pendingPack(id)) return;
+  const createdAt = library.byId.get(id)?.createdAt;
+  const current = () => preparing.get(id) === task && library.byId.get(id)?.createdAt === createdAt;
+  let delay: ReturnType<typeof setTimeout> | undefined;
+  const task: Promise<boolean> = api
     .prepareInstance(id)
-    // A failed download is retried, and reported, when the instance starts.
-    .catch(() => {})
+    .then(() => current())
+    .catch((cause: unknown) => {
+      if (!current()) return false;
+      const error = isCommandError(cause) ? cause : UNKNOWN_ERROR;
+      if (error.kind === "cancelled") return false;
+      library.setLaunch(id, {
+        status: "failed",
+        error,
+        server: null,
+        world: null,
+        background: true,
+      });
+      return false;
+    })
     .finally(() => {
+      clearTimeout(delay);
       // A newer download may have taken over after this one was cancelled.
-      if (preparing.get(id) !== task) {
-        return;
-      }
+      if (preparing.get(id) !== task) return;
       preparing.delete(id);
-      if (library.launches[id]?.status === "preparing") {
-        delete library.launches[id];
+      if (library.launches.get(id)?.status === "preparing") {
+        library.launches.delete(id);
       }
     });
   preparing.set(id, task);
+  const show = () => library.setLaunch(id, { status: "preparing", stage: null, percent: 0 });
+  if (startup) {
+    // A startup check can finish from disk before any progress is reported.
+    delay = setTimeout(() => {
+      if (current() && !library.launches.has(id)) show();
+    }, 350);
+  } else {
+    show();
+  }
+  return task;
 }
 
 /** Instances the player pressed Play on, as opposed to downloads of their own. */
-const starting = new Set<string>();
+const starting = new SvelteSet<string>();
 /** Errors a start fixes by signing in. */
 const SIGN_IN_KINDS = new Set<CommandError["kind"]>(["notSignedIn", "sessionExpired"]);
 
 function pendingPack(id: string) {
-  return library.instances.find((instance) => instance.id === id)?.pack?.installing;
+  return library.byId.get(id)?.pack?.installing;
 }
 
 /** Downloads the games of all instances one after another, at startup and after signing in. */
@@ -135,16 +261,17 @@ export async function prepareAll() {
   if (!library.loaded) {
     await loadInstances();
   }
-  for (const instance of [...library.instances]) {
-    const { id, pack } = instance;
+  for (const { id, createdAt } of library.instances) {
+    const instance = library.byId.get(id);
+    if (!instance || instance.createdAt !== createdAt) continue;
+    const { pack } = instance;
     if (pack?.installing) {
       // Retry automatically once per session. A failed retry waits for the player.
-      if (!library.packErrors[id]) void resumePack(instance);
+      if (!library.packErrors.has(id)) void resumePack(instance);
       continue;
     }
-    if (!preparing.has(id) && !library.launches[id] && !library.tasks[id]) {
-      prepare(id);
-      await preparing.get(id);
+    if (!preparing.has(id) && !library.launches.has(id) && !filesBusy(id)) {
+      await prepare(id, { startup: true });
     }
   }
 }
@@ -152,7 +279,7 @@ export async function prepareAll() {
 /** Resume only the release recorded on disk, even if the catalog has changed. */
 export async function resumePack(instance: Instance) {
   const version = instance.pack?.installing;
-  if (!version || library.tasks[instance.id] || pendingPack(instance.id) !== version) return;
+  if (!version || library.tasks.get(instance.id) || pendingPack(instance.id) !== version) return;
   try {
     await updatePack(instance, version);
   } catch {
@@ -165,8 +292,10 @@ export async function updatePack(
   version: string,
 ): Promise<ImportResult | null> {
   const { id, createdAt, pack } = instance;
-  const current = () =>
-    library.instances.find((item) => item.id === id && item.createdAt === createdAt);
+  const current = () => {
+    const item = library.byId.get(id);
+    return item?.createdAt === createdAt ? item : undefined;
+  };
   const sameTarget = () => {
     const saved = current()?.pack;
     return (
@@ -177,34 +306,43 @@ export async function updatePack(
       (!saved.installing || saved.installing === version)
     );
   };
-  if (library.updatingPacks[id] || !sameTarget()) return null;
+  if (library.updatingPacks.has(id) || !sameTarget()) return null;
 
-  library.updatingPacks[id] = true;
-  if (library.importError?.instanceId === id) library.importError = null;
-  delete library.packErrors[id];
+  library.updatingPacks.set(id, instance);
+  library.imports.clearInstance(id);
   try {
-    const result = await api.updateModpack(id, version);
-    if (!sameTarget()) return null;
-    replaceInstance(result.instance);
-    if (result.manual.length) {
-      const downloads = [...library.importManual, ...result.manual];
-      library.importManual = [...new Map(downloads.map((item) => [item.url, item])).values()];
+    const result = await api.updateModpack(instance, version);
+    if (!sameTarget() || !applyPack(result.instance)) return null;
+    library.setDownloads(result.instance, result.manual);
+    if (result.modsLeftBehind) {
+      void notify({ kind: "info", title: instance.name, body: t("modpacks.modsLeftBehind") });
     }
-    if (result.modsLeftBehind) void notify(instance.name, t("modpacks.modsLeftBehind"));
     prepare(id);
     return result;
   } catch (error) {
-    // A failed update can have written its marker before the first file arrived.
+    // A final write can fail after the target version was saved.
     if (!pack?.installing) await refreshInstances();
     if (isCommandError(error) && error.kind === "cancelled") return null;
     if (!sameTarget()) return null;
     if (current()?.pack?.installing === version) {
-      library.packErrors[id] = isCommandError(error) ? error : UNKNOWN_ERROR;
+      library.packErrors.set(id, isCommandError(error) ? error : UNKNOWN_ERROR);
     }
     throw error;
   } finally {
-    delete library.updatingPacks[id];
+    if (library.updatingPacks.get(id) === instance) library.updatingPacks.delete(id);
   }
+}
+
+export function filesBusy(id: string) {
+  const status = library.launches.get(id)?.status;
+  return (
+    status === "running" ||
+    starting.has(id) ||
+    (status === "preparing" && !preparing.has(id)) ||
+    !!pendingPack(id) ||
+    library.updatingPacks.has(id) ||
+    library.tasks.has(id)
+  );
 }
 
 export function isPreparing(id: string): boolean {
@@ -214,121 +352,139 @@ export function isPreparing(id: string): boolean {
 const pendingUpdate: ContentTask = { stage: "updating", filesDone: 0, filesTotal: 0, percent: 0 };
 
 function downloadFor(id: string) {
-  const task = library.tasks[id];
+  const task = library.tasks.get(id);
   if (task) return task;
-  if (library.updatingPacks[id]) return pendingUpdate;
-  const launch = library.launches[id];
+  if (library.updatingPacks.has(id)) return pendingUpdate;
+  const launch = library.launches.get(id);
   return launch?.status === "preparing" ? launch : null;
 }
 
 // Keep the membership of the queue independent of its changing file counts and percentages.
-const downloading = $derived(library.instances.filter(({ id }) => downloadFor(id)));
+const downloading = $derived.by(() => {
+  const active = new Set([...library.tasks.keys(), ...library.updatingPacks.keys()]);
+  for (const [id, launch] of library.launches) {
+    if (launch.status === "preparing") active.add(id);
+  }
+  return Array.from(active);
+});
 
 export function downloadItems() {
-  return downloading.flatMap((instance) => {
-    const busy = activity(instance.id);
-    return busy ? [{ instance, busy }] : [];
+  return downloading.flatMap((id) => {
+    const instance = library.byId.get(id);
+    const busy = activity(id);
+    return instance && busy ? [{ instance, busy }] : [];
   });
 }
 
-/**
- * What the instance's Play button says while something downloads, and how far it got. A
- * download of its own leaves Play pressable, since a start takes it over at full speed.
- */
-export function activity(
-  id: string,
-): { label: string; percent: number; background: boolean } | null {
+export function downloadFailures() {
+  const failures = [];
+  for (const [id, launch] of library.launches) {
+    if (launch.status !== "failed" || !launch.background) continue;
+    const instance = library.byId.get(id);
+    if (instance) failures.push({ instance, error: launch.error });
+  }
+  return failures;
+}
+
+export interface LaunchActivity {
+  label: string;
+  component?: string;
+  percent: number;
+  background: boolean;
+  transfer?: LaunchProgress["transfer"];
+  count?: string;
+}
+
+export function activity(id: string): LaunchActivity | null {
   const task = downloadFor(id);
   if (!task) return null;
   if ("filesTotal" in task) {
+    if (task.stage === "copying") {
+      return { label: t("launch.copying"), percent: 0, background: false };
+    }
     const label =
       task.filesTotal > 0
         ? t(`launch.${task.stage}Count`, { done: task.filesDone, total: task.filesTotal })
         : t(`launch.${task.stage}`);
     return { label, percent: task.percent, background: false };
   }
-  const { stage, percent } = task;
-  if (preparing.has(id) && !starting.has(id)) {
-    const label = percent > 0 ? `${t("instances.play")} · ${percent}%` : t("instances.play");
-    return { label, percent, background: true };
+  const { stage, percent, transfer } = task;
+  const background = preparing.has(id) && !starting.has(id);
+  if (!stage) {
+    const label = t(starting.has(id) ? "launch.starting" : "launch.preparing");
+    return { label, percent, background };
   }
-  // Checking files already on disk can take a while without moving the progress bar.
-  let label: string;
-  if (stage === "mods") label = t("launch.mods");
-  else if (stage && percent > 0) label = t(`launch.${stage}`, { percent });
-  else label = t(starting.has(id) ? "launch.starting" : "launch.preparing");
-  return { label, percent, background: false };
-}
-
-export function importPack(path: string): Promise<Instance | null> {
-  return runImport(() => api.importPack(path));
-}
-
-export function installModpack(
-  source: Source,
-  projectId: string,
-  versionId: string | null,
-  title: string,
-): Promise<Instance | null> {
-  return runImport(() => api.installModpack(source, projectId, versionId, title));
-}
-
-async function runImport(task: () => Promise<ImportResult>): Promise<Instance | null> {
-  library.importing++;
-  library.importError = null;
-  library.importManual = [];
-  try {
-    const result = await task();
-    delete library.launches[result.instance.id];
-    replaceInstance(result.instance);
-    prepare(result.instance.id);
-    library.importManual = result.manual;
-    const { id, name } = result.instance;
-    void notify(t("notify.imported"), t("notify.importedBody", { name }), {
-      label: t("instances.open"),
-      run: () => goto(`/instance/${id}`),
-    });
-    return result.instance;
-  } catch (error) {
-    // Deleting the instance while it imports cancels the import; that is no error.
-    if (!isCommandError(error) || error.kind !== "cancelled") {
-      library.importError = isCommandError(error) ? error : UNKNOWN_ERROR;
-      if (library.importError.instanceId) {
-        library.packErrors[library.importError.instanceId] = library.importError;
-      }
+  if (stage === "mods") return { label: t("launch.mods"), percent, background };
+  if (transfer && transfer.filesTotal > 0) {
+    const { filesDone: done, filesTotal: total, bytesTotal } = transfer;
+    if (done === total) {
+      return { label: t("launch.finishing"), percent: 0, background };
     }
-    return null;
-  } finally {
-    library.importing--;
-    // Reread from disk: the list on screen may have been loaded while the import was running.
-    await refreshInstances();
+    const count = bytesTotal ? undefined : `${done}/${total}`;
+    const label = count
+      ? t(stage === "java" ? "launch.javaCount" : "launch.filesCount", { done, total })
+      : t(`launch.${stage}`, { percent });
+    const component = stage === "java" ? "Java" : count ? t("launch.fileLabel") : "Minecraft";
+    return { label, component, count, percent, background, transfer };
   }
+  const label = t(`launch.${stage}`, { percent });
+  if (background) return { label, percent, background };
+  const loader = library.byId.get(id)?.loader;
+  const component =
+    stage === "java"
+      ? "Java"
+      : stage === "loader" && loader
+        ? LOADER_NAMES[loader.loader]
+        : "Minecraft";
+  return { label, component, percent, background };
+}
+
+function addToLibrary({ instance, manual }: ImportResult) {
+  const { id, createdAt } = instance;
+  const current = library.byId.get(id);
+  if (current && current.createdAt !== createdAt) return false;
+  library.launches.delete(id);
+  if (current) applyPack(instance);
+  else {
+    listChanged = true;
+    library.instances = [instance, ...library.instances];
+  }
+  library.setDownloads(instance, manual);
+  prepare(id);
+  return true;
+}
+
+function applyPack({ id, createdAt, version, loader, pack }: Instance) {
+  return patchInstance({ id, createdAt }, { version, loader, pack });
 }
 
 export function patchInstance(
-  id: string,
-  changes: Partial<Pick<Instance, "autoJavaArgs" | "javaArgs" | "javaPath" | "maxMemoryMb">>,
+  { id, createdAt }: InstanceRef,
+  changes: Partial<Omit<Instance, keyof InstanceRef>>,
 ) {
-  const instance = library.instances.find((item) => item.id === id);
-  if (instance) replaceInstance({ ...instance, ...changes });
-}
-
-export function replaceInstance(updated: Instance) {
+  const current = library.byId.get(id);
+  if (!current || current.createdAt !== createdAt) return false;
   listChanged = true;
-  library.instances = library.instances.map((instance) =>
-    instance.id === updated.id ? updated : instance,
+  library.instances = library.instances.map((item) =>
+    item === current ? { ...current, ...changes } : item,
   );
+  return true;
 }
 
-export async function deleteInstance(id: string) {
-  await api.deleteInstance(id);
+export async function deleteInstance({ id, createdAt }: InstanceRef) {
+  await api.deleteInstance(id, createdAt);
   listChanged = true;
+  if (library.instances.some((item) => item.id === id && item.createdAt !== createdAt)) return;
   library.instances = library.instances.filter((instance) => instance.id !== id);
-  delete library.launches[id];
-  delete library.tasks[id];
-  if (library.importError?.instanceId === id) library.importError = null;
-  delete library.packErrors[id];
+  preparing.delete(id);
+  library.launches.delete(id);
+  library.tasks.delete(id);
+  library.crashes.delete(id);
+  library.updatingPacks.delete(id);
+  library.imports.clearInstance(id);
+  library.dismissDownloads({ id, createdAt });
   delete settings.instanceBackdrops[id];
+  if (settings.pinned.includes(id)) settings.pinned = settings.pinned.filter((pin) => pin !== id);
 }
 
 /** Starts the game in its menu, or joins the requested server or local world. */
@@ -344,76 +500,106 @@ export function play(
 async function start(id: string, server: string | null, world: string | null, maySignIn: boolean) {
   // Only a background download can be taken over. The launch command can resolve
   // just before game-started arrives, while the button still shows progress.
-  const current = library.launches[id]?.status;
-  if (
-    library.tasks[id] ||
-    library.updatingPacks[id] ||
-    pendingPack(id) ||
-    current === "running" ||
-    starting.has(id)
-  )
-    return;
-  if (current === "preparing" && !preparing.has(id)) return;
-  preparing.delete(id);
-  library.launches[id] = { status: "preparing", stage: null, percent: 0 };
-  delete library.crashes[id];
+  const target = library.byId.get(id);
+  if (filesBusy(id)) return;
+  const player = session.active;
+  const current = library.launches.get(id);
+  if (current?.status === "preparing" && current.cancelling) return;
+  const pending =
+    current?.status === "preparing" && current.transfer ? preparing.get(id) : undefined;
   starting.add(id);
   let needsSignIn: CommandError | null = null;
   try {
+    if (pending) {
+      // Reusing the transfer keeps in-flight files and their verified progress.
+      const ready = await pending;
+      if (current?.status === "preparing" && current.cancelQueuedPlay) return;
+      if (session.active !== player || library.byId.get(id)?.createdAt !== target?.createdAt)
+        return;
+      if (!ready) {
+        const failed = library.launches.get(id);
+        if (failed?.status === "failed" && failed.background) {
+          library.setLaunch(id, { status: "failed", error: failed.error, server, world });
+        }
+        return;
+      }
+    }
+    preparing.delete(id);
+    library.setLaunch(id, { status: "preparing", stage: null, percent: 0 });
+    library.crashes.delete(id);
     await api.launchInstance(id, server, world);
   } catch (error) {
     if (isCommandError(error) && error.kind === "cancelled") {
-      delete library.launches[id];
+      library.launches.delete(id);
     } else if (maySignIn && isCommandError(error) && SIGN_IN_KINDS.has(error.kind)) {
-      delete library.launches[id];
+      library.launches.delete(id);
       needsSignIn = error;
     } else {
-      library.launches[id] = {
+      library.setLaunch(id, {
         status: "failed",
+        server,
+        world,
         error: isCommandError(error) ? error : UNKNOWN_ERROR,
-      };
+      });
     }
   } finally {
     starting.delete(id);
   }
-  if (needsSignIn && (await signInToPlay(needsSignIn))) {
+  if (
+    needsSignIn &&
+    session.active === player &&
+    (await signInToPlay(needsSignIn)) &&
+    library.byId.get(id)?.createdAt === target?.createdAt
+  ) {
     await start(id, server, world, false);
   }
 }
 
 /** Stops a start that is still downloading; the Play button comes back as it was. */
 export async function cancelStart(id: string) {
-  await api.cancelLaunch(id);
+  const launch = library.launches.get(id);
+  if (launch?.status !== "preparing" || launch.cancelling) return;
+  launch.cancelling = true;
+  if (preparing.has(id) && starting.has(id)) launch.cancelQueuedPlay = true;
+  try {
+    await api.cancelLaunch(id);
+  } catch (error) {
+    if (library.launches.get(id) !== launch) return;
+    if (isCommandError(error) && error.kind === "cancelled") return;
+    void notify({ kind: "error", title: instanceName(id), body: describeError(error) });
+  } finally {
+    launch.cancelling = false;
+  }
 }
 
 export function instanceName(id: string) {
-  return library.instances.find((instance) => instance.id === id)?.name ?? id;
+  return library.byId.get(id)?.name ?? id;
 }
 
 /** Asks the game to save and quit; the button says so until it has. */
 export async function stop(id: string) {
-  const launch = library.launches[id];
+  const launch = library.launches.get(id);
   if (launch?.status !== "running" || launch.stopping) return;
   launch.stopping = true;
   try {
     if (await api.stopInstance(id)) return;
     // The game may have exited or another window may already be stopping it.
     const current = (await api.runningGames()).find((game) => game.id === id);
-    if (library.launches[id] !== launch) return;
+    if (library.launches.get(id) !== launch) return;
     if (current) launch.stopping = current.stopping;
-    else delete library.launches[id];
+    else library.launches.delete(id);
   } catch {
-    if (library.launches[id] !== launch) return;
+    if (library.launches.get(id) !== launch) return;
     launch.stopping = false;
-    void notify(instanceName(id), t("instances.stopFailed"));
+    void notify({ kind: "error", title: instanceName(id), body: t("instances.stopFailed") });
   }
 }
 
 /** What Discord shows under the launcher's name: the running instance, or nothing much. */
 export function discordPresence(): DiscordPresence {
-  for (const [id, launch] of Object.entries(library.launches)) {
+  for (const [id, launch] of library.launches) {
     if (launch.status !== "running") continue;
-    const instance = library.instances.find((instance) => instance.id === id);
+    const instance = library.byId.get(id);
     if (instance) {
       const loader = instance.loader ? ` · ${LOADER_NAMES[instance.loader.loader]}` : "";
       return {
@@ -428,44 +614,43 @@ export function discordPresence(): DiscordPresence {
 
 export function registerImport(instance: Instance) {
   const { id } = instance;
-  if (!library.instances.some((entry) => entry.id === id)) {
+  const current = library.byId.get(id);
+  if (current && current.createdAt !== instance.createdAt) return;
+  if (!current) {
     listChanged = true;
     library.instances = [instance, ...library.instances];
   }
-  library.tasks[id] ??= { stage: "importing", filesDone: 0, filesTotal: 0, percent: 0 };
-}
-
-function percent({ bytesDone, bytesTotal }: LaunchProgress | ContentProgress) {
-  if (bytesTotal <= 0) return 0;
-  return Math.min(100, Math.floor((bytesDone * 100) / bytesTotal));
+  if (!library.tasks.has(id))
+    library.setTask(id, { stage: "importing", filesDone: 0, filesTotal: 0, percent: 0 });
 }
 
 export function reportLaunch(progress: LaunchProgress) {
-  const { instanceId: id, stage } = progress;
+  const { instanceId: id, stage, percent, transfer } = progress;
   if (!starting.has(id) && !preparing.has(id)) return;
-  const launch = library.launches[id];
+  const launch = library.launches.get(id);
   if (launch?.status === "running") return;
   if (launch?.status === "preparing") {
     launch.stage = stage;
-    launch.percent = percent(progress);
+    launch.percent = percent;
+    launch.transfer = transfer;
   } else {
-    library.launches[id] = { status: "preparing", stage, percent: percent(progress) };
+    library.setLaunch(id, { status: "preparing", stage, percent, transfer });
   }
 }
 
 export function reportContent(progress: ContentProgress) {
-  const { instanceId: id, stage, filesDone, filesTotal } = progress;
+  const { instanceId: id, stage, filesDone, filesTotal, percent } = progress;
   if (stage === null) {
-    delete library.tasks[id];
+    library.tasks.delete(id);
     return;
   }
-  const task = library.tasks[id];
+  const task = library.tasks.get(id);
   if (task) {
     task.stage = stage;
     task.filesDone = filesDone;
     task.filesTotal = filesTotal;
-    task.percent = percent(progress);
+    task.percent = percent;
   } else {
-    library.tasks[id] = { stage, filesDone, filesTotal, percent: percent(progress) };
+    library.setTask(id, { stage, filesDone, filesTotal, percent });
   }
 }

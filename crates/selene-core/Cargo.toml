@@ -11,27 +11,35 @@ publish = false
 
 [dependencies]
 base64 = "0.23.1"
+bytes = "1.12.2"
+crc32fast = "1.5.6"
 fastnbt = "2.6.3"
-flate2 = "1.1.10"
+flate2 = "1.1.11"
 futures-util = "0.3.34"
-getrandom = "0.4.3"
-jiff = { version = "1.1.0", default-features = false, features = ["std", "serde"] }
-log = "0.4.34"
+getrandom = "0.4.4"
+jiff = { version = "1.1.1", default-features = false, features = ["std", "serde"] }
+log = "0.4.35"
 md-5 = { version = "0.11.0", default-features = false }
+png = "0.18.1"
+quick-xml = { version = "0.43.0", features = ["serialize"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "form", "query", "stream", "rustls", "http2", "multipart", "gzip", "brotli"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "hooks", "limits"] }
+same-file = "1.0.6"
+semver = "1.0.28"
+serde = { version = "1.0.230", features = ["derive"] }
+serde-saphyr = { version = "3.1.0", default-features = false, features = ["deserialize"] }
+serde_json = "1.0.157"
 sha1 = "0.11.0"
-sha2 = "0.11.1"
-thiserror = "2.0.21"
+sha2 = "0.11.3"
+thiserror = "2.0.24"
 tempfile = "3.27.0"
-tokio = { version = "1.54.2", features = ["fs", "io-util", "rt", "macros", "process", "sync", "net", "time"] }
-url = "2.5.8"
-zip = { version = "9.1.2", default-features = false, features = ["deflate"] }
+tokio = { version = "1.55.0", features = ["fs", "io-util", "rt", "macros", "process", "sync", "net", "time"] }
+url = "2.5.9"
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 
 [lints]
 workspace = true
 
 [dev-dependencies]
-http = "1.5.0"
-tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "test-util"] }
+http = "1.6.0"
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "test-util"] }

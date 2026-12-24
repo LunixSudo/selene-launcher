@@ -1,5 +1,9 @@
 import type { AfterNavigate } from "$app/navigation";
 
+export function instanceHref(id: string) {
+  return `/instance/${encodeURIComponent(id)}`;
+}
+
 /** How many steps back the window's history still stays inside the launcher. */
 let depth = 0;
 
@@ -21,8 +25,17 @@ export function trackNavigation(navigation: AfterNavigate) {
  * way home instead of bouncing between the last two pages. Returns false when there is no
  * page to go back to.
  */
-export function goBack(): boolean {
-  if (depth === 0) {
+export function goBack(destination?: string): boolean {
+  const navigation = window.navigation;
+  const current = navigation?.currentEntry;
+  if (current) {
+    if (!navigation.canGoBack) return false;
+    if (
+      destination &&
+      navigation.entries()[current.index - 1]?.url !== new URL(destination, location.href).href
+    )
+      return false;
+  } else if (depth === 0 || destination) {
     return false;
   }
   history.back();

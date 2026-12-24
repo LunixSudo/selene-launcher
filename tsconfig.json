@@ -1,6 +1,7 @@
 {
   "extends": "$app/tsconfig",
   "include": ["src", "*"],
+  "contentMappers": [{ "package": "@sveltejs/ts-content-mapper", "include": ["src/**/*"] }],
   "exclude": ["src/service-worker"],
   "compilerOptions": {
     "allowJs": true,
@@ -11,6 +12,12 @@
     "skipLibCheck": true,
     "sourceMap": true,
     "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitReturns": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
     "moduleResolution": "bundler"
   }
 }

@@ -35,9 +35,9 @@
   <legend class="sr-only">{label}</legend>
   <div class={["gallery", { instance: name === "instance-backdrop" }]}>
     {#each choices as option (option)}
-      {@const id = option === "app" ? settings.backdrop : option}
-      {@const design = designs.get(id)}
-      {@const kind = design?.shader ?? id}
+      {const id = $derived(option === "app" ? settings.backdrop : option)}
+      {const design = $derived(designs.get(id))}
+      {const kind = $derived(design?.shader ?? id)}
       <label class="backdrop radio-card">
         <input type="radio" {name} value={option} bind:group={value}>
         <span

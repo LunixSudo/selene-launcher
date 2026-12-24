@@ -1,4 +1,3 @@
-use super::install::manual_downloads;
 use super::{Content, ManualDownload};
 use crate::cfpack::{self, PackManifest};
 use crate::download::Progress;
@@ -6,6 +5,7 @@ use crate::instance::Instance;
 use crate::loader::LoaderVersion;
 use crate::mrpack::{self, ExportOptions, PackIndex};
 use crate::{Error, Result};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -34,15 +34,20 @@ pub enum Pack {
 
 impl Pack {
     pub async fn read(path: &Path) -> Result<Self> {
-        let is_zip = path
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"));
         let file = path.to_owned();
         tokio::task::spawn_blocking(move || {
-            if is_zip {
-                cfpack::read_manifest(&file).map(Self::Curseforge)
+            let mut archive = mrpack::open(&file)?;
+            let modrinth = archive.index_for_name(mrpack::INDEX_FILE).is_some();
+            let curseforge = archive.index_for_name(cfpack::MANIFEST_FILE).is_some();
+            let zip = file
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
+            if modrinth && (!curseforge || !zip) {
+                mrpack::read_index(&mut archive).map(Self::Modrinth)
+            } else if curseforge {
+                cfpack::read_manifest(&mut archive).map(Self::Curseforge)
             } else {
-                mrpack::read_index(&file).map(Self::Modrinth)
+                Err(Error::InvalidPack("missing modpack index".into()))
             }
         })
         .await
@@ -70,52 +75,74 @@ impl Pack {
         }
     }
 
-    /// Puts the pack's files in the game folder. Returns the add-ons it placed and the mods
-    /// that have to be downloaded by hand.
     pub async fn install(
         &self,
         content: &Content<'_>,
         path: &Path,
         game_dir: &Path,
         on_progress: impl Fn(Progress) + Sync,
-    ) -> Result<(Vec<String>, Vec<ManualDownload>)> {
+    ) -> Result<Vec<ManualDownload>> {
+        let (files, manual) = self.prepare(content, path, game_dir, on_progress).await?;
+        files.install(game_dir).await?;
+        Ok(manual)
+    }
+
+    pub(super) async fn prepare(
+        &self,
+        content: &Content<'_>,
+        path: &Path,
+        game_dir: &Path,
+        on_progress: impl Fn(Progress) + Sync,
+    ) -> Result<(mrpack::files::Prepared, Vec<ManualDownload>)> {
         match self {
             Self::Modrinth(index) => {
-                let (addons, skipped) =
-                    mrpack::install(content.client, path, index, game_dir, on_progress).await?;
+                let (files, skipped) =
+                    mrpack::prepare(content.client, path, index, game_dir, on_progress).await?;
                 let manual = skipped
                     .iter()
                     .map(|path| ManualDownload::unlinked(path))
                     .collect();
-                Ok((addons, manual))
+                Ok((files, manual))
             }
             Self::Curseforge(manifest) => {
-                let curseforge = content.curseforge_api()?;
-                let installed = cfpack::install(
+                cfpack::prepare(
                     content.client,
-                    curseforge,
+                    content.curseforge,
                     path,
                     manifest,
                     game_dir,
                     on_progress,
                 )
-                .await?;
-                let manual = manual_downloads(curseforge, &installed.manual).await;
-                Ok((installed.addons, manual))
+                .await
             }
         }
     }
 }
 
 impl Content<'_> {
+    pub async fn read_import(&self, path: &Path) -> Result<Pack> {
+        let pack = Pack::read(path).await?;
+        if let Pack::Curseforge(manifest) = &pack
+            && manifest.requires_catalog()
+        {
+            self.curseforge_api()?;
+        }
+        Ok(pack)
+    }
+
     pub async fn export_pack(
         &self,
         instance_id: &str,
+        created_at: Timestamp,
         path: &Path,
         folders: Vec<String>,
         format: PackFormat,
     ) -> Result<()> {
-        let instance = self.instances.require(instance_id).await?;
+        let instance = self
+            .instances
+            .require_created(instance_id, created_at)
+            .await?;
+        instance.ensure_pack_ready()?;
         let options = ExportOptions {
             name: instance.name,
             game_version: instance.version,

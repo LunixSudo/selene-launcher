@@ -1,6 +1,7 @@
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type CrashReport, type GameExited, type GameLog } from "#lib/api.ts";
+import { instanceHref } from "#lib/history.ts";
 import { t } from "#lib/i18n/index.svelte.ts";
 import { notify } from "#lib/notify.ts";
 import { goto } from "$app/navigation";
@@ -24,8 +25,8 @@ export function onGameLog(listener: (log: GameLog) => void) {
 }
 
 function showCrash(id: string, crash: CrashReport) {
-  library.crashes[id] = crash;
-  void goto(`/instance/${id}`);
+  library.crashes.set(id, crash);
+  void goto(instanceHref(id));
 }
 
 function logFailure(operation: string) {
@@ -33,8 +34,12 @@ function logFailure(operation: string) {
 }
 
 function started(id: string) {
-  library.launches[id] = { status: "running", since: Date.now() };
-  void notify(t("notify.gameReady", { name: instanceName(id) }), t("notify.gameReadyBody"));
+  library.setLaunch(id, { status: "running", since: Date.now() });
+  void notify({
+    kind: "success",
+    title: t("notify.gameReady", { name: instanceName(id) }),
+    body: t("notify.gameReadyBody"),
+  });
   void refreshInstances();
   if (settings.afterLaunch === "minimize") {
     void getCurrentWindow()
@@ -48,7 +53,7 @@ function started(id: string) {
 }
 
 function exited({ instanceId: id, crash }: GameExited) {
-  delete library.launches[id];
+  library.launches.delete(id);
   if (crash) showCrash(id, crash);
   void refreshInstances();
   if (settings.afterLaunch === "minimize" && settings.restoreAfterGame) {
@@ -131,8 +136,8 @@ export class GameEvents {
     } else logFailure("read crash reports");
     if (running.status === "fulfilled") {
       for (const { id, stopping } of running.value) {
-        if (changed.has(id) || library.launches[id]?.status === "running") continue;
-        library.launches[id] = { status: "running", since: Date.now(), stopping };
+        if (changed.has(id) || library.launches.get(id)?.status === "running") continue;
+        library.setLaunch(id, { status: "running", since: Date.now(), stopping });
       }
     } else logFailure("read running games");
     changed = undefined;

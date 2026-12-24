@@ -8,7 +8,10 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
 vi.mock("$app/navigation", () => ({ goto: vi.fn() }));
 vi.mock("#lib/i18n/index.svelte.ts", () => ({ t: (key: string) => key }));
-vi.mock("#lib/i18n/local-servers.ts", () => ({ serverError: String }));
+vi.mock("#lib/i18n/local-servers.ts", async (original) => ({
+  ...(await original<typeof import("#lib/i18n/local-servers.ts")>()),
+  serverText: String,
+}));
 
 let workspace: ServerWorkspace;
 let running: boolean;
@@ -42,8 +45,70 @@ async function confirm() {
   await workspace.confirm(request.action);
 }
 
+test("manual backups respect the server state and coalesce repeated clicks", async () => {
+  running = true;
+  await workspace.createCopy();
+  expect(invoke).not.toHaveBeenCalled();
+  running = false;
+  const pending = Promise.withResolvers<void>();
+  const copy = {
+    id: "snapshot-manual-A",
+    engine: "paper",
+    version: "1.21.4",
+    timestamp: 100,
+    manual: true,
+  };
+  vi.mocked(invoke).mockReturnValueOnce(pending.promise).mockResolvedValueOnce([copy]);
+  const first = workspace.createCopy();
+  await workspace.createCopy();
+  expect(vi.mocked(invoke).mock.calls).toEqual([["create_server_snapshot", { id: String(id) }]]);
+  pending.resolve();
+  await first;
+  expect(workspace.copies).toEqual([copy]);
+  expect(workspace.busy).toBe(false);
+  expect(workspace.status).toBe("workbench.backupCreated");
+});
+
+test("incomplete backups are visible but have no restore or trash action", () => {
+  const copy = { id: "snapshot-A", engine: null, version: null, timestamp: 100, manual: false };
+  workspace.copies = [copy];
+  workspace.askDeleteCopy(copy, "snapshot-A");
+  workspace.askRestoreCopy(copy, copy.id);
+  expect(workspace.pending).toBeNull();
+  expect(workspace.confirming).toBe(false);
+  expect(workspace.copies).toEqual([copy]);
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+test("restoring rechecks the list and the running state after confirmation", async () => {
+  const copy = {
+    id: "snapshot-A",
+    engine: "paper" as const,
+    version: "1.21.4",
+    timestamp: 100,
+    manual: false,
+  };
+  workspace.copies = [copy];
+  workspace.askRestoreCopy(copy, "Paper");
+  workspace.copies = [];
+  await confirm();
+  expect(invoke).not.toHaveBeenCalled();
+  workspace.copies = [copy];
+  workspace.askRestoreCopy(copy, "Paper");
+  running = true;
+  await confirm();
+  expect(invoke).not.toHaveBeenCalled();
+  expect(workspace.error).not.toBe("");
+});
+
 test("a snapshot can only move to trash if it is still listed and the server is stopped", async () => {
-  const copy = { id: "snapshot-A", engine: "paper" as const, version: "1.21.4", timestamp: 100 };
+  const copy = {
+    id: "snapshot-A",
+    engine: "paper" as const,
+    version: "1.21.4",
+    timestamp: 100,
+    manual: false,
+  };
   const other = { ...copy, id: "snapshot-B" };
   workspace.copies = [copy, other];
   workspace.askDeleteCopy(copy, "Paper");
@@ -102,6 +167,27 @@ test("reselecting a file retains the document, refreshing it blocks stale edits 
   expect(workspace.dirty).toBe(false);
 });
 
+test("the worlds panel does not load a hidden editor tab or forget its selection", async () => {
+  vi.mocked(invoke).mockResolvedValueOnce("text").mockRejectedValueOnce("removed file");
+  await workspace.openFile("config.yml");
+  unmount();
+  workspace = new ServerWorkspace(() => ({ id: String(id), worlds: true, running }));
+  unmount = workspace.mount();
+  expect(workspace.session.selected).toBe("config.yml");
+  expect(workspace.readOnly).toBe(false);
+  expect(invoke).toHaveBeenCalledTimes(1);
+});
+
+test("leaving the server while drafts flush cancels opening the native editor", async () => {
+  const pending = Promise.withResolvers<void>();
+  vi.spyOn(workspace.session, "finish").mockReturnValueOnce(pending.promise);
+  const opening = workspace.openEditor("file.md", true);
+  unmount();
+  pending.resolve();
+  await opening;
+  expect(invoke).not.toHaveBeenCalled();
+});
+
 test("refreshing the document leaves a separately selected folder open", async () => {
   vi.mocked(invoke).mockResolvedValue("text");
   await workspace.openFile("src/app.js");
@@ -150,7 +236,11 @@ test("a server that is running cannot be edited or saved", async () => {
 });
 
 test("a failed native filename check never creates a local draft", async () => {
-  vi.mocked(invoke).mockRejectedValueOnce(new Error("local server: invalidPath"));
+  vi.mocked(invoke).mockRejectedValueOnce({
+    kind: "core",
+    serverCode: "invalidPath",
+    message: "test",
+  });
   workspace.beginCreate();
   workspace.name = "server.jar";
   await workspace.createFile();
@@ -196,8 +286,8 @@ test("closing the create dialog ignores a late result of native validation", asy
 test("a save conflict and a failed reload keep the local draft intact", async () => {
   vi.mocked(invoke)
     .mockResolvedValueOnce("disk")
-    .mockRejectedValueOnce(new Error("local server: editConflict"))
-    .mockRejectedValueOnce(new Error("local server: io"));
+    .mockRejectedValueOnce({ kind: "core", serverCode: "editConflict", message: "test" })
+    .mockRejectedValueOnce({ kind: "core", serverCode: "io", message: "test" });
   await workspace.openFile("file.md");
   workspace.edit("local");
   await workspace.saveFile();
@@ -207,6 +297,21 @@ test("a save conflict and a failed reload keep the local draft intact", async ()
   expect(workspace.error).toBe("errors.io");
   expect(workspace.file?.text).toBe("local");
   expect(workspace.dirty).toBe(true);
+});
+
+test("discarding after a slow reload preserves a draft replaced during that read", async () => {
+  const pending = Promise.withResolvers<string>();
+  vi.mocked(invoke).mockResolvedValueOnce("disk").mockReturnValueOnce(pending.promise);
+  await workspace.openFile("file.md");
+  workspace.edit("local");
+  workspace.discard();
+  const discarding = confirm();
+  workspace.session.update("file.md", { path: "file.md", text: "newer", original: "disk" });
+  pending.resolve("disk");
+  await discarding;
+  expect(workspace.file?.text).toBe("newer");
+  expect(workspace.dirty).toBe(true);
+  expect(workspace.session.flush).not.toHaveBeenCalled();
 });
 
 test("losing draft storage does not silently discard the tab being closed", async () => {
@@ -231,6 +336,25 @@ test("a close confirmation cannot discard a newer draft from the other window", 
   expect(workspace.session.tabs).toEqual(["file.md"]);
   expect(workspace.file?.text).toBe("other");
 });
+
+test.each([true, false])(
+  "a newer draft survives closing the tab during a flush (failed = %s)",
+  async (failed) => {
+    vi.mocked(invoke).mockResolvedValueOnce("disk");
+    await workspace.openFile("file.md");
+    workspace.edit("local");
+    const pending = Promise.withResolvers<void>();
+    vi.mocked(workspace.session.flush).mockReturnValueOnce(pending.promise);
+    workspace.closeTab("file.md");
+    const closing = confirm();
+    workspace.session.update("file.md", { path: "file.md", text: "newer", original: "disk" });
+    if (failed) pending.reject(new Error("full"));
+    else pending.resolve();
+    await closing;
+    expect(workspace.session.tabs).toEqual(["file.md"]);
+    expect(workspace.file?.text).toBe("newer");
+  },
+);
 
 test("closing the final tab while loading ignores the in-flight response", async () => {
   const result = Promise.withResolvers<string>();

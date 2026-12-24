@@ -20,6 +20,7 @@ export const session = $state({
 
 /** Set while the user stops a sign-in from the launcher, which needs no message. */
 let cancelling = false;
+let pendingCancel: Promise<void> | undefined;
 
 export function activeAccount(): Account | undefined {
   return session.accounts.find((account) => account.id === session.active);
@@ -51,19 +52,21 @@ export async function signIn(): Promise<boolean> {
   if (session.signingIn || session.changing) return false;
   session.signingIn = true;
   session.error = null;
+  if (pendingCancel) await pendingCancel;
   cancelling = false;
   try {
     const account = await api.signIn();
     clearSkinProfile();
     session.expired = session.expired.filter((id) => id !== account.id);
     const loaded = await loadAccounts();
-    // Instances added before signing in could not download their game yet.
+    if (cancelling || !loaded || session.active !== account.id) return false;
     void prepareAll();
-    return loaded && session.active === account.id;
+    return true;
   } catch (error) {
+    if (cancelling) return false;
     if (isCommandError(error) && error.kind === "needsPlayerName") {
       session.naming = "create";
-    } else if (!(cancelling && isCommandError(error) && error.kind === "signInCancelled")) {
+    } else {
       session.error = isCommandError(error) ? error : { kind: "core", message: String(error) };
     }
     return false;
@@ -84,9 +87,19 @@ export function signInToPlay(reason: CommandError): Promise<boolean> {
   return signIn();
 }
 
-export async function cancelSignIn() {
+export function cancelSignIn(): Promise<void> {
+  if (pendingCancel) return pendingCancel;
   cancelling = true;
-  await api.cancelSignIn();
+  pendingCancel = api
+    .cancelSignIn()
+    .catch(() => {
+      cancelling = false;
+      toast({ kind: "error", title: t("account.menu"), body: t("errors.core") });
+    })
+    .finally(() => {
+      pendingCancel = undefined;
+    });
+  return pendingCancel;
 }
 
 export async function signOut(id: string) {
@@ -102,7 +115,7 @@ export async function signOut(id: string) {
     session.expired = session.expired.filter((entry) => entry !== id);
     await loadAccounts();
   } catch {
-    toast({ title: t("account.menu"), body: t("account.signOutFailed") });
+    toast({ kind: "error", title: t("account.menu"), body: t("account.signOutFailed") });
   } finally {
     session.changing = false;
   }
@@ -119,7 +132,7 @@ export async function switchAccount(id: string) {
     clearSkinProfile();
     session.active = id;
   } catch {
-    toast({ title: t("account.menu"), body: t("account.switchFailed") });
+    toast({ kind: "error", title: t("account.menu"), body: t("account.switchFailed") });
   } finally {
     session.changing = false;
   }
@@ -132,7 +145,8 @@ export async function savePlayerName(name: string) {
     await loadAccounts();
     void prepareAll();
   } else {
-    await api.changeName(name);
+    if (!session.active) throw new Error(t("errors.notSignedIn"));
+    await api.changeName(session.active, name);
     clearSkinProfile();
     await loadAccounts();
   }

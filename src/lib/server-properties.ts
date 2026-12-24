@@ -5,7 +5,7 @@ export interface ResourcePack {
 }
 
 export function supportsRequiredPack(version: string): boolean {
-  const [major, minor] = version.split(".").map(Number);
+  const [major = 0, minor = 0] = version.split(".", 2).map(Number);
   return major > 1 || (major === 1 && minor >= 17);
 }
 
@@ -33,7 +33,7 @@ export function readResourcePack(properties: string): ResourcePack {
         line,
       );
     if (!match) continue;
-    const value = unescapeProperty(match[2]);
+    const value = unescapeProperty(match[2] ?? "");
     if (match[1] === "resource-pack") result.url = value;
     if (match[1] === "resource-pack-sha1") result.sha1 = value;
     if (match[1] === "require-resource-pack") result.required = value.toLowerCase() === "true";
@@ -44,20 +44,20 @@ export function readResourcePack(properties: string): ResourcePack {
 export function packProperties(properties: string, pack: ResourcePack): string {
   const url = pack.url.trim();
   const sha1 = url ? pack.sha1.trim().toLowerCase() : "";
-  if (sha1 && !/^[0-9a-f]{40}$/.test(sha1)) throw new Error("local server: invalidPackHash");
+  if (sha1 && !/^[0-9a-f]{40}$/.test(sha1)) throw new Error("invalidPackHash");
   let href = "";
   if (url) {
     let parsed: URL;
     try {
       parsed = new URL(url);
     } catch {
-      throw new Error("local server: invalidPackUrl");
+      throw new Error("invalidPackUrl");
     }
     if (
       !["https:", "http:"].includes(parsed.protocol) ||
       [...url].some((char) => char < " " || char === "\\")
     ) {
-      throw new Error("local server: invalidPackUrl");
+      throw new Error("invalidPackUrl");
     }
     href = parsed.href;
   }

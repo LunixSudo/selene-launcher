@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { CatalogPage, Source } from "#lib/api.ts";
+import { listen } from "@tauri-apps/api/event";
+import type { CatalogPage, LogSnapshot, Source } from "#lib/api.ts";
 
 export type Engine = keyof typeof engines;
 export type Phase = "starting" | "running" | "stopping" | "stopped" | "failed";
@@ -14,11 +15,40 @@ export interface LocalServer {
   memoryMb: number;
 }
 
+export interface ServerArchive {
+  path: string;
+  name: string;
+  engine: Engine | null;
+  version: string | null;
+  size: number;
+  modified: number | null;
+}
+
+export interface InstallProgress {
+  stage: "engine" | "java" | "installer" | "libraries" | "loader" | "backup" | "import";
+  bytesDone: number;
+  bytesTotal: number;
+  percent: number | null;
+}
+
 export interface Addon {
   name: string;
   enabled: boolean;
   sha1: string;
   fingerprint: number | null;
+}
+
+export interface DeclaredCommand {
+  name: string;
+  plugin: string | null;
+  aliases: string[];
+  usage: string[];
+}
+
+export interface CommandResources {
+  registries: Record<string, string[]>;
+  packs: Record<string, boolean | null>;
+  parameters?: Record<string, string[]>;
 }
 
 export interface AddonMatch {
@@ -30,18 +60,23 @@ export interface AddonMatch {
   version: string;
   update: { id: string; label: string } | null;
 }
-export interface Snapshot {
+type CommandForm = string | { usage: string } | { redirect: string };
+export type ServerHelp = Readonly<Record<string, readonly CommandForm[]>>;
+
+export interface Snapshot extends LogSnapshot {
+  commandHelp?: ServerHelp;
+  completionSession?: number | null;
   phase: Phase;
-  lines: string[];
-  end: number;
+  players?: string[];
 }
 
-export interface ServerBackup {
+export type ServerUpdate = Pick<Snapshot, "phase" | "end" | "completionSession"> & { id: string };
+
+export type ServerBackup = {
   id: string;
   timestamp: number;
-  engine: Engine;
-  version: string;
-}
+  manual: boolean;
+} & ({ engine: Engine; version: string } | { engine: null; version: null });
 
 export const engines = {
   vanilla: "Vanilla",
@@ -95,6 +130,7 @@ export const local = {
         clean,
       },
     }),
+  createBackup: (id: string) => invoke<void>("create_server_snapshot", { id }),
   deleteBackup: (id: string, snapshot: string) =>
     invoke<void>("delete_server_snapshot", { id, snapshot }),
   backups: (id: string) => invoke<ServerBackup[]>("server_snapshots", { id }),
@@ -106,15 +142,25 @@ export const local = {
   configure: (id: string, name: string, port: number, memoryMb: number) =>
     invoke<LocalServer>("configure_local_server", { id, name, port, memoryMb }),
   versions: serverVersions,
+  inspectArchive: (path: string) =>
+    invoke<ServerArchive | null>("inspect_server_archive", { path }),
   create: (
     options: Pick<LocalServer, "name" | "engine" | "port" | "version" | "memoryMb"> & {
       acceptEula: boolean;
+      archive?: ServerArchive;
     },
   ) => invoke<LocalServer>("create_local_server", { options }),
   folder: (id: string) => invoke<void>("open_local_server", { id }),
   start: (id: string) => invoke<void>("start_local_server", { id }),
   command: (id: string, command: string) => invoke<void>("local_server_command", { id, command }),
+  suggest: (id: string, session: number, prefix: string) =>
+    invoke<string[]>("local_server_suggestions", { id, session, prefix }),
+  observeConsole: (changed: (update: ServerUpdate) => void) =>
+    listen<ServerUpdate>("server-output", ({ payload }) => changed(payload)),
   console: (id: string, after: number) => invoke<Snapshot>("local_server_console", { id, after }),
+  commands: (id: string) => invoke<DeclaredCommand[]>("local_server_commands", { id }),
+  resources: (id: string) =>
+    invoke<CommandResources>("local_server_resources", { id }).catch(() => undefined),
   addons: (id: string) => invoke<Addon[]>("local_server_addons", { id }),
   inspect: (id: string, files: Addon[]) =>
     invoke<{ matches: AddonMatch[]; failed: Source[] }>("inspect_server_addons", { id, files }),

@@ -14,12 +14,11 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use url::Url;
 
-use crate::{Error, Result};
+use crate::{Error, Result, http};
 
 pub const CLIENT_ID: &str = "e193bac3-0149-4777-bd09-91afa62cd0f3";
 const CALLBACK_READ_TIMEOUT: Duration = Duration::from_secs(5);
 const SERVICE_RETRIES: u32 = 3;
-const SERVICE_MAX_WAIT: Duration = Duration::from_secs(8);
 
 const AUTHORIZE_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize";
 const TOKEN_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
@@ -502,23 +501,13 @@ pub(crate) async fn send_to_services(
             return Ok(response);
         }
         attempt += 1;
-        let wait = retry_after(&response)
-            .unwrap_or(Duration::from_secs(1 << attempt))
-            .min(SERVICE_MAX_WAIT);
+        let wait = http::retry_after(&response).unwrap_or(Duration::from_secs(1 << attempt));
+        if wait > http::MAX_RETRY_WAIT {
+            return Ok(response);
+        }
+        drop(response);
         tokio::time::sleep(wait).await;
     }
-}
-
-fn retry_after(response: &Response) -> Option<Duration> {
-    let seconds = response
-        .headers()
-        .get(reqwest::header::RETRY_AFTER)?
-        .to_str()
-        .ok()?
-        .trim()
-        .parse()
-        .ok()?;
-    Some(Duration::from_secs(seconds))
 }
 
 /// Pulls the authorization code out of the redirect's request line, e.g.

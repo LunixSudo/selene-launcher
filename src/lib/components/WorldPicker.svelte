@@ -1,9 +1,9 @@
 <script lang="ts">
   import { t } from "#lib/i18n/index.svelte.ts";
-  import type { DataPackWorlds } from "#lib/state/data-pack-worlds.svelte.ts";
+  import type { InstanceWorlds } from "#lib/state/instance-worlds.svelte.ts";
   import Select from "./Select.svelte";
 
-  let { worlds }: { worlds: DataPackWorlds } = $props();
+  let { worlds }: { worlds: InstanceWorlds } = $props();
   const id = $props.id();
 </script>
 
@@ -17,14 +17,14 @@
 {:else if !worlds.options}
   <p class="hint" role="status">{t("instance.loadingMore")}</p>
 {:else if worlds.options.length === 0}
-  <p class="hint">{t("content.noWorlds")}</p>
+  <p class="hint reveal">{t("content.noWorlds")}</p>
 {:else}
-  <div class="picker">
+  <div class="picker reveal">
     <label for={id}>{t("content.world")}</label>
     <div class="select">
       <Select
         {id}
-        bind:value={() => worlds.folder ?? "", (folder) => worlds.select(folder)}
+        bind:value={() => worlds.dataPackFolder ?? "", (folder) => worlds.selectDataPack(folder)}
         options={worlds.options}
         placeholder={t("content.chooseWorld")}
       />

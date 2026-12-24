@@ -1,0 +1,6 @@
+name: SeleneCompletions
+version: "0.1.0"
+main: io.github.lunixsudo.selene.completions.SeleneCompletions
+api-version: "1.21.4"
+description: Tab completion for the local Selene server console.
+author: LunixSudo

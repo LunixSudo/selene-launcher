@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { api, type CatalogHit, type CatalogPage, type InstallPreview } from "#lib/api.ts";
+import {
+  type AddonFileRef,
+  api,
+  type CatalogHit,
+  type CatalogPage,
+  type InstallPreview,
+} from "#lib/api.ts";
 import { CatalogActions, IRIS } from "./catalog-actions.svelte.ts";
+import { clearCatalogCache } from "./catalog-cache.ts";
 import { CatalogSearch } from "./catalog-search.svelte.ts";
 
 vi.mock("#lib/errors.ts", () => ({ describeError: String }));
@@ -34,6 +41,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearCatalogCache();
   vi.useRealTimers();
 });
 
@@ -107,6 +115,54 @@ test("a repeated scroll event loads one page and skips overlapping entries", asy
   expect(search.hits.map((item) => item.id)).toEqual(["one", "two"]);
 });
 
+test("a superseded typing timer cannot restart loading after another search", async () => {
+  const fetch = vi
+    .mocked(api.searchCatalog)
+    .mockResolvedValue({ hits: [hit("new")], hasMore: false });
+  const search = new CatalogSearch();
+  search.query = "old";
+  search.schedule(target, "mod");
+  search.query = "";
+  search.schedule(target, "mod");
+  await vi.runAllTimersAsync();
+  expect(search.loading).toBe(false);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(search.hits).toEqual([hit("new")]);
+});
+
+test("a duplicate or empty page does not strand later projects below the scroll sentinel", async () => {
+  const fetch = vi
+    .mocked(api.searchCatalog)
+    .mockResolvedValueOnce({ hits: [hit("one")], hasMore: true })
+    .mockResolvedValueOnce({ hits: [hit("one")], hasMore: true })
+    .mockResolvedValueOnce({ hits: [], hasMore: true })
+    .mockRejectedValueOnce("offline")
+    .mockResolvedValueOnce({ hits: [hit("two")], hasMore: false });
+  const search = new CatalogSearch();
+  search.schedule(target, "mod");
+  await vi.runAllTimersAsync();
+  await search.more();
+  expect(search.error).toBe("offline");
+  expect(search.hits).toEqual([hit("one")]);
+  await search.retry();
+  expect(fetch.mock.calls.map((call) => call[6])).toEqual([0, 1, 2, 3, 3]);
+  expect(search.hits).toEqual([hit("one"), hit("two")]);
+  expect(search.hasMore).toBe(false);
+});
+
+test("a provider repeating the same page cannot trigger unbounded lookups", async () => {
+  const fetch = vi
+    .mocked(api.searchCatalog)
+    .mockResolvedValue({ hits: [hit("one")], hasMore: true });
+  const search = new CatalogSearch();
+  search.schedule(target, "mod");
+  await vi.runAllTimersAsync();
+  await search.more();
+  expect(search.hasMore).toBe(false);
+  expect(search.hits).toEqual([hit("one")]);
+  expect(fetch).toHaveBeenCalledTimes(4);
+});
+
 test("leaving a world during a preview cancels its automatic install", async () => {
   const plan = Promise.withResolvers<InstallPreview>();
   vi.mocked(api.previewInstall).mockReturnValueOnce(plan.promise);
@@ -166,23 +222,41 @@ test("installing Iris refreshes the shader and mod lists exactly once", async ()
 });
 
 test("the newest installed-file snapshot wins even when responses arrive in reverse order", async () => {
-  const stale = Promise.withResolvers<Record<string, string>>();
+  const stale = Promise.withResolvers<Record<string, AddonFileRef>>();
+  const current = { fileName: "current.jar", sha1: "abc" };
   vi.mocked(api.installedProjects)
     .mockReturnValueOnce(stale.promise)
-    .mockResolvedValueOnce({ "modrinth:one": "current.jar" });
+    .mockResolvedValueOnce({ "modrinth:one": current });
   const actions = new CatalogActions("demo", "mod", null, vi.fn(), "modrinth");
   const old = actions.refresh();
   await actions.refresh();
-  stale.resolve({ "modrinth:one": "old.jar" });
+  stale.resolve({ "modrinth:one": { fileName: "old.jar", sha1: "old" } });
   await old;
-  await actions.remove(hit("one"));
-  expect(api.removeContent).toHaveBeenCalledWith("demo", "mod", null, "current.jar");
+  actions.askRemove(hit("one"));
+  await actions.remove();
+  expect(api.removeContent).toHaveBeenCalledWith("demo", "mod", null, current);
+});
+
+test("a removal confirmation never switches to a later file or runs twice", async () => {
+  const selected = { fileName: "one.jar", sha1: "abc" };
+  vi.mocked(api.installedProjects)
+    .mockResolvedValueOnce({ "modrinth:one": selected })
+    .mockResolvedValueOnce({ "modrinth:one": { fileName: "two.jar", sha1: "def" } });
+  const actions = new CatalogActions("demo", "mod", null, vi.fn(), "modrinth");
+  await actions.refresh();
+  await actions.remove();
+  expect(api.removeContent).not.toHaveBeenCalled();
+  actions.askRemove(hit("one"));
+  await actions.refresh();
+  await Promise.all([actions.remove(), actions.remove()]);
+  expect(api.removeContent).toHaveBeenCalledTimes(1);
+  expect(api.removeContent).toHaveBeenCalledWith("demo", "mod", null, selected);
 });
 
 test("a missing or failed snapshot never authorizes installation or removal", async () => {
   const actions = new CatalogActions("demo", "mod", null, vi.fn(), "modrinth");
   const item = hit("one");
-  const read = Promise.withResolvers<Record<string, string>>();
+  const read = Promise.withResolvers<Record<string, AddonFileRef>>();
   vi.mocked(api.installedProjects).mockReturnValueOnce(read.promise);
   const pending = actions.refresh();
   await actions.requestInstall(item);
@@ -190,17 +264,20 @@ test("a missing or failed snapshot never authorizes installation or removal", as
   await pending;
   expect(actions.snapshotError).toBe("offline");
   await actions.requestInstall(item);
-  await actions.remove(item);
+  actions.askRemove(item);
+  await actions.remove();
   expect(api.previewInstall).not.toHaveBeenCalled();
   expect(api.removeContent).not.toHaveBeenCalled();
-  vi.mocked(api.installedProjects).mockResolvedValueOnce({ "modrinth:one": "one.jar" });
+  const file = { fileName: "one.jar", sha1: "hash" };
+  vi.mocked(api.installedProjects).mockResolvedValueOnce({ "modrinth:one": file });
   await actions.readInstalled();
   expect(actions.snapshotError).toBe("");
   expect(actions.status(item)).toBe("done");
   await actions.requestInstall(item);
   expect(api.previewInstall).not.toHaveBeenCalled();
-  await actions.remove(item);
-  expect(api.removeContent).toHaveBeenCalledWith("demo", "mod", null, "one.jar");
+  actions.askRemove(item);
+  await actions.remove();
+  expect(api.removeContent).toHaveBeenCalledWith("demo", "mod", null, file);
 });
 
 test("retrying a failed post-install read does not install twice", async () => {

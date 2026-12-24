@@ -1,18 +1,32 @@
+import { PlayerObject } from "skinview3d";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { SkinRenderer } from "./skin-renderer.ts";
 
-const layer = { forceSinglePass: false };
 function canvasWithAlpha(alpha: number) {
   const data = new Uint8ClampedArray([0, 0, 0, 0, 10, 20, 30, alpha]);
   return { width: 2, height: 1, getContext: () => ({ getImageData: () => ({ data }) }) };
 }
 
-const viewer = vi.hoisted(() => ({
-  setZoom: vi.fn(),
-  updatePose: vi.fn(),
+const player = new PlayerObject();
+const camera = {
+  zoom: 1,
+  aspect: 1,
+  position: player.position.clone(),
+  matrixWorldInverse: player.matrix.clone().makeTranslation(0, 0, -49),
+  projectionMatrix: player.matrix.clone(),
+  updateMatrixWorld() {},
+  updateProjectionMatrix() {
+    const top = Math.tan((25 * Math.PI) / 180) / this.zoom;
+    const right = top * this.aspect;
+    this.projectionMatrix.makePerspective(-right, right, top, -top, 1, 1000);
+  },
+};
+
+const viewer = {
+  camera,
   controls: { addEventListener: vi.fn(), removeEventListener: vi.fn(), update: vi.fn() },
   playerWrapper: { rotation: { y: 0 }, position: { y: 0 }, scale: { set: vi.fn() } },
-  playerObject: { backEquipment: null as string | null, traverse: vi.fn() },
+  playerObject: player,
   get skinCanvas() {
     return canvasWithAlpha(255);
   },
@@ -22,34 +36,68 @@ const viewer = vi.hoisted(() => ({
   loadSkin: vi.fn(),
   loadCape: vi.fn(),
   resetCape: vi.fn(),
-  setSize: vi.fn(),
+  setSize: vi.fn((width: number, height: number) => {
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+  }),
   render: vi.fn(),
   dispose: vi.fn(),
   renderer: { forceContextLoss: vi.fn() },
   fxaaPass: { enabled: true },
+};
+const layer = viewer.playerObject.cape.cape.material;
+if (Array.isArray(layer)) throw new Error("Expected one cape material");
+
+vi.mock("skinview3d", async (load) => ({
+  ...(await load<typeof import("skinview3d")>()),
+  SkinViewer: class {
+    zoom = 0.8;
+
+    constructor({ width, height }: { width: number; height: number }) {
+      Object.assign(this, viewer);
+      camera.zoom = 1;
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+    }
+  },
 }));
-vi.mock("skinview3d", () => {
-  class Animation {
-    update = viewer.updatePose;
-  }
-  return {
-    SkinViewer: class {
-      constructor() {
-        Object.assign(this, viewer);
-      }
-      set zoom(value: number) {
-        viewer.setZoom(value);
-      }
-    },
-    IdleAnimation: Animation,
-    WalkingAnimation: Animation,
-    RunningAnimation: Animation,
-    FlyingAnimation: Animation,
-    WaveAnimation: Animation,
-  };
-});
 
 const frames = new Map<number, FrameRequestCallback>();
+
+test("a late cape fades in, survives a quick reversal and is released only after fading out", () => {
+  const renderer = new SkinRenderer(canvasStub(), 476, 360);
+  renderer.skin(texture, "classic", vi.fn());
+  renderer.play(true);
+  tick(0);
+  renderer.cape(texture);
+  tick(17);
+  expect(layer.opacity).toBeGreaterThan(0);
+  expect(layer.opacity).toBeLessThan(0.5);
+  for (let i = 2; i <= 12; i++) tick(i * 17);
+  expect(layer.opacity).toBe(1);
+  renderer.cape(null);
+  tick(221);
+  expect(layer.opacity).toBeLessThan(1);
+  expect(layer.opacity).toBeGreaterThan(0);
+  expect(viewer.resetCape).not.toHaveBeenCalled();
+  renderer.cape(texture);
+  tick(238);
+  expect(viewer.loadCape).toHaveBeenCalledOnce();
+  renderer.pose("fly", false);
+  for (let i = 15; i <= 18; i++) tick(i * 17);
+  expect(player.elytra.visible).toBe(true);
+  expect(player.cape.visible).toBe(true);
+  expect(layer.opacity).toBeGreaterThan(0);
+  expect(layer.opacity).toBeLessThan(1);
+  for (let i = 19; i <= 30; i++) tick(i * 17);
+  expect(player.elytra.visible).toBe(true);
+  expect(player.cape.visible).toBe(false);
+  renderer.cape(null);
+  for (let i = 31; i <= 45; i++) tick(i * 17);
+  expect(viewer.resetCape).toHaveBeenCalledOnce();
+  expect(player.backEquipment).toBeNull();
+  renderer.dispose();
+});
 const texture = {} as HTMLImageElement;
 
 function tick(now: number) {
@@ -63,7 +111,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   viewer.playerObject.backEquipment = null;
   layer.forceSinglePass = false;
-  viewer.playerObject.traverse.mockImplementation((apply) => apply({ material: layer }));
+  viewer.playerObject.resetJoints();
   let id = 0;
   vi.stubGlobal("requestAnimationFrame", (draw: FrameRequestCallback) => {
     frames.set(++id, draw);
@@ -190,6 +238,42 @@ test.each([60, 120, 240])("rotation follows a %i Hz screen up to 120 fps, then r
   renderer.dispose();
 });
 
+test("turning with motion disabled paints one frame at the chosen angle", () => {
+  const renderer = new SkinRenderer(canvasStub(), 260, 340);
+  renderer.skin(texture, "classic", vi.fn());
+  renderer.pose("idle", true);
+  tick(0);
+  const start = viewer.playerWrapper.rotation.y;
+  renderer.turn(1);
+  renderer.turn(1);
+  tick(17);
+  expect(viewer.playerWrapper.rotation.y).toBeCloseTo(start + Math.PI / 2);
+  expect(viewer.render).toHaveBeenCalledTimes(2);
+  expect(frames.size).toBe(0);
+  renderer.dispose();
+});
+
+test("keyboard turns reverse in flight and settle when animation stops", () => {
+  const renderer = new SkinRenderer(canvasStub(), 260, 340);
+  renderer.skin(texture, "classic", vi.fn());
+  renderer.play(true);
+  tick(0);
+  const start = viewer.playerWrapper.rotation.y;
+  renderer.turn(-1);
+  tick(17);
+  const turning = viewer.playerWrapper.rotation.y;
+  expect(turning).toBeLessThan(start);
+  expect(turning).toBeGreaterThan(start - Math.PI / 4);
+  renderer.turn(1);
+  tick(34);
+  expect(viewer.playerWrapper.rotation.y).toBeGreaterThan(turning);
+  renderer.play(false);
+  tick(51);
+  expect(viewer.playerWrapper.rotation.y).toBeCloseTo(start);
+  expect(frames.size).toBe(0);
+  renderer.dispose();
+});
+
 test("damping keeps the faster cadence until the last turn and never runs in still mode", () => {
   const renderer = new SkinRenderer(canvasStub(), 260, 340);
   const change = viewer.controls.addEventListener.mock.calls.find(
@@ -221,25 +305,28 @@ test("flight fits extended wings in a narrow preview and keeps a distinct pose w
   renderer.cape(texture);
   renderer.pose("fly", true);
   tick(0);
-  expect(viewer.updatePose).toHaveBeenCalledWith(viewer.playerObject, 0);
+  expect(viewer.playerObject.rotation.x).toBeGreaterThan(Math.PI / 4);
   expect(viewer.playerObject.backEquipment).toBe("elytra");
-  const narrowZoom = viewer.setZoom.mock.lastCall?.[0];
-  expect(narrowZoom).toBeGreaterThan(0);
-  expect(narrowZoom).toBeLessThan(0.5);
+  const narrowZoom = camera.zoom;
+  expect(narrowZoom).toBeGreaterThan(0.5);
+  expect(narrowZoom).toBeLessThan(1);
   renderer.cape(null);
-  expect(viewer.setZoom).toHaveBeenLastCalledWith(narrowZoom);
+  tick(10);
+  expect(camera.zoom).toBeCloseTo(narrowZoom);
   renderer.cape(texture);
-  expect(viewer.setZoom).toHaveBeenLastCalledWith(narrowZoom);
+  tick(20);
+  expect(camera.zoom).toBeCloseTo(narrowZoom);
   renderer.resize(320, 185);
-  const wideZoom = viewer.setZoom.mock.lastCall?.[0];
-  expect(wideZoom).toBeGreaterThan(narrowZoom);
-  expect(wideZoom).toBe(0.8);
+  tick(30);
+  const wideZoom = camera.zoom;
+  expect(wideZoom).toBeGreaterThanOrEqual(1);
   renderer.cape(null);
-  expect(viewer.setZoom).toHaveBeenLastCalledWith(wideZoom);
+  tick(40);
+  expect(camera.zoom).toBeCloseTo(wideZoom);
   renderer.cape(texture);
   renderer.pose("walk", true);
-  expect(viewer.setZoom).toHaveBeenLastCalledWith(0.8);
   tick(50);
+  expect(camera.zoom).toBe(1);
   expect(frames.size).toBe(0);
   renderer.dispose();
 });

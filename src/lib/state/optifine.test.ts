@@ -51,6 +51,58 @@ test("checking waits for files and ignores a refresh with the same names", async
   stop();
 });
 
+test("the first status check waits until both native listeners are ready", async () => {
+  const pending = Promise.withResolvers<() => void>();
+  const release = vi.fn();
+  listen.mockReturnValueOnce(pending.promise);
+  const state = new Optifine(new InstalledContent("a", "mod", null));
+  const stop = state.connect();
+  const checks = [state.check(), state.check()];
+  expect(api.optifineState).not.toHaveBeenCalled();
+  pending.resolve(release);
+  await Promise.all(checks);
+  expect(listen).toHaveBeenCalledTimes(2);
+  expect(api.optifineState).toHaveBeenCalledOnce();
+  stop();
+  expect(release).toHaveBeenCalledOnce();
+});
+
+test("reconnecting the same list ignores a delayed subscription from the old view", async () => {
+  const pending = Promise.withResolvers<() => void>();
+  const release = vi.fn();
+  listen.mockReturnValueOnce(pending.promise);
+  const list = new InstalledContent("a", "mod", null);
+  const state = new Optifine(list);
+  const stop = state.connect();
+  state.filesChanged([file]);
+  stop();
+  const disconnect = state.connect();
+  pending.resolve(release);
+  await state.check();
+  expect(release).toHaveBeenCalledOnce();
+  expect(listeners.size).toBe(2);
+  expect(state.status).toBe("available");
+  listeners.get("optifine-installed")?.({ payload: "a" });
+  expect(api.installedContent).toHaveBeenCalledOnce();
+  disconnect();
+  expect(listeners.size).toBe(0);
+});
+
+test("a late open failure cannot undo an installation event in the same instance", async () => {
+  const state = new Optifine(new InstalledContent("a", "mod", null));
+  const stop = state.connect();
+  await state.check();
+  const pending = Promise.withResolvers<void>();
+  vi.mocked(api.openOptifine).mockReturnValueOnce(pending.promise);
+  const opening = state.open();
+  listeners.get("optifine-installed")?.({ payload: "a" });
+  pending.reject("late");
+  await opening;
+  expect(state.status).toBe("installed");
+  expect(state.error).toBe("");
+  stop();
+});
+
 test("only an installation in this instance supersedes an unfinished check", async () => {
   const state = new Optifine(new InstalledContent("a", "mod", null));
   const stop = state.connect();
@@ -90,6 +142,18 @@ test("errors can be retried without opening multiple windows or bypassing the cl
   await state.open();
   expect(api.openOptifine).toHaveBeenCalledTimes(2);
   expect(state.downloadFailed).toBe(false);
+  stop();
+});
+
+test("a disabled renderer does not trigger a compatibility warning", async () => {
+  const list = new InstalledContent("a", "mod", null);
+  list.files = [{ ...file, enabled: false, fileName: "embeddium.jar" }];
+  const state = new Optifine(list);
+  const stop = state.connect();
+  await state.check();
+  state.requestOpen();
+  expect(state.clashing).toBe(false);
+  expect(api.openOptifine).toHaveBeenCalledExactlyOnceWith("a");
   stop();
 });
 

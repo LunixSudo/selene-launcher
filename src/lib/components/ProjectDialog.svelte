@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { openUrl } from "@tauri-apps/plugin-opener";
   import { untrack } from "svelte";
   import type { ContentKind, ProjectRef } from "#lib/api.ts";
-  import { externalLinks } from "#lib/external-links.ts";
+  import { externalLinks, openExternal } from "#lib/external-links.svelte.ts";
   import { relativeTime } from "#lib/format.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
+  import { fold, imageReady } from "#lib/list-motion.ts";
   import { renderMarkup } from "#lib/markup.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
   import { ProjectDetails, type ProjectView } from "#lib/state/project-details.svelte.ts";
@@ -61,10 +61,11 @@
       : null,
   );
   const page = $derived(details?.page.value);
+  const gallery = $derived([...new Set(page?.gallery)]);
 
   $effect(() => {
     const current = details;
-    if (current) return untrack(() => current.start());
+    return untrack(() => current?.start());
   });
 </script>
 
@@ -77,11 +78,11 @@
 
 <Dialog bind:open title={page?.title ?? fallbackTitle} width={720} onsubmit={() => (open = false)}>
   {#if details}
-    {@const card = details}
-    {@const versions = card.versions.value}
+    {const card = $derived(details)}
+    {const versions = $derived(card.versions.value)}
     <div class="head">
       {#if page?.iconUrl}
-        <img class="icon" src={page.iconUrl} alt="">
+        <img class="icon fade-image" src={page.iconUrl} alt="" onload={imageReady}>
       {/if}
       <p class="summary">{page?.description ?? ""}</p>
       <Segmented
@@ -99,14 +100,14 @@
     <div class="scroll" {@attach externalLinks} {@attach scrollFade}>
       {#if card.view === "about"}
         {#if page}
-          {#if page.gallery.length > 0}
-            <div class="gallery">
-              {#each page.gallery as url (url)}
-                <img src={url} alt="" loading="lazy">
+          {#if gallery.length > 0}
+            <div class="gallery reveal">
+              {#each gallery as url (url)}
+                <img class="fade-image" src={url} alt="" loading="lazy" onload={imageReady}>
               {/each}
             </div>
           {/if}
-          <div class="markup">{@html renderMarkup(page.body, page.format)}</div>
+          <div class="markup reveal">{@html renderMarkup(page.body, page.format)}</div>
         {:else if card.page.error}
           {@render retry(card.page.error, () => card.page.load())}
         {:else}
@@ -117,11 +118,13 @@
       {:else if !versions}
         <p class="muted" role="status">{t("instance.loadingMore")}</p>
       {:else if versions.length === 0}
-        <p class="muted">{t("project.noVersions")}</p>
+        <p class="muted reveal">{t("project.noVersions")}</p>
       {:else}
-        <ul class="versions">
+        <ul class="versions reveal-rows">
           {#each versions as version (version.id)}
-            {@const current = version.versionNumber === installedVersion}
+            {const current = $derived(version.versionNumber === installedVersion)}
+            {const log = $derived(card.expanded?.id === version.id ? card.expanded.log : undefined)}
+            {const changelog = $derived(log?.value)}
             <li>
               <div class="version">
                 <div class="row-info">
@@ -140,7 +143,7 @@
                 <button
                   type="button"
                   class="pill-button"
-                  aria-expanded={card.expanded?.id === version.id}
+                  aria-expanded={!!log}
                   onclick={() => card.toggleChangelog(version)}
                 >
                   {t("project.showChangelog")}
@@ -160,23 +163,23 @@
                   </button>
                 {/if}
               </div>
-              {#if card.expanded?.id === version.id}
-                {@const log = card.expanded.log}
-                {@const changelog = log.value}
-                {#if log.error}
-                  {@render retry(log.error, () => log.load())}
-                {:else if changelog === undefined}
-                  <p class="muted" role="status">{t("instance.loadingMore")}</p>
-                {:else if changelog.trim()}
-                  <div class="markup changelog">
-                    {@html renderMarkup(
-                      changelog,
-                      project.source === "modrinth" ? "markdown" : "html",
-                    )}
-                  </div>
-                {:else}
-                  <p class="muted">{t("project.noChangelog")}</p>
-                {/if}
+              {#if log?.error}
+                {@render retry(log.error, () => log?.load())}
+              {:else if changelog !== undefined}
+                <div class="notes" transition:fold>
+                  {#if changelog.trim()}
+                    <div class="markup changelog">
+                      {@html renderMarkup(
+                        changelog,
+                        project.source === "modrinth" ? "markdown" : "html",
+                      )}
+                    </div>
+                  {:else}
+                    <p class="muted">{t("project.noChangelog")}</p>
+                  {/if}
+                </div>
+              {:else if log}
+                <p class="muted" role="status">{t("instance.loadingMore")}</p>
               {/if}
             </li>
           {/each}
@@ -187,7 +190,7 @@
 
   {#snippet actions()}
     {#if page}
-      <button type="button" onclick={() => page && openUrl(page.pageUrl)}>
+      <button type="button" onclick={() => page && openExternal(page.pageUrl)}>
         {t("project.openSite")}
       </button>
     {/if}
@@ -220,7 +223,6 @@
   .scroll {
     max-height: min(60vh, 520px);
     overflow-y: auto;
-    user-select: text;
   }
 
   .gallery {
@@ -237,6 +239,7 @@
   }
 
   .markup {
+    user-select: text;
     font-size: 13px;
     line-height: 1.55;
     overflow-wrap: anywhere;
@@ -248,7 +251,7 @@
   }
 
   .markup :global(a) {
-    color: var(--accent);
+    color: var(--accent-fg);
   }
 
   .markup :global(h1),
@@ -299,6 +302,10 @@
 
   .channel.alpha {
     color: var(--danger);
+  }
+
+  .notes {
+    display: flow-root;
   }
 
   .changelog {

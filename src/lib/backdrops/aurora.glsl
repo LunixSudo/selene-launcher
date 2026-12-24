@@ -37,10 +37,14 @@ float ribbon(vec2 uv, float t, float offset, float slope) {
     + 0.036 * sin(x * 13.0 - 0.68 * t);
   float d = uv.y - hem;
   float height = 0.21 + 0.08 * cos(phase + 0.6);
-  float rays = 0.68 + 0.32 * field(vec2(x * 94.0 + 1.6 * t, 3.0 + t)).r;
+  float current = 0.0028 * sin(phase * 2.4 - t * 1.66);
+  float curtain = field(vec2(x * 94.0 + 1.6 * t, 3.0 + t)).r;
+  float silk = field(vec2((x + current) * 241.0 + 2.3 * t, 2.3 + t * 1.8)).r;
+  float rays = 0.51 + 0.41 * curtain + 0.21 * silk;
+  rays *= 1.02 + 0.12 * sin(phase * 1.45 - t * 4.2);
   float wash = smoothstep(-0.022, 0.012, d) * glow(d, height * 0.58) * rays;
   return 0.58 * wash + 0.19 * glow(d, 0.014)
-    + 0.27 * line(d, 0.0014) + 0.13 * glow(d, height);
+    + 0.24 * line(d, 0.0014) + 0.13 * glow(d, height);
 }
 
 vec3 aurora(vec2 uv, vec2 p) {
@@ -53,7 +57,7 @@ vec3 aurora(vec2 uv, vec2 p) {
   vec3 lilac = vec3(0.54, 0.36, 1.0);
   vec3 lights = mint * ribbon(uv, t, 0.57, -0.31)
     + 0.62 * lilac * ribbon(uv, 1.4 - 0.71 * t, 0.42, 0.18);
-  color += mix(lights, (lights - lights.bgr * 0.32) * 0.54, u_light);
+  color += mix(lights, (lights - lights.bgr * 0.40) * 0.63, u_light);
   return color + 0.56 * starfield(p, 14.0, 176.0);
 }
 

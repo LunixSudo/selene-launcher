@@ -4,9 +4,8 @@ use tauri::State;
 use crate::error::CommandResult;
 use crate::state::Launcher;
 
-/// The date of the current privacy policy. The installer writes it once the user agrees, so
-/// bump it here and in `nsis/hooks.nsh` whenever `PRIVACY.md` changes.
-pub const PRIVACY_VERSION: &str = "2026-11-25";
+/// The installer records this revision too. Keep it in sync with `nsis/hooks.nsh`.
+pub const PRIVACY_VERSION: &str = "2026-12-23.3";
 
 #[tauri::command]
 pub async fn privacy_status(launcher: State<'_, Launcher>) -> CommandResult<PrivacyStatus> {

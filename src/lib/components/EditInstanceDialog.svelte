@@ -1,12 +1,15 @@
 <script lang="ts">
   import { api, type Instance } from "#lib/api.ts";
   import { COVERS, coverOf, DEFAULT_ICON, ICON_KEYS, ICONS, iconOf } from "#lib/appearance.ts";
+  import { availableName } from "#lib/available-name.ts";
   import { describeError } from "#lib/errors.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { shortcutIcon } from "#lib/shortcut-icon.ts";
-  import { library, replaceInstance } from "#lib/state/instances.svelte.ts";
+  import { library, patchInstance } from "#lib/state/instances.svelte.ts";
   import { tooltip } from "#lib/tooltip.ts";
   import Dialog from "./Dialog.svelte";
+  import DisplayName from "./DisplayName.svelte";
+  import NameField from "./NameField.svelte";
 
   let { instance, open = $bindable() }: { instance: Instance; open: boolean } = $props();
 
@@ -16,6 +19,11 @@
   let group = $state("");
   let saving = $state(false);
   let error = $state<string | null>(null);
+  const resolved = $derived(
+    open && name.trim() !== instance.name
+      ? availableName(name, library.instances, instance.id)
+      : instance.name,
+  );
 
   $effect(() => {
     if (open) {
@@ -37,11 +45,19 @@
     saving = true;
     error = null;
     try {
-      const updated = await api.updateInstance(instance.id, name, icon, cover, group || null);
-      replaceInstance(updated);
+      const updated = await api.updateInstance(instance, resolved, icon, cover, group || null);
       open = false;
+      if (
+        !patchInstance(updated, {
+          name: updated.name,
+          icon: updated.icon,
+          cover: updated.cover,
+          group: updated.group,
+        })
+      )
+        return;
       void shortcutIcon(updated)
-        .then((png) => api.updateShortcut(updated.id, png))
+        .then((png) => api.updateShortcut(updated, png))
         .catch(() => {});
     } catch (err) {
       error = describeError(err);
@@ -51,19 +67,16 @@
   }
 </script>
 
-<Dialog bind:open title={t("edit.title")} width={508} onsubmit={save}>
+<Dialog bind:open title={t("edit.title")} width={508} onsubmit={save} busy={saving}>
   <div class="preview" style:background={coverOf(instance.id, cover)}>
     <span class="tile">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d={iconOf(icon)} /></svg>
     </span>
-    <span class="name">{name || instance.name}</span>
+    <span class="name"><DisplayName name={resolved || instance.name} /></span>
   </div>
 
   <div class="fields">
-    <label class="form-field">
-      <span>{t("edit.name")}</span>
-      <input bind:value={name} maxlength="64" required>
-    </label>
+    <NameField label={t("edit.name")} requested={name} {resolved} bind:value={name} required />
     <label class="form-field">
       <span>{t("edit.group")}</span>
       <input
@@ -84,7 +97,7 @@
     <legend>{t("edit.icon")}</legend>
     <div class="icons">
       {#each ICON_KEYS as key (key)}
-        {@const label = t(`edit.icons.${key}`)}
+        {const label = $derived(t(`edit.icons.${key}`))}
         <label class="choice" {@attach tooltip(label)}>
           <input type="radio" name="icon" value={key} bind:group={icon} aria-label={label}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[key]} /></svg>

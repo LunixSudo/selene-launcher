@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { ru } from "#lib/i18n/ru.ts";
 
 export type VersionKind = "release" | "snapshot" | "old_beta" | "old_alpha";
 
@@ -42,6 +43,36 @@ export interface Instance {
   pack: PackOrigin | null;
 }
 
+export type InstanceRef = Pick<Instance, "id" | "createdAt">;
+
+export interface ExternalInstance {
+  id: string;
+  launcher: string;
+  name: string;
+  version: string;
+  loader: LoaderVersion | null;
+  shared: boolean;
+  imported: boolean;
+}
+
+export interface CopyProgress {
+  bytesCopied: number;
+  totalBytes: number;
+  verifying: boolean;
+}
+
+export interface InstanceInventory {
+  worlds: number;
+  mods: number;
+  bytes: number;
+  removable: boolean;
+}
+
+export interface InstanceMeasurement {
+  id: string;
+  inventory: InstanceInventory | null;
+}
+
 /** The catalog modpack an instance was made from. */
 export interface PackOrigin {
   source: Source;
@@ -70,6 +101,7 @@ export interface WorldBackup {
 }
 
 export interface World {
+  revision: string;
   folder: string;
   name: string;
   lastPlayed: string | null;
@@ -84,6 +116,7 @@ export interface Server {
 }
 
 export interface Screenshot {
+  size: number;
   path: string;
   name: string;
   takenAt: string | null;
@@ -92,7 +125,7 @@ export interface Screenshot {
 export interface LauncherUpdate {
   version: string;
   notes: string;
-  url: string;
+  portable: boolean;
 }
 
 export interface DiscordPresence {
@@ -141,8 +174,6 @@ export interface SavedSkin {
   id: string;
   name: string;
   variant: SkinVariant;
-  /** Data URL of the PNG. */
-  image: string;
 }
 
 export interface AccountList {
@@ -172,6 +203,7 @@ export interface CatalogPage {
 export interface ManualDownload {
   title: string;
   url: string;
+  folder?: string;
 }
 
 export interface ImportResult {
@@ -230,6 +262,8 @@ export interface InstalledFile {
   fitsVersion: boolean | null;
 }
 
+export type AddonFileRef = Pick<InstalledFile, "fileName" | "sha1">;
+
 export interface ContentUpdate {
   fileName: string;
   title: string;
@@ -276,55 +310,34 @@ export interface NameChange {
   nextChange: string | null;
 }
 
-export type ErrorKind =
-  | "notSignedIn"
-  | "signInCancelled"
-  | "needsPlayerName"
-  | "nameTaken"
-  | "nameNotAllowed"
-  | "noXboxAccount"
-  | "regionBlocked"
-  | "childAccount"
-  | "gameNotOwned"
-  | "sessionExpired"
-  | "authService"
-  | "keyring"
-  | "io"
-  | "diskFull"
-  | "unknownVersion"
-  | "unknownInstance"
-  | "invalidPack"
-  | "unsupportedLoader"
-  | "loaderInstaller"
-  | "invalidSkin"
-  | "invalidSettingsFile"
-  | "noLoader"
-  | "noWorld"
-  | "invalidServerList"
-  | "serverListChanged"
-  | "invalidArchive"
-  | "noCompatibleVersion"
-  | "alreadyRunning"
-  | "packIncomplete"
-  | "gameRunning"
-  | "cancelled"
-  | "javaNotFound"
-  | "invalidJavaArgs"
-  | "spawn"
-  | "network"
-  | "core";
+export interface ReportDraft {
+  version: string;
+  system: string;
+  game: string;
+  description: string;
+  log: string | null;
+}
+
+export type ErrorKind = keyof typeof ru.errors;
 
 export interface CommandError {
   kind: ErrorKind;
   message: string;
+  serverCode?: string;
   instanceId?: string;
+  transfer?: { received: number; total: number };
 }
 
 export interface LaunchProgress {
   instanceId: string;
   stage: "mods" | "files" | "java" | "loader";
-  bytesDone: number;
-  bytesTotal: number;
+  percent: number;
+  transfer?: {
+    filesDone: number;
+    filesTotal: number;
+    bytesDone: number;
+    bytesTotal: number;
+  };
 }
 
 export type ContentStage = "importing" | "installing" | "updating";
@@ -335,8 +348,7 @@ export interface ContentProgress {
   stage: ContentStage | null;
   filesDone: number;
   filesTotal: number;
-  bytesDone: number;
-  bytesTotal: number;
+  percent: number;
 }
 
 export type CrashCause =
@@ -365,24 +377,44 @@ export interface GameExited {
   crash: CrashReport | null;
 }
 
-export interface LogLine {
-  number: number;
-  text: string;
-}
-
 export interface GameLog {
   instanceId: string;
-  lines: LogLine[];
-}
-
-export interface LogSnapshot {
-  lines: string[];
-  /** The number the next line will get. */
   end: number;
 }
 
+export interface LogSnapshot {
+  first: number;
+  end: number;
+  lines: string[];
+}
+
+function isTransfer(value: unknown): value is NonNullable<CommandError["transfer"]> {
+  if (!value || typeof value !== "object" || !("received" in value) || !("total" in value))
+    return false;
+  const { received, total } = value;
+  return (
+    typeof received === "number" &&
+    typeof total === "number" &&
+    Number.isSafeInteger(received) &&
+    Number.isSafeInteger(total) &&
+    received > 0 &&
+    received < total
+  );
+}
+
 export function isCommandError(value: unknown): value is CommandError {
-  return typeof value === "object" && value !== null && "kind" in value && "message" in value;
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "kind" in value &&
+    typeof value.kind === "string" &&
+    Object.hasOwn(ru.errors, value.kind) &&
+    "message" in value &&
+    typeof value.message === "string" &&
+    (!("transfer" in value) || isTransfer(value.transfer)) &&
+    (!("serverCode" in value) || typeof value.serverCode === "string") &&
+    (!("instanceId" in value) || typeof value.instanceId === "string")
+  );
 }
 
 export const api = {
@@ -392,69 +424,107 @@ export const api = {
   playerNameStatus: (name: string) => invoke<NameStatus>("player_name_status", { name }),
   createPlayer: (name: string) => invoke<Account>("create_player", { name }),
   nameChange: () => invoke<NameChange>("name_change"),
-  changeName: (name: string) => invoke<Account>("change_name", { name }),
+  changeName: (accountId: string, name: string) =>
+    invoke<Account>("change_name", { accountId, name }),
   signOut: (id: string) => invoke<void>("sign_out", { id }),
   setActiveAccount: (id: string) => invoke<void>("set_active_account", { id }),
   versions: () => invoke<VersionSummary[]>("versions"),
   instances: () => invoke<Instance[]>("instances"),
-  loaderVersions: (loader: Loader, gameVersion: string) =>
-    invoke<LoaderRelease[]>("loader_versions", { loader, gameVersion }),
+  discoverInstances: (onMeasure: (measurement: InstanceMeasurement) => void) =>
+    invoke<{ instances: ExternalInstance[]; skipped: number }>("discover_instances", {
+      onMeasure: new Channel<InstanceMeasurement>(onMeasure),
+    }),
+  stopInstanceScan: () => invoke<void>("stop_instance_scan"),
+  importExternalInstance: (id: string, onProgress: (progress: CopyProgress) => void) =>
+    invoke<Instance>("import_external_instance", {
+      id,
+      onProgress: new Channel<CopyProgress>(onProgress),
+    }),
+  recycleExternalInstance: (
+    sourceId: string,
+    { id, createdAt }: InstanceRef,
+    onProgress: (progress: CopyProgress) => void,
+  ) =>
+    invoke<void>("recycle_external_instance", {
+      sourceId,
+      id,
+      createdAt,
+      onProgress: new Channel<CopyProgress>(onProgress),
+    }),
+  loaderVersions: (loader: Loader, gameVersion: string, refresh = false) =>
+    invoke<LoaderRelease[]>("loader_versions", { loader, gameVersion, refresh }),
   createInstance: (name: string, version: string, loader: LoaderVersion | null) =>
     invoke<Instance>("create_instance", { name, version, loader }),
   updateInstance: (
-    id: string,
+    { id, createdAt }: InstanceRef,
     name: string,
     icon: string | null,
     cover: string | null,
     group: string | null,
-  ) => invoke<Instance>("update_instance", { id, name, icon, cover, group }),
-  duplicateInstance: (id: string, name: string) =>
-    invoke<Instance>("duplicate_instance", { id, name }),
+  ) => invoke<Instance>("update_instance", { id, createdAt, name, icon, cover, group }),
+  duplicateInstance: ({ id, createdAt }: InstanceRef, name: string) =>
+    invoke<Instance>("duplicate_instance", { id, createdAt, name }),
   openDataFolder: () => invoke<void>("open_data_folder"),
   openLogsFolder: () => invoke<void>("open_logs_folder"),
   logUiError: (message: string) => invoke<void>("log_ui_error", { message }),
-  reportProblem: (description: string, game: string, withLog: boolean) =>
-    invoke<void>("report_problem", { description, game, withLog }),
+  previewReport: (description: string, game: string, withLog: boolean) =>
+    invoke<ReportDraft>("preview_report", { description, game, withLog }),
+  reportProblem: (draft: ReportDraft) => invoke<void>("report_problem", { draft }),
   setLaunchOptions: (
-    instanceId: string,
+    { id, createdAt }: InstanceRef,
     autoJavaArgs: boolean,
     javaArgs: string,
     javaPath: string | null,
-  ) => invoke<Instance>("set_launch_options", { instanceId, autoJavaArgs, javaArgs, javaPath }),
+  ) =>
+    invoke<Instance>("set_launch_options", {
+      instanceId: id,
+      createdAt,
+      autoJavaArgs,
+      javaArgs,
+      javaPath,
+    }),
   config: () => invoke<LauncherConfig>("config"),
   privacyStatus: () =>
     invoke<{ version: string; accepted: boolean; updated: boolean }>("privacy_status"),
   acceptPrivacy: () => invoke<void>("accept_privacy"),
-  createShortcut: (id: string, icon: number[][]) => invoke<void>("create_shortcut", { id, icon }),
-  updateShortcut: (id: string, icon: number[][]) => invoke<void>("update_shortcut", { id, icon }),
+  createShortcut: ({ id, createdAt }: InstanceRef, icon: number[][]) =>
+    invoke<void>("create_shortcut", { id, createdAt, icon }),
+  updateShortcut: ({ id, createdAt }: InstanceRef, icon: number[][]) =>
+    invoke<void>("update_shortcut", { id, createdAt, icon }),
   takeStartupLaunch: () => invoke<string | null>("take_startup_launch"),
   runningGames: () => invoke<{ id: string; stopping: boolean }[]>("running_games"),
   takeMissedCrashes: () => invoke<Record<string, CrashReport>>("take_missed_crashes"),
   checkUpdate: () => invoke<LauncherUpdate | null>("check_update"),
-  installUpdate: () => invoke<void>("install_update"),
+  installUpdate: (version: string) => invoke<LauncherUpdate | null>("install_update", { version }),
   setConfig: (config: LauncherConfig) => invoke<void>("set_config", { config }),
   exportSettings: (path: string, ui: unknown) =>
     invoke<void>("export_settings", { path, interface: ui }),
   importSettings: (path: string) =>
     invoke<{ interface: unknown; launcher: LauncherConfig }>("import_settings", { path }),
-  skinProfile: () => invoke<SkinProfile>("skin_profile"),
-  applySkin: (id: string) => invoke<SkinProfile>("apply_skin", { id }),
-  resetSkin: () => invoke<SkinProfile>("reset_skin"),
-  setCape: (id: string | null) => invoke<SkinProfile>("set_cape", { id }),
+  skinProfile: (accountId: string) => invoke<SkinProfile>("skin_profile", { accountId }),
+  applySkin: (accountId: string, id: string) =>
+    invoke<SkinProfile>("apply_skin", { accountId, id }),
+  resetSkin: (accountId: string) => invoke<SkinProfile>("reset_skin", { accountId }),
+  setCape: (accountId: string, id: string | null) =>
+    invoke<SkinProfile>("set_cape", { accountId, id }),
   savedSkins: () => invoke<SavedSkin[]>("saved_skins"),
-  saveCurrentSkin: () => invoke<SavedSkin>("save_current_skin"),
+  skinImage: (id: string) => invoke<string>("skin_image", { id }),
+  saveCurrentSkin: (accountId: string, url: string) =>
+    invoke<SavedSkin>("save_current_skin", { accountId, url }),
   addSkin: (path: string, variant: SkinVariant) => invoke<SavedSkin>("add_skin", { path, variant }),
   setSkinVariant: (id: string, variant: SkinVariant) =>
     invoke<void>("set_skin_variant", { id, variant }),
-  removeSkin: (id: string) => invoke<void>("remove_skin", { id }),
+  removeSkin: (id: string, keepFile: boolean) => invoke<void>("remove_skin", { id, keepFile }),
   setDiscordPresence: (presence: DiscordPresence | null) =>
     invoke<void>("set_discord_presence", { presence }),
-  gameLog: (instanceId: string) => invoke<LogSnapshot>("game_log", { instanceId }),
+  gameLog: (instanceId: string, since: number) =>
+    invoke<LogSnapshot>("game_log", { instanceId, since }),
   openInstanceFolder: (id: string) => invoke<void>("open_instance_folder", { id }),
-  deleteInstance: (id: string) => invoke<void>("delete_instance", { id }),
+  deleteInstance: (id: string, createdAt: string) =>
+    invoke<void>("delete_instance", { id, createdAt }),
   memoryInfo: (instanceId: string) => invoke<MemoryInfo>("memory_info", { instanceId }),
-  setInstanceMemory: (instanceId: string, maxMemoryMb: number | null) =>
-    invoke<Instance>("set_instance_memory", { instanceId, maxMemoryMb }),
+  setInstanceMemory: ({ id, createdAt }: InstanceRef, maxMemoryMb: number | null) =>
+    invoke<Instance>("set_instance_memory", { instanceId: id, createdAt, maxMemoryMb }),
   canUninstall: () => invoke<boolean>("can_uninstall"),
   uninstallLauncher: () => invoke<void>("uninstall_launcher"),
   prepareInstance: (id: string) => invoke<void>("prepare_instance", { id }),
@@ -467,24 +537,24 @@ export const api = {
   worldBackups: (instanceId: string) => invoke<WorldBackup[]>("world_backups", { instanceId }),
   deleteWorldBackup: (instanceId: string, backup: WorldBackup) =>
     invoke<void>("delete_world_backup", { instanceId, backup }),
-  restoreWorld: (instanceId: string, file: string) =>
-    invoke<string>("restore_world", { instanceId, file }),
-  renameWorld: (instanceId: string, folder: string, name: string) =>
-    invoke<void>("rename_world", { instanceId, folder, name }),
+  restoreWorld: (instanceId: string, backup: WorldBackup) =>
+    invoke<string>("restore_world", { instanceId, backup }),
+  renameWorld: (instanceId: string, world: World, name: string) =>
+    invoke<string>("rename_world", { instanceId, world, name }),
   openWorldFolder: (instanceId: string, folder: string) =>
     invoke<void>("open_world_folder", { instanceId, folder }),
-  backUpWorld: (instanceId: string, folder: string) =>
-    invoke<string>("back_up_world", { instanceId, folder }),
-  deleteWorld: (instanceId: string, folder: string) =>
-    invoke<void>("delete_world", { instanceId, folder }),
+  backUpWorld: (instanceId: string, world: World) =>
+    invoke<string>("back_up_world", { instanceId, world }),
+  deleteWorld: (instanceId: string, world: World) =>
+    invoke<void>("delete_world", { instanceId, world }),
   servers: (instanceId: string) => invoke<Server[]>("servers", { instanceId }),
   saveServers: (instanceId: string, servers: Server[], expected: Server[]) =>
     invoke<void>("save_servers", { instanceId, servers, expected }),
   screenshots: (instanceId: string) => invoke<Screenshot[]>("screenshots", { instanceId }),
-  openScreenshot: (instanceId: string, name: string) =>
-    invoke<void>("open_screenshot", { instanceId, name }),
-  deleteScreenshot: (instanceId: string, name: string) =>
-    invoke<void>("delete_screenshot", { instanceId, name }),
+  openScreenshot: (instanceId: string, shot: Screenshot) =>
+    invoke<void>("open_screenshot", { instanceId, shot }),
+  deleteScreenshot: (instanceId: string, shot: Screenshot) =>
+    invoke<void>("delete_screenshot", { instanceId, shot }),
   searchCatalog: (
     instanceId: string,
     kind: ContentKind,
@@ -503,6 +573,7 @@ export const api = {
       sort,
       page,
     }),
+  hasCurseForge: () => invoke<boolean>("has_curseforge"),
   catalogCategories: (kind: ContentKind, source: Source) =>
     invoke<CategoryTag[]>("catalog_categories", { kind, source }),
   installedProjects: (
@@ -510,7 +581,8 @@ export const api = {
     kind: ContentKind,
     world: string | null,
     source: Source,
-  ) => invoke<Record<string, string>>("installed_projects", { instanceId, kind, world, source }),
+  ) =>
+    invoke<Record<string, AddonFileRef>>("installed_projects", { instanceId, kind, world, source }),
   installedContent: (
     instanceId: string,
     kind: ContentKind,
@@ -551,8 +623,12 @@ export const api = {
   unwatchContent: () => invoke<void>("unwatch_content"),
   optifineState: (instanceId: string) => invoke<OptifineState>("optifine_state", { instanceId }),
   openOptifine: (instanceId: string) => invoke<void>("open_optifine", { instanceId }),
-  removeContent: (instanceId: string, kind: ContentKind, world: string | null, fileName: string) =>
-    invoke<void>("remove_content", { instanceId, kind, world, fileName }),
+  removeContent: (
+    instanceId: string,
+    kind: ContentKind,
+    world: string | null,
+    file: AddonFileRef,
+  ) => invoke<void>("remove_content", { instanceId, kind, world, file }),
   countContentUpdates: (
     instanceId: string,
     kind: ContentKind,
@@ -583,10 +659,10 @@ export const api = {
   ) => invoke<void>("install_version", { instanceId, kind, world, project, versionId, fileName }),
   previewVersionChange: (instanceId: string, version: string, loader: LoaderVersion | null) =>
     invoke<VersionChange>("preview_version_change", { instanceId, version, loader }),
-  changeVersion: (instanceId: string, version: string, loader: LoaderVersion | null) =>
-    invoke<Instance>("change_version", { instanceId, version, loader }),
-  changeLoaderBuild: (instanceId: string, version: string) =>
-    invoke<Instance>("change_loader_build", { instanceId, version }),
+  changeVersion: ({ id, createdAt }: InstanceRef, version: string, loader: LoaderVersion | null) =>
+    invoke<Instance>("change_version", { instanceId: id, createdAt, version, loader }),
+  changeLoaderBuild: ({ id, createdAt }: InstanceRef, version: string) =>
+    invoke<Instance>("change_loader_build", { instanceId: id, createdAt, version }),
   projectPage: (kind: ContentKind, project: ProjectRef) =>
     invoke<ProjectPage>("project_page", { kind, project }),
   importPack: (path: string) => invoke<ImportResult>("import_pack", { path }),
@@ -601,8 +677,8 @@ export const api = {
     invoke<PackVersion[]>("modpack_versions", { source, projectId }),
   installModpack: (source: Source, projectId: string, versionId: string | null, title: string) =>
     invoke<ImportResult>("install_modpack", { source, projectId, versionId, title }),
-  updateModpack: (instanceId: string, versionId: string | null) =>
-    invoke<ImportResult>("update_modpack", { instanceId, versionId }),
-  exportPack: (instanceId: string, path: string, folders: string[], format: PackFormat) =>
-    invoke<void>("export_pack", { instanceId, path, folders, format }),
+  updateModpack: ({ id, createdAt }: InstanceRef, versionId: string | null) =>
+    invoke<ImportResult>("update_modpack", { instanceId: id, createdAt, versionId }),
+  exportPack: ({ id, createdAt }: Instance, path: string, folders: string[], format: PackFormat) =>
+    invoke<void>("export_pack", { instanceId: id, createdAt, path, folders, format }),
 };

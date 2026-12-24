@@ -1,10 +1,13 @@
 //! Portable server data and the text files shown in the launcher.
 
+mod project;
+mod properties;
+pub use project::{ServerArchive, inspect_archive};
 mod snapshots;
-pub use snapshots::{Snapshot, restore_snapshot, snapshot_path, snapshots};
+pub use snapshots::{Snapshot, create_snapshot, restore_snapshot, snapshot_path, snapshots};
 
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -204,6 +207,8 @@ struct Manifest {
     format: u32,
     engine: Engine,
     version: String,
+    #[serde(default)]
+    name: Option<String>,
 }
 
 // These belong to the local installation or contain machine-specific state.
@@ -358,7 +363,7 @@ pub fn validate_new_file(dir: &Path, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn edit_error(error: EditError) -> Error {
+pub(super) fn edit_error(error: EditError) -> Error {
     invalid(match error {
         EditError::InvalidPath => "invalidPath",
         EditError::FileTooLarge => "fileTooLarge",
@@ -427,9 +432,7 @@ pub fn export_zip(dir: &Path, server: &Server, path: &Path) -> Result<()> {
     let mut temp =
         tempfile::NamedTempFile::new_in(path.parent().ok_or_else(|| invalid("invalidPath"))?)
             .map_err(|e| Error::io(&path, e))?;
-    let options = SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated)
-        .large_file(true);
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     let mut zip = ZipWriter::new(temp.as_file_mut());
     let ze = |e: zip::result::ZipError| Error::io(&path, e.into());
     zip.start_file(MANIFEST, options).map_err(ze)?;
@@ -437,10 +440,12 @@ pub fn export_zip(dir: &Path, server: &Server, path: &Path) -> Result<()> {
         format: 1,
         engine: server.engine,
         version: server.version.clone(),
+        name: Some(server.name.clone()),
     };
-    serde_json::to_writer(&mut zip, &manifest)?;
+    let bytes = serde_json::to_vec(&manifest)?;
+    zip.write_all(&bytes).map_err(|e| Error::io(&path, e))?;
     let mut count = 1;
-    let mut total = 0u64;
+    let mut total = bytes.len() as u64;
     let mut add = |rel: &Path, directory: bool| -> Result<()> {
         let name = rel
             .to_str()
@@ -455,13 +460,19 @@ pub fn export_zip(dir: &Path, server: &Server, path: &Path) -> Result<()> {
             zip.add_directory(format!("{name}/"), options).map_err(ze)?;
         } else {
             let source = dir.join(rel);
-            let mut file = File::open(&source).map_err(|e| Error::io(&source, e))?;
-            total = total.saturating_add(file.metadata().map_err(|e| Error::io(&source, e))?.len());
+            let file = File::open(&source).map_err(|e| Error::io(&source, e))?;
+            let size = file.metadata().map_err(|e| Error::io(&source, e))?.len();
+            total = total.saturating_add(size);
             if total > ARCHIVE_LIMIT {
                 return Err(invalid("fileTooLarge"));
             }
-            zip.start_file(name, options).map_err(ze)?;
-            io::copy(&mut file, &mut zip).map_err(|e| Error::io(&source, e))?;
+            zip.start_file(name, archive::file_options(&source, size))
+                .map_err(ze)?;
+            let written =
+                io::copy(&mut file.take(size + 1), &mut zip).map_err(|e| Error::io(&source, e))?;
+            if written != size {
+                return Err(invalid("editConflict"));
+            }
         }
         Ok(())
     };
@@ -497,12 +508,15 @@ pub fn history(dir: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn retire_previous(dir: &Path, previous: &Path) -> Result<()> {
+fn snapshot_slot(dir: &Path, prefix: &str) -> Result<tempfile::TempDir> {
     let backups = history(dir)?;
-    let slot = tempfile::Builder::new()
-        .prefix("snapshot-")
+    tempfile::Builder::new()
+        .prefix(prefix)
         .tempdir_in(&backups)
-        .map_err(|e| Error::io(&backups, e))?;
+        .map_err(|e| Error::io(&backups, e))
+}
+
+fn retire_previous(slot: tempfile::TempDir, previous: &Path) -> Result<()> {
     let dest = slot.path().join("server");
     fs::rename(previous, &dest).map_err(|e| Error::io(previous, e))?;
     let _ = slot.keep();
@@ -530,7 +544,7 @@ pub fn recover(root: &Path) -> Result<()> {
         crate::fs::check_unlinked(root, Path::new(&name))?;
         let dir = super::folder(root, id)?;
         if dir.try_exists().map_err(|e| Error::io(&dir, e))? {
-            retire_previous(&dir, &previous)?;
+            retire_previous(snapshot_slot(&dir, "snapshot-")?, &previous)?;
         } else {
             fs::rename(&previous, &dir).map_err(|e| Error::io(&dir, e))?;
         }
@@ -544,16 +558,28 @@ pub(super) fn replace_project(dir: &Path, stage: &tempfile::TempDir) -> Result<(
         .and_then(|s| s.to_str())
         .filter(|s| super::valid_id(s))
         .ok_or_else(|| invalid("unknownServer"))?;
-    let previous = dir.with_file_name(format!(".previous-{id}"));
+    let root = dir.parent().ok_or_else(|| invalid("invalidPath"))?;
+    let name = format!(".previous-{id}");
+    crate::fs::check_unlinked(root, Path::new(&name))?;
+    let previous = root.join(name);
     if previous.try_exists().map_err(|e| Error::io(&previous, e))? {
-        retire_previous(dir, &previous)?;
+        retire_previous(snapshot_slot(dir, "snapshot-")?, &previous)?;
     }
+    let slot = snapshot_slot(dir, "snapshot-")?;
+    let _publish = super::registry::PROJECTS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     fs::rename(dir, &previous).map_err(|e| Error::io(dir, e))?;
     if let Err(e) = fs::rename(stage.path(), dir) {
         fs::rename(&previous, dir).map_err(|rollback| Error::io(&previous, rollback))?;
         return Err(Error::io(dir, e));
     }
-    retire_previous(dir, &previous)
+    if let Err(error) = retire_previous(slot, &previous) {
+        fs::rename(dir, stage.path()).map_err(|e| Error::io(dir, e))?;
+        fs::rename(&previous, dir).map_err(|e| Error::io(&previous, e))?;
+        return Err(error);
+    }
+    Ok(())
 }
 
 pub(super) fn stage_except(dir: &Path, keep: impl Fn(&str) -> bool) -> Result<tempfile::TempDir> {
@@ -596,64 +622,76 @@ pub(super) fn stage_except(dir: &Path, keep: impl Fn(&str) -> bool) -> Result<te
 
 pub fn import_zip(dir: &Path, server: &Server, path: &Path) -> Result<()> {
     let mut zip = archive::open(&zip_outside(dir, path)?).map_err(archive_error)?;
-    let entry = zip
-        .by_name(MANIFEST)
-        .map_err(|_| invalid("incompatibleArchive"))?;
-    let bytes =
-        crate::fs::read_limited(entry, 16 * 1024).map_err(|_| invalid("incompatibleArchive"))?;
-    let manifest: Manifest =
-        serde_json::from_slice(&bytes).map_err(|_| invalid("incompatibleArchive"))?;
-    if manifest.format != 1
-        || manifest.engine != server.engine
-        || manifest.version != server.version
-    {
+    let manifest = project::manifest(&mut zip)?;
+    if manifest.engine != server.engine || manifest.version != server.version {
         return Err(invalid("incompatibleArchive"));
     }
     let stage = stage_except(dir, managed)?;
-    archive::unpack(&mut zip, stage.path(), |name| {
-        if name == MANIFEST {
-            return Ok(false);
-        }
-        project_path(name)?;
-        Ok(true)
-    })
-    .map_err(archive_error)?;
+    project::unpack(&mut zip, stage.path(), None)?;
     replace_project(dir, &stage)
 }
 
 pub(super) fn level_folder(dir: &Path) -> Result<String> {
-    let text = read_text(dir, "server.properties")?;
-    let mut name = "world";
-    for line in text.lines() {
-        let trimmed = line.trim_start();
-        if let Some(rest) = trimmed.strip_prefix("level-name") {
-            let rest = rest.trim_start();
-            if let Some(value) = rest.strip_prefix(['=', ':']) {
-                name = value.trim_start();
-            } else if !rest.is_empty() {
-                return Err(invalid("invalidPath"));
-            }
-        }
-    }
-    if !portable_name(name) || managed(name) {
+    let name = properties::level_name(&read_text(dir, "server.properties")?)?;
+    if !portable_name(&name) || managed(&name) {
         return Err(invalid("invalidPath"));
     }
-    Ok(name.to_owned())
+    if ["mods", "plugins", "config", "server.properties"]
+        .iter()
+        .any(|candidate| name.eq_ignore_ascii_case(candidate))
+    {
+        return Err(invalid("worldConflict"));
+    }
+    Ok(name)
 }
 
-pub fn reset_world(dir: &Path, template: Option<&Path>) -> Result<()> {
-    let world = level_folder(dir)?;
-    let marker = Path::new(&world).join("level.dat");
+fn world_directory(dir: &Path, name: &str, dimension: Option<&str>) -> Result<Option<String>> {
+    let path = dir.join(name);
+    if !path.try_exists().map_err(|e| Error::io(&path, e))? {
+        return Ok(None);
+    }
+    let marker = Path::new(name).join("level.dat");
     crate::fs::check_unlinked(dir, &marker)?;
-    if !dir.join(marker).is_file() && template.is_none() {
+    if !dir.join(marker).is_file() {
+        let dim = dimension.ok_or_else(|| invalid("worldConflict"))?;
+        crate::fs::check_unlinked(&path, Path::new(dim))?;
+        if !path.join(dim).is_dir() {
+            return Err(invalid("worldConflict"));
+        }
+    }
+    let actual = path.canonicalize().map_err(|e| Error::io(&path, e))?;
+    let folder = actual
+        .file_name()
+        .and_then(|f| f.to_str())
+        .ok_or_else(|| invalid("invalidPath"))?;
+    Ok(Some(folder.to_owned()))
+}
+
+pub fn reset_world(dir: &Path, engine: Engine, template: Option<&Path>) -> Result<()> {
+    let world = level_folder(dir)?;
+    let main = world_directory(dir, &world, None)?;
+    if main.is_none() && template.is_none() {
         return Err(invalid("noWorlds"));
     }
-    let names = [
-        world.clone(),
-        format!("{world}_nether"),
-        format!("{world}_the_end"),
-    ];
+    let mut names: Vec<_> = main.into_iter().collect();
+    if engine.plugins() {
+        for (suffix, dim) in [("nether", "DIM-1"), ("the_end", "DIM1")] {
+            names.extend(world_directory(
+                dir,
+                &format!("{world}_{suffix}"),
+                Some(dim),
+            )?);
+        }
+    }
     let stage = stage_except(dir, |name| !names.iter().any(|w| w == name))?;
+    if stage
+        .path()
+        .join(&world)
+        .try_exists()
+        .map_err(|e| Error::io(dir, e))?
+    {
+        return Err(invalid("worldConflict"));
+    }
     if let Some(path) = template {
         let scratch = tempfile::tempdir_in(stage.path()).map_err(|e| Error::io(stage.path(), e))?;
         let source = crate::saves::unpack_world(&zip_outside(dir, path)?, scratch.path())
@@ -666,153 +704,4 @@ pub fn reset_world(dir: &Path, template: Option<&Path>) -> Result<()> {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
-    use super::*;
-
-    pub(in crate::server) fn fixture(root: &Path) -> (Server, PathBuf) {
-        let id = "server-0123456789abcdef";
-        let dir = root.join(id);
-        fs::create_dir(&dir).unwrap();
-        fs::write(dir.join("server.properties"), "level-name=world\n").unwrap();
-        fs::write(dir.join("server.jar"), "installed engine").unwrap();
-        let server = Server {
-            id: id.into(),
-            name: "Local".into(),
-            version: "1.21".into(),
-            engine: Engine::Paper,
-            build: "1".into(),
-            port: 25565,
-            memory_mb: 1024,
-            runtime: "java-runtime-delta".into(),
-        };
-        (server, dir)
-    }
-
-    #[test]
-    fn quick_open_only_indexes_visible_text_files() {
-        let base = tempfile::tempdir().unwrap();
-        let (_, dir) = fixture(base.path());
-        for name in ["plugins/a", "plugins/b", "libraries", ".history"] {
-            fs::create_dir_all(dir.join(name)).unwrap();
-            fs::write(dir.join(name).join("config.yml"), b"").unwrap();
-        }
-        fs::write(dir.join("eula.txt"), b"").unwrap();
-        fs::write(dir.join("plugins/mod.jar"), b"").unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&dir, dir.join("plugins/back")).unwrap();
-        let index = file_index(&dir).unwrap();
-        assert!(!index.truncated);
-        assert_eq!(
-            index.paths,
-            [
-                "server.properties",
-                "plugins/a/config.yml",
-                "plugins/b/config.yml"
-            ]
-        );
-    }
-
-    #[test]
-    fn editor_preserves_external_changes_and_limits_the_scope() {
-        let base = tempfile::tempdir().unwrap();
-        let (_, dir) = fixture(base.path());
-        let path = "src/main/Main.java";
-        validate_new_file(&dir, path).unwrap();
-        write_text(&dir, path, "first", None).unwrap();
-        assert!(validate_new_file(&dir, path).is_err());
-        assert!(files(&dir, "src/main").unwrap()[0].editable);
-        for name in [
-            "src/Main.rs",
-            "web/view.svelte",
-            "config/server.yml",
-            "Makefile",
-        ] {
-            validate_new_file(&dir, name).unwrap();
-        }
-        assert!(write_text(&dir, path, "duplicate", None).is_err());
-        write_text(&dir, path, "second", Some("first")).unwrap();
-        assert!(write_text(&dir, path, "third", Some("first")).is_err());
-        assert_eq!(read_text(&dir, path).unwrap(), "second");
-        for name in [
-            "../note.txt",
-            "eula.txt",
-            "selene-server.json",
-            "server.jar",
-            "aux.txt",
-            "notes:extra.txt",
-        ] {
-            assert!(validate_new_file(&dir, name).is_err());
-            assert!(write_text(&dir, name, "content", None).is_err());
-        }
-        assert!(
-            files(&dir, "")
-                .unwrap()
-                .iter()
-                .any(|e| e.name == "src" && e.directory)
-        );
-    }
-
-    #[test]
-    fn project_round_trip_keeps_runtime_and_the_previous_files() {
-        let base = tempfile::tempdir().unwrap();
-        let (mut server, dir) = fixture(base.path());
-        let file = "plugins/test/config.yml";
-        write_text(&dir, file, "first", None).unwrap();
-        let pack = base.path().join("project.zip");
-        export_zip(&dir, &server, &pack).unwrap();
-        assert!(archive::open(&pack).unwrap().by_name("server.jar").is_err());
-        write_text(&dir, file, "second", Some("first")).unwrap();
-        server.engine = Engine::Vanilla;
-        assert!(import_zip(&dir, &server, &pack).is_err());
-        assert_eq!(read_text(&dir, file).unwrap(), "second");
-        server.engine = Engine::Paper;
-        import_zip(&dir, &server, &pack).unwrap();
-        assert_eq!(read_text(&dir, file).unwrap(), "first");
-        assert_eq!(
-            fs::read_to_string(dir.join("server.jar")).unwrap(),
-            "installed engine"
-        );
-        let backup = fs::read_dir(history(&dir).unwrap())
-            .unwrap()
-            .next()
-            .unwrap()
-            .unwrap()
-            .path()
-            .join("server");
-        assert_eq!(read_text(&backup, file).unwrap(), "second");
-    }
-
-    #[test]
-    fn interrupted_replacement_restores_the_previous_project() {
-        let base = tempfile::tempdir().unwrap();
-        let (server, dir) = fixture(base.path());
-        fs::rename(&dir, base.path().join(format!(".previous-{}", server.id))).unwrap();
-        recover(base.path()).unwrap();
-        assert!(dir.join("server.properties").is_file());
-    }
-
-    #[test]
-    fn clean_world_retains_its_backup_and_sibling_files() {
-        let base = tempfile::tempdir().unwrap();
-        let (_, dir) = fixture(base.path());
-        fs::create_dir(dir.join("world")).unwrap();
-        fs::write(dir.join("world/level.dat"), b"previous world").unwrap();
-        write_text(&dir, "config/settings.yml", "name: home", None).unwrap();
-        reset_world(&dir, None).unwrap();
-        assert!(!dir.join("world").exists());
-        assert_eq!(
-            read_text(&dir, "config/settings.yml").unwrap(),
-            "name: home"
-        );
-        let snapshot = fs::read_dir(history(&dir).unwrap())
-            .unwrap()
-            .next()
-            .unwrap()
-            .unwrap()
-            .path();
-        assert_eq!(
-            fs::read(snapshot.join("server/world/level.dat")).unwrap(),
-            b"previous world"
-        );
-    }
-}
+pub(super) mod tests;

@@ -8,9 +8,22 @@ async fn saving_memory_keeps_a_concurrent_rename() {
     let id = &original.id;
     let second = instances.clone();
     let (card, memory, java, start, time) = tokio::join!(
-        instances.update_card(id, " Renamed ", None, None, Some(" Group ".into())),
-        second.set_memory(id, Some(3072), 8192),
-        instances.set_launch_options(id, false, " -Xlog:gc ", Some("custom-java".into())),
+        instances.update_card(
+            id,
+            original.created_at,
+            " Renamed ",
+            None,
+            None,
+            Some(" Group ".into())
+        ),
+        second.set_memory(id, original.created_at, Some(3072), 8192),
+        instances.set_launch_options(
+            id,
+            original.created_at,
+            false,
+            " -Xlog:gc ",
+            Some("custom-java".into())
+        ),
         second.record_start(id, "1.21.4".into(), "2026-12-17T14:00:00Z".parse().unwrap()),
         instances.add_play_time(id, 95),
     );
@@ -51,11 +64,56 @@ async fn concurrent_game_sessions_do_not_lose_play_time() {
 }
 
 #[tokio::test]
+async fn delayed_edits_cannot_touch_a_new_instance_in_the_same_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let instances = Instances::new(dir.path());
+    let old = instances.create("Test", "1.21.4", None).await.unwrap();
+    let id = &old.id;
+    instances
+        .recycle(id, old.created_at, |path| std::fs::remove_dir_all(path))
+        .await
+        .unwrap();
+    let current = instances.create("Test", "1.21.5", None).await.unwrap();
+    assert_eq!(current.id, old.id);
+    assert_ne!(current.created_at, old.created_at);
+
+    let results = [
+        instances
+            .update_card(id, old.created_at, "Old", None, None, None)
+            .await,
+        instances
+            .set_memory(id, old.created_at, Some(4096), 8192)
+            .await,
+        instances
+            .set_launch_options(id, old.created_at, false, "-Xlog:gc", None)
+            .await,
+        instances.duplicate(id, old.created_at, "Old copy").await,
+    ];
+    for result in results {
+        assert!(matches!(
+            result,
+            Err(selene_core::Error::UnknownInstance(_))
+        ));
+    }
+    let saved = instances.require(id).await.unwrap();
+    assert_eq!(saved.name, current.name);
+    assert_eq!(saved.max_memory_mb, current.max_memory_mb);
+    assert_eq!(saved.java_args, current.java_args);
+    assert_eq!(instances.list().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn a_delayed_edit_cannot_recreate_a_deleted_instance() {
     let dir = tempfile::tempdir().unwrap();
     let instances = Instances::new(dir.path());
-    let id = instances.create("Test", "1.21.4", None).await.unwrap().id;
-    let (deleted, edit) = tokio::join!(instances.delete(&id), instances.add_play_time(&id, 60));
+    let original = instances.create("Test", "1.21.4", None).await.unwrap();
+    let id = original.id;
+    let (deleted, edit) = tokio::join!(
+        instances.recycle(&id, original.created_at, |path| std::fs::remove_dir_all(
+            path
+        )),
+        instances.add_play_time(&id, 60)
+    );
     deleted.unwrap();
     assert!(edit.is_err());
     assert!(!dir.path().join(id).exists());

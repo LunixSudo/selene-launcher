@@ -1,3 +1,5 @@
+import { motionEnabled } from "#lib/state/settings.svelte.ts";
+
 /** Measure only on a selection change. The marker rides with its label when fonts or widths change. */
 export function selectionMotion() {
   let previous: HTMLElement | undefined;
@@ -9,11 +11,7 @@ export function selectionMotion() {
     return (marker: HTMLElement) => {
       const origin = previous;
       previous = marker;
-      if (
-        !origin?.isConnected ||
-        origin === marker ||
-        document.documentElement.dataset.motion !== "on"
-      ) {
+      if (!motionEnabled() || !origin?.isConnected || origin === marker) {
         flight?.cancel();
         return;
       }
@@ -29,7 +27,7 @@ export function selectionMotion() {
           { transform: `translateX(${from.left - to.left}px) scaleX(${from.width / to.width})` },
           { transform: "none" },
         ],
-        { duration: 320, easing: "cubic-bezier(0.23, 1.08, 0.32, 1)" },
+        { duration: 245, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
       );
     };
   };

@@ -1,7 +1,11 @@
-use std::io;
-use std::path::{Component, Path};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::HashMap;
+use std::io::{self, Write};
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 use std::time::Duration;
+
+use tempfile::{NamedTempFile, TempPath};
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 use crate::{Error, Result};
 
@@ -9,6 +13,32 @@ use crate::{Error, Result};
 /// looks at a freshly written file.
 const RENAME_ATTEMPTS: u32 = 10;
 const RENAME_RETRY_DELAY: Duration = Duration::from_millis(100);
+
+/// Move the guard into the blocking job so cancellation can't release a directory
+/// while the job is still changing its files.
+pub(crate) async fn lock_directory(dir: &Path) -> OwnedMutexGuard<()> {
+    path_mutex(dir).lock_owned().await
+}
+
+pub(crate) fn lock_directory_blocking(dir: &Path) -> OwnedMutexGuard<()> {
+    path_mutex(dir).blocking_lock_owned()
+}
+
+pub(crate) fn path_mutex(path: &Path) -> Arc<AsyncMutex<()>> {
+    type Locks = HashMap<PathBuf, Weak<AsyncMutex<()>>>;
+    static LOCKS: LazyLock<Mutex<Locks>> = LazyLock::new(Mutex::default);
+    #[cfg(any(windows, target_os = "macos"))]
+    let key = path.to_str().map(str::to_lowercase);
+    #[cfg(any(windows, target_os = "macos"))]
+    let path = key.as_deref().map_or(path, Path::new);
+    let mut locks = LOCKS.lock().unwrap_or_else(PoisonError::into_inner);
+    locks.retain(|_, slot| slot.strong_count() > 0);
+    locks.get(path).and_then(Weak::upgrade).unwrap_or_else(|| {
+        let slot = Arc::new(AsyncMutex::new(()));
+        locks.insert(path.to_owned(), Arc::downgrade(&slot));
+        slot
+    })
+}
 
 /// Whether `path` stays inside the folder it is joined to: no root, drive, `.` or `..`. Paths
 /// in version files, runtimes and packs can come from a mirror or a stranger.
@@ -27,7 +57,7 @@ pub fn is_plain_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(['/', '\\', ':', '\0']) && !name.ends_with(['.', ' '])
 }
 
-pub(crate) fn portable_name(name: &str) -> bool {
+pub fn portable_name(name: &str) -> bool {
     if !is_plain_name(name)
         || name.contains(['<', '>', '"', '|', '?', '*'])
         || name.chars().any(char::is_control)
@@ -51,11 +81,13 @@ pub(crate) fn portable_name(name: &str) -> bool {
         ))
 }
 
-/// Bounds the decompressed size as well as the size advertised by the container.
-pub(crate) fn read_limited(reader: impl io::Read, limit: u64) -> io::Result<Vec<u8>> {
+/// Checks the bytes actually read, even when a file grows or an archive reports the wrong size.
+pub fn read_limited(reader: impl io::Read, limit: u64) -> io::Result<Vec<u8>> {
     use io::Read;
     let mut bytes = Vec::new();
-    reader.take(limit + 1).read_to_end(&mut bytes)?;
+    reader
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -108,47 +140,83 @@ pub(crate) fn check_unlinked(root: &Path, relative: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Writes `bytes` next to `path` and renames the result over it, so a crash or a full disk
-/// never leaves a half-written settings file behind.
-pub async fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+/// Reserve a unique file on the same volume as the destination. A short name also works
+/// when the destination already uses the maximum length of a file name.
+pub(crate) fn stage_file(path: &Path, suffix: &str) -> io::Result<NamedTempFile> {
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    tempfile::Builder::new()
+        .prefix(".selene-")
+        .suffix(suffix)
+        .make_in(parent, |name| std::fs::File::create_new(name))
+}
+
+pub(crate) fn stage_copy(
+    path: &Path,
+    source: impl io::Read,
+    size: u64,
+) -> io::Result<NamedTempFile> {
     if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .map_err(|err| Error::io(parent, err))?;
+        std::fs::create_dir_all(parent)?;
     }
-    let temporary = temporary_path(path);
-    let result = match tokio::fs::write(&temporary, bytes).await {
-        Ok(()) => rename(&temporary, path).await,
-        Err(err) => Err(Error::io(&temporary, err)),
-    };
-    if result.is_err() {
-        let _ = tokio::fs::remove_file(&temporary).await;
+    let mut stage = stage_file(path, ".part")?;
+    let copied = io::copy(&mut source.take(size.saturating_add(1)), &mut stage)?;
+    if copied != size {
+        return Err(io::ErrorKind::InvalidData.into());
     }
-    result
+    Ok(stage)
+}
+
+fn stage_bytes(path: &Path, bytes: &[u8]) -> io::Result<TempPath> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut temporary = stage_file(path, ".tmp")?;
+    temporary.write_all(bytes)?;
+    Ok(temporary.into_temp_path())
+}
+
+pub(crate) async fn replace_staged(mut temporary: TempPath, path: &Path) -> Result<()> {
+    rename(&temporary, path).await?;
+    temporary.disable_cleanup(true);
+    Ok(())
+}
+
+/// Stage the entire file before replacing the original. If the task is cancelled while
+/// writing, the blocking worker only drops its own temporary file.
+pub async fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    let destination = path.to_owned();
+    let bytes = bytes.to_vec();
+    let temporary = tokio::task::spawn_blocking(move || stage_bytes(&destination, &bytes))
+        .await
+        .map_err(|err| Error::io(path, io::Error::other(err)))?
+        .map_err(|err| Error::io(path, err))?;
+    replace_staged(temporary, path).await
 }
 
 /// The blocking version, for code outside an async runtime.
 pub fn write_atomic_blocking(path: &Path, bytes: &[u8]) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|err| Error::io(parent, err))?;
-    }
-    let temporary = temporary_path(path);
-    if let Err(err) = std::fs::write(&temporary, bytes) {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(Error::io(&temporary, err));
-    }
+    let temporary = stage_bytes(path, bytes).map_err(|err| Error::io(path, err))?;
+    replace_staged_blocking(temporary, path)
+}
+
+pub(crate) fn replace_staged_blocking(mut temporary: TempPath, path: &Path) -> Result<()> {
+    rename_blocking(&temporary, path)?;
+    temporary.disable_cleanup(true);
+    Ok(())
+}
+
+pub(crate) fn rename_blocking(from: &Path, to: &Path) -> Result<()> {
     let mut attempt = 1;
     loop {
-        match std::fs::rename(&temporary, path) {
+        match std::fs::rename(from, to) {
             Err(err) if is_transient(&err) && attempt < RENAME_ATTEMPTS => {
                 attempt += 1;
                 std::thread::sleep(RENAME_RETRY_DELAY);
             }
-            Err(err) => {
-                let _ = std::fs::remove_file(&temporary);
-                return Err(Error::io(path, err));
-            }
-            Ok(()) => return Ok(()),
+            result => return result.map_err(|err| Error::io(to, err)),
         }
     }
 }
@@ -176,16 +244,22 @@ fn is_transient(err: &io::Error) -> bool {
             || err.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
 }
 
-fn temporary_path(path: &Path) -> std::path::PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".{}.tmp", NEXT.fetch_add(1, Ordering::Relaxed)));
-    path.with_file_name(name)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_download_cannot_recreate_a_discarded_stage() {
+        let root = tempfile::tempdir().unwrap();
+        let stage = tempfile::tempdir_in(root.path()).unwrap();
+        let destination = stage.path().join("download");
+        stage.close().unwrap();
+        assert_eq!(
+            stage_file(&destination, ".part").unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        assert_eq!(root.path().read_dir().unwrap().count(), 0);
+    }
 
     #[test]
     fn bounded_reads_accept_the_exact_limit() {
@@ -216,6 +290,34 @@ mod tests {
         ] {
             assert!(!is_plain_name(name), "{name:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn atomic_writes_support_long_names_and_leave_other_files_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a".repeat(252));
+        let other = dir.path().join("settings.json.0.tmp");
+        std::fs::write(&other, b"unrelated").unwrap();
+
+        write_atomic(&dir.path().join("settings.json"), b"new")
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(other).unwrap(), b"unrelated");
+        write_atomic(&path, b"one").await.unwrap();
+        write_atomic_blocking(&path, b"two").unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"two");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 3);
+    }
+
+    #[tokio::test]
+    async fn failed_replacement_does_not_leave_staging_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("folder");
+        std::fs::create_dir(&target).unwrap();
+        assert!(write_atomic(&target, b"updated").await.is_err());
+        assert!(write_atomic_blocking(&target, b"updated").is_err());
+        assert!(target.is_dir());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[tokio::test]

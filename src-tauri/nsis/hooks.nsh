@@ -3,7 +3,7 @@
 !define PRIVACY_DIR "${__FILEDIR__}\privacy"
 
 ; Must match PRIVACY_VERSION in src/commands/privacy.rs.
-!define PRIVACY_VERSION "2026-11-25"
+!define PRIVACY_VERSION "2026-12-23.3"
 
 !define EDITOR_KEY "Software\Classes\*\shell\Selene.Edit"
 
@@ -23,10 +23,11 @@
   ${EndIf}
 !macroend
 
-!macro NSIS_HOOK_PREUNINSTALL
+!macro NSIS_HOOK_POSTUNINSTALL
   Push $0
   ReadRegStr $0 HKCU "${EDITOR_KEY}\command" ""
   ${If} $0 == '"$INSTDIR\${MAINBINARYNAME}.exe" --edit "%1"'
+  ${AndIf} $UpdateMode <> 1
     DeleteRegKey HKCU "${EDITOR_KEY}"
   ${EndIf}
   Pop $0

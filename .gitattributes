@@ -3,3 +3,4 @@
 *.ico binary
 *.icns binary
 src-tauri/nsis/privacy/*.txt text eol=crlf
+src/lib/minecraft/data/*.json linguist-generated=true

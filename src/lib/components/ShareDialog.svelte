@@ -1,9 +1,12 @@
 <script lang="ts">
   import { save } from "@tauri-apps/plugin-dialog";
   import { api, type Instance, type PackFormat } from "#lib/api.ts";
-  import { openModal } from "#lib/dialog.ts";
   import { describeError } from "#lib/errors.ts";
   import { type MessageKey, t } from "#lib/i18n/index.svelte.ts";
+  import { packSaveOptions } from "#lib/pack-file.ts";
+  import { catalogs } from "#lib/state/catalogs.svelte.ts";
+  import { toast } from "#lib/state/toasts.svelte.ts";
+  import Dialog from "./Dialog.svelte";
   import Segmented from "./Segmented.svelte";
 
   let { instance, open = $bindable() }: { instance: Instance; open: boolean } = $props();
@@ -14,158 +17,136 @@
     { name: "shaderpacks", label: "instance.shareShaderpacks" },
   ];
 
-  const FORMATS: Record<PackFormat, { name: string; extension: string }> = {
-    mrpack: { name: "Modrinth", extension: "mrpack" },
-    curseforge: { name: "CurseForge", extension: "zip" },
-  };
-
-  let dialog: HTMLDialogElement;
   let format = $state<PackFormat>("mrpack");
   let selected = $state(["config"]);
-  let status = $state<"idle" | "saving" | "done">("idle");
+  let saving = $state(false);
   let error = $state<string | null>(null);
 
-  $effect(() => {
-    if (open) {
-      status = "idle";
-      error = null;
-      openModal(dialog);
-    } else {
-      dialog.close();
-    }
-  });
-
-  async function share(event: SubmitEvent) {
-    event.preventDefault();
-    const { name, extension } = FORMATS[format];
-    const path = await save({
-      defaultPath: `${instance.name}.${extension}`,
-      filters: [{ name, extensions: [extension] }],
-    });
-    if (!path) {
-      return;
-    }
-    status = "saving";
+  function setOpen(value: boolean) {
+    open = value;
     error = null;
+  }
+
+  async function share() {
+    if (saving) return;
+    saving = true;
+    error = null;
+    const target = instance;
+    const kind = format;
+    const folders = $state.snapshot(selected);
     try {
-      await api.exportPack(instance.id, path, selected, format);
-      status = "done";
+      const path = await save(packSaveOptions(target.name, kind));
+      if (!path || !open) return;
+      if (instance.id !== target.id || instance.createdAt !== target.createdAt) {
+        error = t("errors.unknownInstance");
+        return;
+      }
+      await api.exportPack(target, path, folders, kind);
+      setOpen(false);
+      toast({
+        kind: "success",
+        title: t("instance.shareDone"),
+        body: path.split(/[\\/]/).at(-1) || target.name,
+      });
     } catch (err) {
-      status = "idle";
       error = describeError(err);
+    } finally {
+      saving = false;
     }
   }
 </script>
 
-<dialog bind:this={dialog} onclose={() => (open = false)}>
-  <form onsubmit={share}>
-    <h2>{t("instance.shareTitle")}</h2>
-    <Segmented
-      bind:value={format}
-      options={[
-        { value: "mrpack", label: ".mrpack" },
-        { value: "curseforge", label: ".zip" },
-      ]}
-      name="share-format"
-      label={t("instance.shareFormat")}
-    />
+<Dialog
+  bind:open={() => open, setOpen}
+  title={t("instance.shareTitle")}
+  busy={saving}
+  onsubmit={share}
+>
+  <div class="formats">
+    {#if catalogs.curseforge}
+      <Segmented
+        bind:value={format}
+        options={[
+          { value: "mrpack", label: "Modrinth .mrpack" },
+          { value: "curseforge", label: "CurseForge .zip" },
+        ]}
+        name="share-format"
+        label={t("instance.shareFormat")}
+      />
+    {:else}
+      <strong>Modrinth .mrpack</strong>
+    {/if}
     <p class="hint">
       {format === "mrpack" ? t("instance.shareHint") : t("instance.shareZipHint")}
     </p>
+  </div>
 
+  <fieldset class="folders">
+    <legend>{t("instance.shareContents")}</legend>
     {#each FOLDERS as folder (folder.name)}
-      <label class="check">
+      <label class="toggle">
         <input type="checkbox" value={folder.name} bind:group={selected}>
         <span>{t(folder.label)}</span>
       </label>
     {/each}
+    <p class="hint">{t("instance.sharePrivacy")}</p>
+  </fieldset>
 
-    {#if error}
-      <p class="error" role="alert">{error}</p>
-    {/if}
+  {#if error}
+    <p class="error" role="alert">{error}</p>
+  {/if}
 
-    <div class="actions">
-      <button type="button" class="secondary" onclick={() => (open = false)}>
-        {t("create.cancel")}
-      </button>
-      <button type="submit" class="primary" disabled={status === "saving"}>
-        {status === "done" ? t("instance.shareDone") : t("instance.shareSave")}
-      </button>
-    </div>
-  </form>
-</dialog>
+  {#snippet actions()}
+    <button type="button" onclick={() => setOpen(false)}>{t("create.cancel")}</button>
+    <button type="submit" class="primary">
+      {saving ? t("instance.shareSaving") : t("instance.shareSave")}
+    </button>
+  {/snippet}
+</Dialog>
 
 <style>
-  dialog {
-    width: min(420px, calc(100vw - 32px));
-    padding: 0;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--surface-solid);
-    color: var(--text);
-    box-shadow: 0 24px 64px rgb(0 0 0 / 0.24);
+  .formats :global(label) {
+    flex: 1;
+    padding-inline: 6px;
   }
 
-  form {
-    display: grid;
-    gap: 12px;
-    padding: 24px;
-  }
-
-  h2 {
+  .folders {
+    min-width: 0;
     margin: 0;
-    font-family: var(--font-display);
-    font-size: 20px;
-    font-weight: var(--display-weight);
+    padding: 0;
+    border: 0;
+  }
+
+  legend {
+    padding: 0;
+    margin-bottom: 6px;
+    font-weight: 600;
+    line-height: 1.4;
+    text-wrap: balance;
+  }
+
+  .toggle {
+    min-height: 32px;
+    cursor: pointer;
+  }
+
+  .toggle input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
   }
 
   .hint {
-    margin: 0 0 4px;
+    margin: 8px 0 0;
     color: var(--text-muted);
     font-size: 13px;
-  }
-
-  .check {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .check input {
-    accent-color: var(--accent);
+    line-height: 1.4;
+    text-wrap: pretty;
   }
 
   .error {
     margin: 0;
-    color: var(--danger);
+    color: var(--danger-text);
     font-size: 13px;
-  }
-
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 6px;
-  }
-
-  .actions button {
-    height: 34px;
-    padding: 0 16px;
-    border: none;
-    border-radius: var(--radius-sm);
-    font-weight: 600;
-  }
-
-  .primary {
-    background: var(--accent);
-    color: var(--accent-text);
-  }
-
-  .primary:disabled {
-    opacity: 0.6;
-  }
-
-  .secondary {
-    background: var(--field);
   }
 </style>

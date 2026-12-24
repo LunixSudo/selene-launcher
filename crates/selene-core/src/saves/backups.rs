@@ -1,13 +1,11 @@
-use std::cmp::Reverse;
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 use serde::Serialize;
-use zip::write::SimpleFileOptions;
 
-use super::{SAVES_DIR, folder_for, read_world, saves_dir, world_dir};
+use super::{SAVES_DIR, World, folder_for, modified_at, read_world, saves_dir, world_stem};
 use crate::fs::{check_unlinked, is_link, portable_name};
 use crate::{Error, Result, archive};
 
@@ -28,12 +26,6 @@ impl WorldBackup {
             modified: modified_at(meta),
         }
     }
-}
-
-fn modified_at(meta: &fs::Metadata) -> Option<Timestamp> {
-    meta.modified()
-        .ok()
-        .and_then(|time| Timestamp::try_from(time).ok())
 }
 
 fn is_backup(name: &str) -> bool {
@@ -67,13 +59,18 @@ pub fn world_backups(game_dir: &Path) -> Result<Vec<WorldBackup>> {
             backups.push(WorldBackup::from_metadata(file, &meta));
         }
     }
-    backups.sort_by_key(|backup| Reverse(backup.modified));
+    backups.sort_by(|a, b| {
+        b.modified
+            .cmp(&a.modified)
+            .then_with(|| a.file.cmp(&b.file))
+    });
     Ok(backups)
 }
 
 /// Packs a world into `backups/<folder>-<time>.zip` and returns the archive's path.
-pub fn back_up_world(game_dir: &Path, folder: &str) -> Result<PathBuf> {
-    let world = world_dir(game_dir, folder)?;
+pub fn back_up_world(game_dir: &Path, world: &World) -> Result<PathBuf> {
+    let source = world.current_dir(game_dir)?;
+    let folder = world_stem(&world.folder);
     check_unlinked(game_dir, Path::new(BACKUPS_DIR))?;
     let backups = game_dir.join(BACKUPS_DIR);
     fs::create_dir_all(&backups).map_err(|err| Error::io(&backups, err))?;
@@ -81,19 +78,16 @@ pub fn back_up_world(game_dir: &Path, folder: &str) -> Result<PathBuf> {
         "{folder}-{}.zip",
         Timestamp::now().strftime("%Y-%m-%d_%H-%M-%S-%9f")
     ));
-    let mut temp =
-        tempfile::NamedTempFile::new_in(&backups).map_err(|err| Error::io(&backups, err))?;
+    let mut temp = crate::fs::stage_file(&out, ".tmp").map_err(|err| Error::io(&out, err))?;
     let mut zip = zip::ZipWriter::new(temp.as_file_mut());
-    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     let mut files = 0;
     let mut left = archive::ARCHIVE_LIMIT;
-    let mut stack = vec![world];
+    let mut stack = vec![source.clone()];
     while let Some(dir) = stack.pop() {
         for entry in fs::read_dir(&dir).map_err(|err| Error::io(&dir, err))? {
-            let path = entry.map_err(|err| Error::io(&dir, err))?.path();
-            let meta = path
-                .symlink_metadata()
-                .map_err(|err| Error::io(&path, err))?;
+            let entry = entry.map_err(|err| Error::io(&dir, err))?;
+            let path = entry.path();
+            let meta = entry.metadata().map_err(|err| Error::io(&path, err))?;
             if is_link(&meta) || !(meta.is_file() || meta.is_dir()) {
                 continue;
             }
@@ -102,28 +96,39 @@ pub fn back_up_world(game_dir: &Path, folder: &str) -> Result<PathBuf> {
                 continue;
             }
             // The game holds this lock while the world is open; it is never needed in a backup.
-            if path.file_name().is_some_and(|name| name == "session.lock") {
+            if path
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("session.lock"))
+            {
                 continue;
             }
-            let Ok(relative) = path.strip_prefix(game_dir.join(SAVES_DIR)) else {
-                continue;
-            };
-            let name = relative
-                .to_str()
-                .ok_or(Error::InvalidArchive)?
-                .replace(std::path::MAIN_SEPARATOR, "/");
+            let relative = path
+                .strip_prefix(&source)
+                .ok()
+                .and_then(Path::to_str)
+                .ok_or(Error::InvalidArchive)?;
+            let name = format!(
+                "{folder}/{}",
+                relative.replace(std::path::MAIN_SEPARATOR, "/")
+            );
             files += 1;
             if files > archive::ENTRY_LIMIT || archive::relative(&name).is_none() {
                 return Err(Error::InvalidArchive);
             }
             left = left.checked_sub(meta.len()).ok_or(Error::InvalidArchive)?;
+            let options = archive::file_options(&path, meta.len());
             zip.start_file(name, options)
                 .map_err(|err| Error::io(&out, err.into()))?;
-            let mut input = File::open(&path).map_err(|err| Error::io(&path, err))?;
-            std::io::copy(&mut input, &mut zip).map_err(|err| Error::io(&out, err))?;
+            let input = File::open(&path).map_err(|err| Error::io(&path, err))?;
+            let actual = io::copy(&mut input.take(meta.len() + 1), &mut zip)
+                .map_err(|err| Error::io(&out, err))?;
+            if actual != meta.len() {
+                return Err(Error::SaveChanged);
+            }
         }
     }
     zip.finish().map_err(|err| Error::io(&out, err.into()))?;
+    world.current_dir(game_dir)?;
     temp.persist_noclobber(&out)
         .map_err(|err| Error::io(&out, err.error))?;
     Ok(out)
@@ -159,39 +164,22 @@ pub(crate) fn unpack_world(path: &Path, stage: &Path) -> Result<PathBuf> {
     Ok(world)
 }
 
-fn archive_path(game_dir: &Path, file: &str) -> Result<PathBuf> {
-    if !is_backup(file) {
-        return Err(Error::InvalidArchive);
-    }
-    let relative = Path::new(BACKUPS_DIR).join(file);
-    check_unlinked(game_dir, &relative)?;
-    let path = game_dir.join(relative);
-    if !path.is_file() {
-        return Err(Error::InvalidArchive);
-    }
-    Ok(path)
-}
-
 pub fn world_backup_path(game_dir: &Path, backup: &WorldBackup) -> Result<PathBuf> {
-    let path = archive_path(game_dir, &backup.file)?;
-    let meta = path.symlink_metadata().map_err(|e| Error::io(&path, e))?;
-    if !meta.is_file()
-        || is_link(&meta)
-        || meta.len() != backup.size
-        || modified_at(&meta) != backup.modified
-    {
+    if !is_backup(&backup.file) {
         return Err(Error::InvalidArchive);
     }
-    Ok(path)
+    let relative = Path::new(BACKUPS_DIR).join(&backup.file);
+    super::checked_file(game_dir, &relative, backup.size, backup.modified)
 }
 
-pub fn restore_world(game_dir: &Path, file: &str) -> Result<String> {
-    let archive = archive_path(game_dir, file)?;
+pub fn restore_world(game_dir: &Path, backup: &WorldBackup) -> Result<String> {
+    let archive = world_backup_path(game_dir, backup)?;
     check_unlinked(game_dir, Path::new(SAVES_DIR))?;
 
     // Keep partial worlds outside saves, even if the launcher exits mid-copy.
     let stage = tempfile::tempdir_in(game_dir).map_err(|err| Error::io(game_dir, err))?;
     let world = unpack_world(&archive, stage.path())?;
+    world_backup_path(game_dir, backup)?;
     let name = world
         .file_name()
         .and_then(|s| s.to_str())

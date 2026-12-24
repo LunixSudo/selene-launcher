@@ -52,7 +52,7 @@ impl LaunchOptions {
 
         Ok(Self {
             java,
-            game_assets_dir: installed.game_assets(dirs, &game_dir)?,
+            game_assets_dir: installed.game_assets(dirs, &game_dir).await?,
             game_dir,
             assets_dir: dirs.assets(),
             libraries_dir: dirs.libraries(),

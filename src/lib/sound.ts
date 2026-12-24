@@ -1,46 +1,49 @@
-let context: AudioContext | null = null;
-let noise: AudioBuffer | null = null;
+let click: { context: AudioContext; buffer: AudioBuffer } | undefined;
 
-/**
- * A short soft tap, like the iOS keyboard: a burst of filtered noise for the click and a low
- * tone under it for body. Made on the fly, so the launcher ships no sound files.
- */
-export function playClick() {
-  context ??= new AudioContext();
-  noise ??= whiteNoise(context, 0.03);
-  const now = context.currentTime;
+function createClick() {
+  let context: AudioContext;
+  try {
+    context = new AudioContext();
+  } catch {
+    return undefined;
+  }
 
-  const tap = context.createBufferSource();
-  tap.buffer = noise;
-  const band = context.createBiquadFilter();
-  band.type = "bandpass";
-  band.frequency.value = 3200;
-  band.Q.value = 0.9;
-  const tapVolume = context.createGain();
-  tapVolume.gain.setValueAtTime(0.32, now);
-  tapVolume.gain.exponentialRampToValueAtTime(0.0001, now + 0.022);
-  tap.connect(band).connect(tapVolume).connect(context.destination);
-
-  const body = context.createOscillator();
-  body.type = "sine";
-  body.frequency.setValueAtTime(260, now);
-  body.frequency.exponentialRampToValueAtTime(140, now + 0.03);
-  const bodyVolume = context.createGain();
-  bodyVolume.gain.setValueAtTime(0.12, now);
-  bodyVolume.gain.exponentialRampToValueAtTime(0.0001, now + 0.035);
-  body.connect(bodyVolume).connect(context.destination);
-
-  tap.start(now);
-  body.start(now);
-  body.stop(now + 0.04);
+  const buffer = context.createBuffer(1, Math.ceil(context.sampleRate * 0.04), context.sampleRate);
+  const samples = buffer.getChannelData(0);
+  for (let i = 0; i < samples.length; i++) {
+    const time = i / context.sampleRate;
+    const phase = 2 * Math.PI * time;
+    const attack = 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, time / 0.0022));
+    const release = (1 - i / (samples.length - 1)) ** 2;
+    const body = 0.06 * Math.sin(235 * phase) * Math.exp(-time / 0.01);
+    const tap = 0.03 * Math.sin(460 * phase) * Math.exp(-time / 0.006);
+    const edge = 0.016 * Math.sin(820 * phase) * Math.exp(-time / 0.004);
+    samples[i] = attack * release * (body + tap + edge);
+  }
+  return { context, buffer };
 }
 
-function whiteNoise(context: AudioContext, seconds: number): AudioBuffer {
-  const length = Math.ceil(context.sampleRate * seconds);
-  const buffer = context.createBuffer(1, length, context.sampleRate);
-  const data = buffer.getChannelData(0);
-  for (let i = 0; i < length; i++) {
-    data[i] = Math.random() * 2 - 1;
-  }
-  return buffer;
+// Opening the output device on pointerdown can delay the first click by several frames.
+export function prepareClickSound() {
+  const idle = window.requestIdleCallback?.(() => {
+    if (click || document.hidden) return;
+    click = createClick();
+    if (click?.context.state === "running") void click.context.suspend().catch(() => {});
+  });
+  return () => {
+    if (idle !== undefined) window.cancelIdleCallback(idle);
+    if (click) void click.context.close().catch(() => {});
+    click = undefined;
+  };
+}
+
+export function playClick() {
+  click ??= createClick();
+  if (!click) return;
+  const { context, buffer } = click;
+  if (context.state === "suspended") void context.resume().catch(() => {});
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  source.connect(context.destination);
+  source.start();
 }

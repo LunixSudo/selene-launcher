@@ -27,7 +27,7 @@ impl Content<'_> {
         kind: ContentKind,
         world: Option<&str>,
         source: Option<Source>,
-    ) -> Result<HashMap<String, String>> {
+    ) -> Result<HashMap<String, mods::FileRef>> {
         let game_dir = self.content_dir(instance_id, kind, world)?;
         let files = mods::list(&game_dir, kind).await?;
         let from_modrinth = async {
@@ -49,12 +49,12 @@ impl Content<'_> {
             if let Some(version) = versions.get(&file.sha1) {
                 installed
                     .entry(format!("modrinth:{}", version.project_id))
-                    .or_insert_with(|| file.file_name.clone());
+                    .or_insert_with(|| mods::FileRef::from(&file));
             }
             if let Some(id) = matches.get(&file.sha1) {
                 installed
                     .entry(format!("curseforge:{id}"))
-                    .or_insert(file.file_name);
+                    .or_insert_with(|| mods::FileRef::from(&file));
             }
         }
         Ok(installed)
@@ -230,7 +230,7 @@ impl Content<'_> {
     ) -> Result<()> {
         let game_dir = self.content_dir(instance_id, kind, world)?;
         if enabled && kind == ContentKind::Mod {
-            switch_off_twins(&game_dir, file_name).await?;
+            return enable_without_twins(&game_dir, file_name).await;
         }
         mods::set_enabled(&game_dir, kind, file_name, enabled).await
     }
@@ -240,10 +240,11 @@ impl Content<'_> {
         instance_id: &str,
         kind: ContentKind,
         world: Option<&str>,
-        file_name: &str,
+        file: mods::FileRef,
+        recycle: impl FnOnce(&Path) -> std::io::Result<()> + Send + 'static,
     ) -> Result<()> {
         let game_dir = self.content_dir(instance_id, kind, world)?;
-        mods::remove(&game_dir, kind, file_name).await
+        mods::remove(&game_dir, kind, file, recycle).await
     }
 
     /// An open list has already identified its files. Missing results mean that
@@ -291,19 +292,19 @@ impl Content<'_> {
         world: Option<&str>,
     ) -> Result<Vec<ContentUpdate>> {
         let inspection = self.inspect(instance_id, kind, world).await?;
-        let mut updates = self
+        let updates = self
             .available_updates(&inspection.instance, kind, &inspection.versions?)
             .await?;
         Ok(inspection
             .files
             .into_iter()
             .filter_map(|file| {
-                let update = updates.remove(&file.file.sha1)?;
+                let update = updates.get(&file.file.sha1)?;
                 Some(ContentUpdate {
                     title: display_name(&file).to_owned(),
                     file_name: file.file.file_name,
                     from: file.version_number,
-                    to: update.version_number,
+                    to: update.version_number.clone(),
                 })
             })
             .collect())
@@ -320,11 +321,11 @@ impl Content<'_> {
         let instance = self.instances.require(instance_id).await?;
         let files = mods::list(&game_dir, kind).await?;
         let current = self.identify_files(&files).await?;
-        let mut updates = self.available_updates(&instance, kind, &current).await?;
+        let updates = self.available_updates(&instance, kind, &current).await?;
         let swaps: Vec<(ModFile, RemoteFile)> = files
             .into_iter()
             .filter_map(|file| {
-                let remote = updates.remove(&file.sha1)?.remote_file()?;
+                let remote = updates.get(&file.sha1)?.remote_file()?;
                 Some((file, remote))
             })
             .collect();
@@ -585,21 +586,25 @@ fn issues(
 
 /// Turning one copy of a mod on turns the other copies off, so the player can go back to
 /// an older version without the newest one taking over again.
-async fn switch_off_twins(game_dir: &Path, file_name: &str) -> Result<()> {
+async fn enable_without_twins(game_dir: &Path, file_name: &str) -> Result<()> {
     let files = mods::list(game_dir, ContentKind::Mod).await?;
-    let base = file_name.trim_end_matches(mods::DISABLED_SUFFIX);
-    let Some(chosen) = files
+    let chosen = files
         .iter()
-        .find(|file| file.file_name.trim_end_matches(mods::DISABLED_SUFFIX) == base)
-    else {
-        return Ok(());
-    };
-    for file in files.iter().filter(|file| {
-        file.enabled
-            && file.file_name != chosen.file_name
-            && file.mod_ids.iter().any(|id| chosen.mod_ids.contains(id))
-    }) {
-        mods::set_enabled(game_dir, ContentKind::Mod, &file.file_name, false).await?;
-    }
-    Ok(())
+        .find(|file| file.file_name == file_name)
+        .or_else(|| {
+            files
+                .iter()
+                .find(|file| mods::base_name(&file.file_name) == mods::base_name(file_name))
+        })
+        .ok_or(crate::Error::ContentChanged)?;
+    let twins = files
+        .iter()
+        .filter(|file| {
+            file.enabled
+                && file.file_name != chosen.file_name
+                && file.mod_ids.iter().any(|id| chosen.mod_ids.contains(id))
+        })
+        .map(|file| (file.file_name.as_str(), false));
+    let switches = twins.chain([(chosen.file_name.as_str(), true)]);
+    mods::set_enabled_many(game_dir, ContentKind::Mod, switches).await
 }

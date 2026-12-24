@@ -13,12 +13,12 @@ use serde::Deserialize;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Command;
 
-use crate::download::{self, Download, Progress};
+use crate::download::{self, Progress};
 use crate::game::GameDirs;
-use crate::loader::{self, Loader, LoaderRelease, LoaderVersion, ResolvedPatch, fetch_sha1};
+use crate::loader::{self, Loader, LoaderRelease, LoaderVersion, ResolvedPatch};
 use crate::rules::{Environment, Features};
 use crate::version::{self, Arguments, Library};
-use crate::{Error, Result, http};
+use crate::{Error, Result, http, maven};
 
 const FORGE_MAVEN_URL: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge";
 const FORGE_METADATA_URL: &str =
@@ -28,7 +28,6 @@ const FORGE_PROMOTIONS_URL: &str =
 const NEOFORGE_MAVEN_URL: &str = "https://maven.neoforged.net/releases/net/neoforged/neoforge";
 const NEOFORGE_VERSIONS_URL: &str =
     "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge";
-const NEOFORGE_API_TIMEOUT: Duration = Duration::from_secs(8);
 /// NeoForge for 1.20.1 still carried Forge's name and numbering.
 const NEOFORGE_1_20_1_MAVEN_URL: &str = "https://maven.neoforged.net/releases/net/neoforged/forge";
 const NEOFORGE_1_20_1_VERSIONS_URL: &str =
@@ -101,20 +100,61 @@ struct InstalledVersion {
     libraries: Vec<Library>,
 }
 
+type ForgeIndex = HashMap<String, Vec<String>>;
+
+async fn forge_index(client: &Client) -> Result<ForgeIndex> {
+    let maven = format!("{FORGE_MAVEN_URL}/maven-metadata.xml");
+    let mut sources = vec![FORGE_METADATA_URL.to_owned(), maven.clone()];
+    sources.extend(http::mirrors_of(&maven));
+    http::metadata_from(client, sources, |bytes| {
+        parse_index(&bytes).ok_or_else(|| Error::NotTheFile {
+            url: FORGE_METADATA_URL.to_owned(),
+            reason: "invalid Forge version index",
+        })
+    })
+    .await
+}
+
+fn parse_index(bytes: &[u8]) -> Option<ForgeIndex> {
+    let index = if let Ok(index) = serde_json::from_slice::<ForgeIndex>(bytes) {
+        index
+    } else {
+        let mut index = ForgeIndex::new();
+        for build in maven::parse(bytes, FORGE_MAVEN_URL)? {
+            let (game, _) = build.split_once('-')?;
+            index.entry(game.to_owned()).or_default().push(build);
+        }
+        // The XML lists some releases newest first and appends newer builds.
+        for builds in index.values_mut() {
+            builds.sort_unstable_by(|a, b| loader::compare_versions(a, b));
+        }
+        index
+    };
+    let valid = !index.is_empty()
+        && index.iter().all(|(game, builds)| {
+            !game.is_empty()
+                && builds.iter().all(|build| {
+                    build
+                        .split_once('-')
+                        .is_some_and(|(prefix, version)| prefix == game && !version.is_empty())
+                        && build
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b".-+_".contains(&c))
+                })
+        });
+    valid.then_some(index)
+}
+
 pub(crate) async fn server_versions(client: &Client, loader: Loader) -> Result<Vec<String>> {
     if loader == Loader::NeoForge {
-        let metadata = http::get(client, &format!("{NEOFORGE_MAVEN_URL}/maven-metadata.xml"))
+        return Ok(maven::versions(client, NEOFORGE_MAVEN_URL)
             .await?
-            .error_for_status()?
-            .text()
-            .await?;
-        return Ok(maven_versions(&metadata)
             .iter()
             .filter(|s| !s.contains('-'))
             .filter_map(|s| neoforge_game_version(s))
             .collect());
     }
-    let metadata: HashMap<String, Vec<String>> = http::get_json(client, FORGE_METADATA_URL).await?;
+    let metadata = forge_index(client).await?;
     // Modern dedicated installers produce a Java argument file instead of a runnable JAR.
     Ok(metadata
         .into_iter()
@@ -161,15 +201,15 @@ pub async fn releases(
 /// Builds that share a number with a Forge build are left out: both would install into the
 /// same `versions/1.20.1-forge-<build>` folder.
 async fn neoforge_1_20_1_releases(client: &Client) -> Result<Vec<LoaderRelease>> {
-    let versions = neoforge_versions(
-        client,
-        NEOFORGE_1_20_1_VERSIONS_URL,
-        NEOFORGE_1_20_1_MAVEN_URL,
-        "1.20.1",
-    )
-    .await?;
-    let mut forge: HashMap<String, Vec<String>> =
-        http::get_json(client, FORGE_METADATA_URL).await?;
+    let (versions, mut forge) = tokio::try_join!(
+        neoforge_versions(
+            client,
+            NEOFORGE_1_20_1_VERSIONS_URL,
+            NEOFORGE_1_20_1_MAVEN_URL,
+            "1.20.1",
+        ),
+        forge_index(client),
+    )?;
     let forge = forge.remove("1.20.1").unwrap_or_default();
     Ok(versions
         .into_iter()
@@ -185,14 +225,22 @@ async fn neoforge_1_20_1_releases(client: &Client) -> Result<Vec<LoaderRelease>>
 }
 
 async fn forge_releases(client: &Client, game_version: &str) -> Result<Vec<LoaderRelease>> {
-    let mut metadata: HashMap<String, Vec<String>> =
-        http::get_json(client, FORGE_METADATA_URL).await?;
-    let Some(builds) = metadata.remove(game_version) else {
+    if !has_installer(game_version) {
+        return Ok(Vec::new());
+    }
+    // The recommendation is optional and should never hold up a usable list.
+    let promotions = tokio::time::timeout(
+        Duration::from_secs(3),
+        http::official_only(http::get_json::<ForgePromotions>(
+            client,
+            FORGE_PROMOTIONS_URL,
+        )),
+    );
+    let (metadata, promotions) = tokio::join!(forge_index(client), promotions);
+    let Some(builds) = metadata?.remove(game_version) else {
         return Ok(Vec::new());
     };
-    // Only marks the recommended build, so the list does without it when it cannot be had.
-    let promotions: Option<ForgePromotions> =
-        http::get_json(client, FORGE_PROMOTIONS_URL).await.ok();
+    let promotions = promotions.ok().and_then(Result::ok);
     let recommended = promotions.as_ref().and_then(|promotions| {
         promotions
             .promos
@@ -200,86 +248,58 @@ async fn forge_releases(client: &Client, game_version: &str) -> Result<Vec<Loade
     });
 
     let prefix = format!("{game_version}-");
-    let builds: Vec<String> = builds
+    Ok(builds
         .iter()
         .rev()
         .filter_map(|build| build.strip_prefix(&prefix))
-        .filter(|_| has_installer(game_version))
-        .map(str::to_owned)
-        .collect();
-    Ok(builds
-        .into_iter()
         .map(|version| LoaderRelease {
             stable: true,
-            recommended: Some(&version) == recommended,
-            version,
+            recommended: Some(version) == recommended.map(String::as_str),
+            version: version.to_owned(),
         })
         .collect())
 }
 
-/// Builds, oldest first. The version API has no copy anywhere else, so when it fails the
-/// list comes from BMCLAPI's own NeoForge list for `game_version`, and then from the Maven
-/// metadata.
+/// Both official indexes describe the same artifact. A slow API must not hold
+/// up the XML index or the per-game copy.
 async fn neoforge_versions(
     client: &Client,
     api_url: &str,
     maven_url: &str,
     game_version: &str,
 ) -> Result<Vec<String>> {
-    // A blocked API would cost a timeout on every list, so it waits until its host is back.
-    let mut err = None;
-    if !http::is_down(api_url) {
-        // Where the site is blocked the connection can hang instead of failing.
-        match tokio::time::timeout(
-            NEOFORGE_API_TIMEOUT,
-            http::get_json::<NeoForgeVersions>(client, api_url),
-        )
-        .await
-        {
-            Ok(Ok(list)) => return Ok(list.versions),
-            Ok(Err(api_err)) => err = Some(api_err),
-            Err(_) => http::mark_down(api_url),
-        }
-    }
-    if let Some(url) = http::bmclapi(&format!("neoforge/list/{game_version}"))
-        && let Ok(builds) = http::get_json::<Vec<BmclapiNeoForge>>(client, &url).await
-        && !builds.is_empty()
-    {
-        let mut versions: Vec<String> = builds
+    let xml = format!("{maven_url}/maven-metadata.xml");
+    let copies = http::bmclapi(&format!("neoforge/list/{game_version}"))
+        .into_iter()
+        .chain(http::fallback_of(&xml));
+    let sources = http::with_copies(vec![api_url.to_owned(), xml], copies);
+    http::metadata_from(client, sources, |bytes| {
+        parse_neoforge(&bytes, maven_url, game_version).ok_or_else(|| Error::NotTheFile {
+            url: api_url.to_owned(),
+            reason: "invalid NeoForge version index",
+        })
+    })
+    .await
+}
+
+fn parse_neoforge(bytes: &[u8], maven_url: &str, game: &str) -> Option<Vec<String>> {
+    let versions = if let Ok(index) = serde_json::from_slice::<NeoForgeVersions>(bytes) {
+        index.versions
+    } else if let Ok(builds) = serde_json::from_slice::<Vec<BmclapiNeoForge>>(bytes) {
+        let mut versions: Vec<_> = builds
             .into_iter()
-            // The 1.20.1 builds were named after the game version, like Forge's, which the
-            // list gives for some builds and leaves out for others.
-            .map(|build| match game_version {
+            .map(|build| match game {
                 "1.20.1" => format!("1.20.1-{}", build.version.trim_start_matches("1.20.1-")),
                 _ => build.version,
             })
             .collect();
         versions.sort_by(|a, b| loader::compare_versions(a, b));
-        return Ok(versions);
-    }
-    let metadata: Result<String> = async {
-        let url = format!("{maven_url}/maven-metadata.xml");
-        Ok(http::get(client, &url)
-            .await?
-            .error_for_status()?
-            .text()
-            .await?)
-    }
-    .await;
-    // The API's own error says more than one about the fallback.
-    metadata
-        .map(|text| maven_versions(&text))
-        .map_err(|metadata_err| err.unwrap_or(metadata_err))
-}
-
-/// The `<version>` entries of a `maven-metadata.xml`, in the order listed.
-fn maven_versions(metadata: &str) -> Vec<String> {
-    metadata
-        .split("<version>")
-        .skip(1)
-        .filter_map(|rest| rest.split_once("</version>"))
-        .map(|(version, _)| version.trim().to_owned())
-        .collect()
+        versions
+    } else {
+        return maven::parse(bytes, maven_url);
+    };
+    (!versions.is_empty() && versions.iter().all(|version| maven::valid_version(version)))
+        .then_some(versions)
 }
 
 /// Releases before 1.20.1, the first one NeoForge came out for.
@@ -343,7 +363,7 @@ async fn with_branch(client: &Client, loader: &LoaderVersion, game_version: &str
         return loader.clone();
     }
     let full = format!("{game_version}-{}{suffix}", loader.version);
-    let listed = http::get_json::<HashMap<String, Vec<String>>>(client, FORGE_METADATA_URL)
+    let listed = forge_index(client)
         .await
         .ok()
         .and_then(|mut metadata| metadata.remove(game_version))
@@ -358,24 +378,34 @@ async fn with_branch(client: &Client, loader: &LoaderVersion, game_version: &str
     }
 }
 
-/// Libraries of other projects, like ASM, are on Maven Central as well, which is often
-/// reachable when the loader's own Maven is not.
-fn on_central(url: &str) -> Option<String> {
-    const LOADER_GROUPS: [&str; 5] = [
-        "net/neoforged/",
-        "net/minecraftforge/",
-        "net/minecraft/",
-        "cpw/",
-        "de/oceanlabs/",
-    ];
-    let path = [
-        "https://maven.neoforged.net/releases/",
-        "https://maven.minecraftforge.net/",
-    ]
-    .iter()
-    .find_map(|maven| url.strip_prefix(maven))?;
-    (!LOADER_GROUPS.iter().any(|group| path.starts_with(group)))
-        .then(|| format!("https://repo1.maven.org/maven2/{path}"))
+/// Both installers check existing files before trying their own network stack.
+async fn prefetch_libraries(
+    client: &Client,
+    profile: &Profile,
+    dir: &Path,
+    report: impl Fn(Progress) + Sync,
+) -> Result<()> {
+    let env = Environment::current(Features::default());
+    let mut libraries = version::library_downloads(&profile.libraries, &env, dir);
+    libraries.retain(|file| {
+        file.sha1.len() == 40
+            && file.sha1.bytes().all(|b| b.is_ascii_hexdigit())
+            && file.url.starts_with("https://")
+    });
+    download::install_files(client, libraries, 8, download::Check::Hash, report).await
+}
+
+pub(crate) async fn prefetch_server_libraries(
+    client: &Client,
+    installer: &Path,
+    dir: &Path,
+    report: impl Fn(Progress) + Sync,
+) -> Result<()> {
+    let path = installer.to_owned();
+    let profile = tokio::task::spawn_blocking(move || read_profile(&path))
+        .await
+        .map_err(|err| Error::io(installer, std::io::Error::other(err)))??;
+    prefetch_libraries(client, &profile, &dir.join("libraries"), report).await
 }
 
 pub(crate) fn installer_url(loader: &LoaderVersion, game_version: &str) -> String {
@@ -413,7 +443,7 @@ pub async fn install<F>(
     on_progress: F,
 ) -> Result<ResolvedPatch>
 where
-    F: Fn(Progress),
+    F: Fn(Progress) + Sync,
 {
     let id = version_id(loader, game_version);
     if let Some(installed) = read_installed(dirs, &id).await {
@@ -438,22 +468,14 @@ where
     let work_dir = dirs.root.join(".installers");
     let installer = work_dir.join(format!("{id}-installer.jar"));
     let url = installer_url(loader, game_version);
-    let sha1 = fetch_sha1(client, &url).await;
-    if sha1.is_empty() {
-        // Without a checksum a leftover installer cannot be trusted, so it is fetched again.
-        let _ = tokio::fs::remove_file(&installer).await;
-    }
-    download::download_all(
-        client,
-        vec![Download {
-            url,
-            path: installer.clone(),
-            sha1,
-            size: 0,
-        }],
-        1,
-        |_| {},
-    )
+    on_progress(Progress::default());
+    download::installer(client, loader.loader, &url, &installer, |progress| {
+        on_progress(Progress {
+            files_total: 1,
+            files_done: usize::from(progress.bytes_done == progress.bytes_total),
+            ..progress
+        });
+    })
     .await?;
 
     // Installers before Forge 1.12.2-14.23.5.2851 only work with a window, but they carry
@@ -477,25 +499,11 @@ where
             return Err(err);
         }
     };
-    // The installer only downloads what is missing, so libraries fetched here through the
-    // official mirrors spare it a host that may be unreachable. Whatever fails here the
-    // installer still tries itself, and its error is the one that tells what went wrong.
-    let env = Environment::current(Features::default());
-    let libraries = version::library_downloads(&profile.libraries, &env, &dirs.libraries());
-    let central: Vec<Download> = libraries
-        .iter()
-        .filter_map(|library| {
-            Some(Download {
-                url: on_central(&library.url)?,
-                ..library.clone()
-            })
-        })
-        .collect();
-    let _ = download::download_all(client, central, 8, |_| {}).await;
-    if let Err(err) = download::download_all(client, libraries, 8, |_| {}).await {
+    if let Err(err) = prefetch_libraries(client, &profile, &dirs.libraries(), &on_progress).await {
         log::warn!("prefetching {id} libraries failed, the installer will try: {err}");
     }
 
+    on_progress(Progress::default());
     let result = match java.await {
         Ok(path) => run_installer(dirs, &installer, &profile, &path, &on_progress).await,
         Err(err) => Err(err),
@@ -794,6 +802,31 @@ impl From<InstalledVersion> for ResolvedPatch {
 mod tests {
     use super::*;
 
+    #[test]
+    fn both_official_indexes_produce_the_same_forge_builds() {
+        let json = br#"{"1.21.4":["1.21.4-54.1.1","1.21.4-54.1.2","1.21.4-54.1.22"],"1.7.10":["1.7.10-10.13.4.1614-1.7.10"]}"#;
+        let xml = b"<metadata><groupId>net.minecraftforge</groupId><artifactId>forge</artifactId>
+          <versioning><versions>
+          <version>1.21.4-54.1.2</version><version>1.21.4-54.1.1</version>
+          <version>1.7.10-10.13.4.1614-1.7.10</version>
+          <version>1.21.4-54.1.22</version>
+          </versions></versioning></metadata>";
+        assert_eq!(parse_index(json).unwrap(), parse_index(xml).unwrap());
+        assert!(parse_index(b"{}").is_none());
+        assert!(parse_index(br#"{"1.21.4":["1.20.1-47.4.32"]}"#).is_none());
+        assert!(parse_index(br#"{"1.21.4":["1.21.4-../../other"]}"#).is_none());
+    }
+
+    #[tokio::test]
+    async fn versions_without_an_installer_need_no_network() {
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_millis(1))
+            .build()
+            .unwrap();
+        assert_eq!(forge_releases(&client, "1.6.4").await.unwrap(), []);
+    }
+
     #[tokio::test]
     async fn installer_progress_keeps_the_last_lines_and_caps_the_step_count() {
         let mut output = b"Considering library a\n".repeat(OUTPUT_TAIL_LINES);
@@ -809,6 +842,59 @@ mod tests {
     }
 
     #[test]
+    fn neoforge_accepts_its_api_maven_and_game_specific_copy() {
+        let api = br#"{"versions":["21.4.1-beta","21.4.2"]}"#;
+        let xml = b"<metadata><groupId>net.neoforged</groupId><artifactId>neoforge</artifactId>
+          <versioning><versions>
+          <version>21.4.1-beta</version><version>21.4.2</version>
+          </versions></versioning></metadata>";
+        let copy = br#"[{"version":"21.4.2"},{"version":"21.4.1-beta"}]"#;
+        for data in [api.as_slice(), xml, copy] {
+            assert_eq!(
+                parse_neoforge(data, NEOFORGE_MAVEN_URL, "1.21.4").unwrap(),
+                ["21.4.1-beta", "21.4.2"]
+            );
+        }
+        let legacy = br#"[{"version":"47.1.1"},{"version":"1.20.1-47.1.2"}]"#;
+        assert_eq!(
+            parse_neoforge(legacy, NEOFORGE_1_20_1_MAVEN_URL, "1.20.1").unwrap(),
+            ["1.20.1-47.1.1", "1.20.1-47.1.2"]
+        );
+        for bad in [
+            r#"{"versions":[]}"#,
+            r#"{"versions":["21.4/2"]}"#,
+            "[]",
+            "not JSON",
+        ] {
+            assert!(parse_neoforge(bad.as_bytes(), NEOFORGE_MAVEN_URL, "1.21.4").is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_silent_neoforge_api_does_not_block_the_official_maven_index() {
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = format!("http://{}/versions", silent.local_addr().unwrap());
+        let index = crate::test_http::serve(&[(
+            "/net/neoforged/neoforge/maven-metadata.xml",
+            b"<metadata>
+             <groupId>net.neoforged</groupId><artifactId>neoforge</artifactId>
+             <versioning><versions><version>21.4.161</version></versions></versioning>
+             </metadata>",
+        )])
+        .await;
+        let maven = format!("{index}/net/neoforged/neoforge");
+        let client = Client::builder().no_proxy().build().unwrap();
+        let result = tokio::time::timeout(
+            Duration::from_secs(3),
+            http::official_only(neoforge_versions(&client, &api, &maven, "1.21.4")),
+        )
+        .await
+        .expect("the XML was available")
+        .unwrap();
+        assert_eq!(result, ["21.4.161"]);
+    }
+
+    #[test]
     fn knows_versions_before_neoforge() {
         assert!(before_neoforge("1.19.4"));
         assert!(before_neoforge("1.20"));
@@ -816,13 +902,6 @@ mod tests {
         assert!(!before_neoforge("1.20.1"));
         assert!(!before_neoforge("1.21"));
         assert!(!before_neoforge("26.1"));
-    }
-
-    #[test]
-    fn reads_maven_metadata() {
-        let metadata = "<metadata><versioning><latest>21.1.2</latest><versions>\
-            <version>21.1.1</version><version>21.1.2</version></versions></versioning></metadata>";
-        assert_eq!(maven_versions(metadata), ["21.1.1", "21.1.2"]);
     }
 
     #[test]
@@ -915,22 +994,5 @@ mod tests {
             "https://maven.neoforged.net/releases/net/neoforged/forge/1.20.1-47.1.106/forge-1.20.1-47.1.106-installer.jar"
         );
         assert_eq!(version_id(&old_neoforge, "1.20.1"), "1.20.1-forge-47.1.106");
-    }
-
-    #[test]
-    fn sends_other_projects_to_central() {
-        assert_eq!(
-            on_central("https://maven.neoforged.net/releases/org/ow2/asm/asm/9.8/asm-9.8.jar")
-                .as_deref(),
-            Some("https://repo1.maven.org/maven2/org/ow2/asm/asm/9.8/asm-9.8.jar")
-        );
-        assert_eq!(
-            on_central("https://maven.neoforged.net/releases/net/neoforged/fancymodloader/a.jar"),
-            None
-        );
-        assert_eq!(
-            on_central("https://libraries.minecraft.net/org/ow2/asm/a.jar"),
-            None
-        );
     }
 }
