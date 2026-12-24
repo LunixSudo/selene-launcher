@@ -665,6 +665,22 @@ pub fn mark_down(url: &str) {
     down.push((host, Instant::now()));
 }
 
+/// A public metadata endpoint can fail while a different representation is
+/// available. Do not retry denied credentials, rate limits or invalid checksums.
+pub(crate) fn can_try_alternate_metadata(error: &Error) -> bool {
+    match error {
+        Error::Http(err) => err.status().is_none_or(|status| {
+            status.is_server_error()
+                || matches!(
+                    status,
+                    StatusCode::FORBIDDEN | StatusCode::NOT_FOUND | StatusCode::REQUEST_TIMEOUT
+                )
+        }),
+        Error::Json(_) | Error::NotTheFile { .. } | Error::SourceStalled => true,
+        _ => false,
+    }
+}
+
 pub(crate) async fn index_json<T: DeserializeOwned>(client: &Client, url: &str) -> Result<T> {
     metadata_from(client, sources_for(url), |bytes| {
         Ok(serde_json::from_slice(&bytes)?)

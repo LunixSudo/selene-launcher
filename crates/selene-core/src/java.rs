@@ -15,15 +15,13 @@ use crate::{Error, Result, cache, http};
 /// Index of every Java runtime Mojang ships, the same one the official launcher reads.
 pub const RUNTIME_INDEX_URL: &str = "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
 
-/// Eclipse Temurin and Azul Zulu builds, used when Mojang's runtimes cannot be downloaded.
-const ADOPTIUM_API: &str = "https://api.adoptium.net/v3/assets/latest/";
-const ADOPTIUM_MIRROR: &str = "https://mirrors.tuna.tsinghua.edu.cn/Adoptium/";
 const ZULU_API: &str = "https://api.azul.com/metadata/v1/zulu/packages/";
 
 const INSTALL_MARKER: &str = ".selene-runtime.json";
 const DOWNLOAD_CONCURRENCY: usize = 16;
 
 mod staging;
+mod temurin;
 
 const VENDORS: [Vendor; 2] = [Vendor::Temurin, Vendor::Zulu];
 
@@ -70,25 +68,6 @@ pub enum RuntimeEntry {
 #[derive(Debug, Clone, Deserialize)]
 pub struct FileDownloads {
     pub raw: FileRef,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct AdoptiumAsset {
-    binary: AdoptiumBinary,
-    release_name: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct AdoptiumBinary {
-    package: AdoptiumPackage,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct AdoptiumPackage {
-    checksum: String,
-    link: String,
-    name: String,
-    size: u64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -450,7 +429,7 @@ impl Vendor {
 
     async fn latest(self, client: &Client, major: u32, arch: &str) -> Result<Option<Archive>> {
         match self {
-            Self::Temurin => latest_temurin(client, major, arch).await,
+            Self::Temurin => temurin::latest(client, major, arch).await,
             Self::Zulu => latest_zulu(client, major, arch).await,
         }
     }
@@ -477,37 +456,6 @@ fn valid_package(name: &str, size: u64, sha256: &str) -> bool {
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_.+".contains(&b))
-}
-
-async fn latest_temurin(client: &Client, major: u32, arch: &str) -> Result<Option<Archive>> {
-    let url = format!(
-        "{ADOPTIUM_API}{major}/hotspot?architecture={arch}&image_type=jre&os=windows&vendor=eclipse"
-    );
-    let assets: Vec<AdoptiumAsset> = http::index_json(client, &url).await?;
-    Ok(assets
-        .into_iter()
-        .find(|asset| {
-            let package = &asset.binary.package;
-            compatible(&asset.release_name, major)
-                && valid_package(&package.name, package.size, &package.checksum)
-                && package.link.starts_with(&format!(
-                    "https://github.com/adoptium/temurin{major}-binaries/releases/download/"
-                ))
-                && package.link.rsplit('/').next() == Some(&package.name)
-        })
-        .map(|asset| {
-            let package = asset.binary.package;
-            let mirror = format!(
-                "{ADOPTIUM_MIRROR}{major}/jre/{arch}/windows/{}",
-                package.name
-            );
-            Archive {
-                version: asset.release_name,
-                sha256: package.checksum,
-                size: package.size..=package.size,
-                urls: http::with_copies(vec![package.link], [mirror]),
-            }
-        }))
 }
 
 // Azul's API rounds some Windows JRE sizes to the nearest hundred bytes.

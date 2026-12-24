@@ -139,6 +139,8 @@ All notable changes to this project are documented here. The format follows
   version from Adoptium (or its TUNA mirror), then Azul Zulu, each checked against its
   vendor's SHA-256, and only then tries Mojang's Java on BMCLAPI. A stalled start
   gets one short retry before automatic selection moves to the next provider.
+  If Adoptium's package index is unavailable, Selene can locate the verified Windows
+  runtime in Adoptium's official GitHub releases.
 - Importing a modpack, installing from the catalog and updating add-ons show their progress
   on the instance card and the instance page, file by file. Several instances download side by
   side; only background work like fetching Java ahead of time waits for them.

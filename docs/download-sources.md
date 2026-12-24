@@ -49,6 +49,11 @@ the local cache. Test the file transfer before marking a new source as working.
   Once a MiB has arrived the usual range recovery rules apply. Automatic
   selection can move to the next provider. An explicit choice stays with
   that vendor.
+- If the Adoptium index is unavailable, Selene reads the latest stable release
+  from Adoptium's matching GitHub repository. The Windows HotSpot JRE must
+  match the requested Java major and architecture, release tag, exact URL,
+  archive size and SHA-256. A mirror never supplies the expected digest.
+  An empty Adoptium list or an outstanding retry delay stops the lookup.
 - Adoptium publishes exact archive sizes. The Azul metadata API has returned
   sizes rounded to hundreds of bytes for Windows JRE 8, 17, 21 and 25. For
   those rounded values only, Selene accepts a difference of up to 50 bytes
