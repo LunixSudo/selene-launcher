@@ -29,6 +29,7 @@ const LOG_LINES: usize = 500;
 
 #[derive(Default)]
 pub struct Servers {
+    addon_previews: server::AddonPreviews,
     operations: Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
     installation: AsyncMutex<()>,
     sessions: Mutex<HashMap<String, Session>>,
@@ -799,19 +800,58 @@ pub async fn search_server_addons(
 }
 
 #[tauri::command]
+pub async fn preview_server_addon(
+    launcher: State<'_, Launcher>,
+    id: String,
+    project: content::ProjectRef,
+    queued_files: Option<Vec<Addon>>,
+) -> CommandResult<content::InstallPreview> {
+    launcher.servers.idle(&id)?;
+    let root = root(&launcher);
+    let server = server::get(&root, &id).await?;
+    let dir = server::folder(&root, &id)?;
+    let content = launcher.content();
+    Ok(launcher
+        .servers
+        .addon_previews
+        .preview(
+            content.client,
+            content.curseforge,
+            &server,
+            &dir,
+            project,
+            queued_files,
+        )
+        .await?)
+}
+
+#[tauri::command]
 pub async fn install_server_addon(
     launcher: State<'_, Launcher>,
     id: String,
     project: String,
     source: Option<Source>,
-) -> CommandResult<String> {
+    ticket: Option<u32>,
+) -> CommandResult<Option<String>> {
     let _guard = launcher.servers.edit(&id)?;
     launcher.servers.idle(&id)?;
     let root = root(&launcher);
     let server = server::get(&root, &id).await?;
     let dir = server::folder(&root, &id)?;
     let content = launcher.content();
-    Ok(match source.unwrap_or(Source::Modrinth) {
+    let source = source.unwrap_or(Source::Modrinth);
+    if let Some(ticket) = ticket {
+        let project = content::ProjectRef {
+            source,
+            id: project,
+        };
+        return Ok(launcher
+            .servers
+            .addon_previews
+            .install(content.client, &server, &dir, &project, ticket)
+            .await?);
+    }
+    Ok(Some(match source {
         Source::Modrinth => server::install_addon(content.client, &server, &dir, &project).await?,
         Source::Curseforge => {
             server::install_curseforge_addon(
@@ -823,7 +863,7 @@ pub async fn install_server_addon(
             )
             .await?
         }
-    })
+    }))
 }
 
 #[tauri::command]

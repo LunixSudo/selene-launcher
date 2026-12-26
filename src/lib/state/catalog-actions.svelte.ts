@@ -4,22 +4,16 @@ import {
   type CatalogHit,
   type CatalogItem,
   type ContentKind,
-  type InstallPreview,
   type ManualDownload,
   type Source,
 } from "#lib/api.ts";
 import { describeError } from "#lib/errors.ts";
+import { CatalogQueue } from "./catalog-queue.svelte.ts";
 import { projectKey } from "./catalog-search.svelte.ts";
 
 export const IRIS: CatalogItem = { source: "modrinth", id: "YL57xq9U" };
 
-interface Selection {
-  project: CatalogItem;
-  kind: ContentKind;
-  world: string | null;
-}
-
-/** One instance, content tab and world. A pending confirmation belongs to this selection. */
+/** One instance. Changing the visible catalog must not abandon its pending downloads. */
 export class CatalogActions {
   private installed = $state.raw<Record<string, AddonFileRef> | null>(null);
   private deleting = $state(false);
@@ -28,26 +22,63 @@ export class CatalogActions {
   irisError = $state("");
   manual = $state.raw<ManualDownload[]>([]);
   error = $state("");
-  preview = $state.raw<InstallPreview | null>(null);
-  confirming = $state(false);
   removing = $state.raw<{ title: string; file: AddonFileRef } | null>(null);
   confirmingRemove = $state(false);
-  pending = $state.raw<Selection | null>(null);
+  readonly queue = new CatalogQueue({
+    writable: () => this.writable,
+    eligible: (project, kind) => !this.alreadyInstalled(project, kind),
+    check: (project, kind, queued) =>
+      api.previewInstall(this.instanceId, kind, this.targetWorld(kind), [project], queued),
+    write: (project, kind, ticket) => this.write(project, kind, ticket),
+    failed: (title, error) => {
+      this.error = `${title} · ${describeError(error)}`;
+    },
+  });
   private active = true;
-  private installing = false;
+  private installing = $state(false);
   private revision = 0;
   private irisRevision = 0;
 
+  private kind: ContentKind = $state("mod");
+  private world: string | null = $state(null);
+  private source: Source = $state("modrinth");
+
   constructor(
     private readonly instanceId: string,
-    private readonly kind: ContentKind,
-    private readonly world: string | null,
+    kind: ContentKind,
+    world: string | null,
     private readonly onChange: () => void,
-    private readonly source: Source,
-  ) {}
+    source: Source,
+    private readonly blocked: (ownInstall: boolean) => boolean = () => false,
+  ) {
+    this.kind = kind;
+    this.world = world;
+    this.source = source;
+  }
+
+  select(kind: ContentKind, source: Source, world: string | null) {
+    const changedWorld = kind === "dataPack" && this.world !== world;
+    if (kind === this.kind && source === this.source && !changedWorld) return;
+    this.revision++;
+    this.irisRevision++;
+    this.kind = kind;
+    this.source = source;
+    this.installed = null;
+    this.hasIris = null;
+    this.snapshotError = "";
+    this.irisError = "";
+    this.confirmingRemove = false;
+    this.removing = null;
+    if (changedWorld) {
+      const previous = this.world;
+      this.world = world;
+      if (previous !== null) this.queue.withdraw("dataPack");
+    }
+  }
 
   dispose() {
     this.active = false;
+    this.queue.dispose();
   }
 
   get reading() {
@@ -57,111 +88,121 @@ export class CatalogActions {
   }
 
   get canChange() {
-    return this.active && this.installed !== null && !this.pending && !this.deleting;
+    return this.writable && this.installed !== null && !this.queue.preview;
   }
 
-  refresh() {
-    if (this.kind === "shaderPack") void this.checkIris();
-    return this.readInstalled();
+  private get writable() {
+    return this.active && !this.snapshotError && !this.deleting && !this.blocked(this.installing);
   }
 
-  async readInstalled() {
+  get canRemove() {
+    return this.canChange && !this.queue.active;
+  }
+
+  async refresh(keepSnapshot = false) {
+    await Promise.all([
+      this.kind === "shaderPack" ? this.checkIris(keepSnapshot) : undefined,
+      this.readInstalled(keepSnapshot),
+    ]);
+  }
+
+  async readInstalled(keepSnapshot = false) {
     if (!this.active || (this.kind === "dataPack" && !this.world)) return;
     const revision = ++this.revision;
-    this.installed = null;
+    if (!keepSnapshot) this.installed = null;
     this.snapshotError = "";
     try {
       const installed = await api.installedProjects(
         this.instanceId,
         this.kind,
-        this.world,
+        this.targetWorld(this.kind),
         this.source,
       );
       if (this.active && revision === this.revision) this.installed = installed;
     } catch (error) {
-      if (this.active && revision === this.revision) this.snapshotError = describeError(error);
+      if (this.active && revision === this.revision) {
+        this.installed = null;
+        this.snapshotError = describeError(error);
+      }
     }
   }
 
   // Iris is a Modrinth mod even when the shader catalog is set to CurseForge.
-  async checkIris() {
+  async checkIris(keepSnapshot = false) {
     if (!this.active || this.kind !== "shaderPack") return;
     const revision = ++this.irisRevision;
-    this.hasIris = null;
+    if (!keepSnapshot) this.hasIris = null;
     this.irisError = "";
     try {
       const mods = await api.installedProjects(this.instanceId, "mod", null, IRIS.source);
       if (this.active && revision === this.irisRevision)
         this.hasIris = Object.hasOwn(mods, projectKey(IRIS));
     } catch (error) {
-      if (this.active && revision === this.irisRevision) this.irisError = describeError(error);
+      if (this.active && revision === this.irisRevision) {
+        this.hasIris = null;
+        this.irisError = describeError(error);
+      }
     }
   }
 
   status(project: CatalogItem) {
-    if (this.pending && projectKey(this.pending.project) === projectKey(project)) return "busy";
-    return this.installed && Object.hasOwn(this.installed, projectKey(project))
-      ? "done"
-      : undefined;
+    if (this.installed && Object.hasOwn(this.installed, projectKey(project))) return "done";
+    return this.queue.status(project);
   }
 
-  async requestInstall({ source, id }: CatalogItem, kind = this.kind) {
-    if (!this.canChange) return;
-    const project = { source, id };
-    if (kind === this.kind) {
-      if (source !== this.source || this.status(project) === "done") return;
-    } else if (
-      kind !== "mod" ||
-      this.hasIris !== false ||
-      projectKey(project) !== projectKey(IRIS)
-    ) {
-      return;
-    }
-    const world = kind === "dataPack" ? this.world : null;
-    this.pending = { project, kind, world };
-    this.error = "";
-    try {
-      const plan = await api.previewInstall(this.instanceId, kind, world, [project]);
-      if (!this.active) return;
-      if (plan.mods.every((file) => file.requested) && !plan.manual.length) {
-        await this.install();
-      } else {
-        this.preview = plan;
-        this.confirming = true;
-      }
-    } catch (error) {
-      this.pending = null;
-      this.error = describeError(error);
-    }
+  private alreadyInstalled(project: CatalogItem, kind: ContentKind) {
+    if (kind === this.kind && this.installed)
+      return Object.hasOwn(this.installed, projectKey(project));
+    return kind === "mod" && this.hasIris === true && projectKey(project) === projectKey(IRIS);
   }
 
-  async install() {
-    if (!this.active || this.installing || !this.pending) return;
-    const { project, kind, world } = this.pending;
+  requestInstall(project: CatalogItem & { title?: string }, kind = this.kind) {
+    if (!this.canChange || this.status(project)) return;
+    const iris =
+      this.kind === "shaderPack" &&
+      kind === "mod" &&
+      this.hasIris === false &&
+      projectKey(project) === projectKey(IRIS);
+    if (!iris && (kind !== this.kind || project.source !== this.source)) return;
+    if (!this.queue.active) this.error = "";
+    return this.queue.requestInstall(project, kind);
+  }
+
+  private targetWorld(kind: ContentKind) {
+    return kind === "dataPack" ? this.world : null;
+  }
+
+  private async write(project: CatalogItem, kind: ContentKind, ticket: number) {
     this.installing = true;
-    this.preview = null;
+    let expired = false;
     try {
-      const result = await api.installContent(this.instanceId, kind, world, [project]);
-      if (!this.active) return;
-      this.manual = result.manual;
+      const result = await api.installPlannedContent(
+        this.instanceId,
+        kind,
+        this.targetWorld(kind),
+        [project],
+        ticket,
+      );
+      if (result === null) {
+        expired = true;
+        return false;
+      }
+      if (!this.active) return true;
+      if (result.manual.length) {
+        const links = [...this.manual, ...result.manual].map((file) => [file.url, file] as const);
+        this.manual = [...new Map(links).values()];
+      }
       this.onChange();
-      await this.refresh();
-    } catch (error) {
-      this.error = describeError(error);
+      return true;
     } finally {
-      this.pending = null;
+      // A failed install may already have supplied dependencies of a later item.
+      if (this.active && !expired) await this.refresh(true);
       this.installing = false;
     }
   }
 
-  cancelInstall() {
-    if (this.installing) return;
-    this.pending = null;
-    this.preview = null;
-  }
-
   askRemove(hit: CatalogHit) {
-    if (!this.canChange || this.status(hit) !== "done") return;
+    if (!this.canRemove || this.status(hit) !== "done") return;
     const file = this.installed?.[projectKey(hit)];
     if (!file) return;
     this.removing = { title: hit.title, file };
@@ -169,10 +210,15 @@ export class CatalogActions {
   }
 
   async remove() {
-    if (!this.canChange || !this.removing || !this.confirmingRemove) return;
+    if (!this.canRemove || !this.removing || !this.confirmingRemove) return;
     this.deleting = true;
     try {
-      await api.removeContent(this.instanceId, this.kind, this.world, this.removing.file);
+      await api.removeContent(
+        this.instanceId,
+        this.kind,
+        this.targetWorld(this.kind),
+        this.removing.file,
+      );
       if (!this.active) return;
       this.onChange();
       await this.refresh();

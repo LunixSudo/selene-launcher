@@ -368,17 +368,18 @@ export const es: Messages = {
     decline: "Rechazar y salir",
   },
   catalog: {
+    queued: "En cola",
+    requiredFor: "Para {name}",
     search: "Buscar en el catálogo",
     remove: "Quitar",
     removeTitle: "¿Quitar {name}?",
     removeMessage: "El archivo «{file}» se moverá a la papelera.",
   },
   install: {
-    title: "Instalar mods",
+    title: "Instalar complementos",
     requested: "Elegidos ({count})",
     dependencies: "Dependencias ({count})",
-    dependenciesHint:
-      "Los mods elegidos las necesitan para funcionar, así que también se instalan.",
+    dependenciesHint: "Los complementos elegidos necesitan estos archivos para funcionar.",
     hideFiles: "Quitar de la lista",
     manual: "Descargar a mano",
     confirm: "Instalar ({count})",

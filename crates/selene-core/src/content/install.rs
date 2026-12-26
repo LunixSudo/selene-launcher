@@ -1,6 +1,4 @@
 use std::collections::HashMap;
-use std::sync::PoisonError;
-use std::time::{Duration, Instant};
 
 use crate::curseforge::CurseForge;
 use crate::download::Progress;
@@ -14,8 +12,6 @@ use super::{
     Content, InstallPreview, InstallResult, ManualDownload, PlannedFile, ProjectRef, Source,
     curseforge_id, curseforge_loader, loader_for,
 };
-
-const PREVIEW_TTL: Duration = Duration::from_secs(120);
 
 #[derive(PartialEq, Eq)]
 pub struct InstallRequest {
@@ -32,59 +28,72 @@ struct Plan {
 
 pub(super) struct Previewed {
     request: InstallRequest,
+    created_at: jiff::Timestamp,
     version: String,
     loader: Option<LoaderVersion>,
     plan: Plan,
-    at: Instant,
 }
 
 impl Previewed {
     fn matches(&self, request: &InstallRequest, instance: &Instance) -> bool {
         self.request == *request
+            && self.created_at == instance.created_at
             && self.version == instance.version
             && self.loader == instance.loader
-            && self.at.elapsed() < PREVIEW_TTL
     }
 }
 
 impl Content<'_> {
+    /// A later selection may overlap a download. It can inform the user now, but
+    /// must neither replace the active plan nor authorize a write to a stale folder.
+    pub async fn inspect_install(&self, request: &InstallRequest) -> Result<InstallPreview> {
+        let instance = self.instances.require(&request.instance_id).await?;
+        Ok(self.plan(&instance, request).await?.preview)
+    }
+
     pub async fn preview_install(&self, request: InstallRequest) -> Result<InstallPreview> {
         let instance = self.instances.require(&request.instance_id).await?;
         let plan = self.plan(&instance, &request).await?;
-        let preview = plan.preview.clone();
+        let mut preview = plan.preview.clone();
         let entry = Previewed {
             request,
+            created_at: instance.created_at,
             version: instance.version,
             loader: instance.loader,
             plan,
-            at: Instant::now(),
         };
-        *self
-            .cache
-            .preview
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(entry);
+        preview.ticket = Some(self.cache.preview.store(entry));
         Ok(preview)
     }
 
-    fn take_preview(&self, request: &InstallRequest, instance: &Instance) -> Option<Plan> {
-        let mut slot = self
-            .cache
+    fn take_preview(
+        &self,
+        request: &InstallRequest,
+        instance: &Instance,
+        ticket: u32,
+    ) -> Option<Plan> {
+        self.cache
             .preview
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        slot.take_if(|entry| entry.matches(request, instance))
+            .take(ticket, |entry| entry.matches(request, instance))
             .map(|entry| entry.plan)
     }
 
+    /// A catalog confirmation only covers its exact plan. If it expired, ask
+    /// the UI to check the new files before starting any downloads.
     pub async fn install_content(
         &self,
         request: &InstallRequest,
+        ticket: Option<u32>,
         report: impl Fn(Progress) + Sync,
-    ) -> Result<InstallResult> {
+    ) -> Result<Option<InstallResult>> {
         let instance = self.instances.require(&request.instance_id).await?;
-        let plan = match self.take_preview(request, &instance) {
-            Some(plan) => plan,
+        let plan = match ticket {
+            Some(ticket) => {
+                let Some(plan) = self.take_preview(request, &instance, ticket) else {
+                    return Ok(None);
+                };
+                plan
+            }
             None => self.plan(&instance, request).await?,
         };
         let installed = plan.files.len();
@@ -99,10 +108,10 @@ impl Content<'_> {
             None
         };
         mods::install_batch(self.client, &root, world.as_deref(), &plan.files, report).await?;
-        Ok(InstallResult {
+        Ok(Some(InstallResult {
             installed,
             manual: plan.preview.manual,
-        })
+        }))
     }
 
     async fn plan(&self, instance: &Instance, request: &InstallRequest) -> Result<Plan> {
@@ -121,6 +130,7 @@ impl Content<'_> {
         let mut plan = Plan {
             files: Vec::new(),
             preview: InstallPreview {
+                ticket: None,
                 mods: Vec::new(),
                 manual: Vec::new(),
             },
@@ -153,6 +163,12 @@ impl Content<'_> {
                 .collect();
             for (mod_id, file) in resolved.files {
                 plan.preview.mods.push(PlannedFile {
+                    project: ProjectRef {
+                        source: Source::Curseforge,
+                        id: mod_id.to_string(),
+                    },
+                    kind,
+                    sha1: file.sha1.clone(),
                     title: titles
                         .get(&mod_id)
                         .cloned()
@@ -225,6 +241,12 @@ impl Content<'_> {
                 continue;
             };
             plan.preview.mods.push(PlannedFile {
+                project: ProjectRef {
+                    source: Source::Modrinth,
+                    id: version.project_id.clone(),
+                },
+                kind: *file_kind,
+                sha1: file.sha1.clone(),
                 title: titles
                     .get(&version.project_id)
                     .cloned()
@@ -257,6 +279,78 @@ mod tests {
     use crate::loader::Loader;
 
     #[tokio::test]
+    #[ignore = "queries Modrinth and downloads two add-ons with a shared library to a temporary instance"]
+    async fn live_catalog_shared_dependency() {
+        let profile = super::super::tests::Profile::new();
+        let client = crate::http::client().unwrap();
+        let content = Content {
+            client: &client,
+            ..profile.content()
+        };
+        let instance = profile
+            .instances
+            .create(
+                "Test",
+                "1.21.4",
+                Some(LoaderVersion {
+                    loader: Loader::Fabric,
+                    version: "0.16.10".into(),
+                }),
+            )
+            .await
+            .unwrap();
+        let request = |id: &str| InstallRequest {
+            instance_id: instance.id.clone(),
+            kind: ContentKind::Mod,
+            world: None,
+            items: vec![ProjectRef {
+                source: Source::Modrinth,
+                id: id.into(),
+            }],
+        };
+        // Sodium Extra and Reese's Sodium Options both require Sodium.
+        let first = || request("PtjYWJkn");
+        let second = || request("Bh37bMuy");
+        let shared = |p: &InstallPreview| {
+            p.mods
+                .iter()
+                .any(|f| f.project.id == "AANobbMI" && !f.requested)
+        };
+        let plan = content.preview_install(first()).await.unwrap();
+        let upcoming = content.inspect_install(&second()).await.unwrap();
+        assert!(shared(&plan) && shared(&upcoming) && upcoming.ticket.is_none());
+        let installed = content
+            .install_content(&first(), plan.ticket, |_| {})
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(installed.installed, plan.mods.len());
+        let next = content.preview_install(second()).await.unwrap();
+        assert!(!shared(&next));
+        assert!(
+            next.mods
+                .iter()
+                .any(|f| f.requested && f.project.id == "Bh37bMuy")
+        );
+        content
+            .install_content(&second(), next.ticket, |_| {})
+            .await
+            .unwrap()
+            .unwrap();
+        let files = content
+            .installed_projects(&instance.id, ContentKind::Mod, None, Some(Source::Modrinth))
+            .await
+            .unwrap();
+        for id in ["PtjYWJkn", "Bh37bMuy", "AANobbMI"] {
+            assert!(files.contains_key(&format!("modrinth:{id}")));
+        }
+        let on_disk = mods::list(&profile.instances.game_dir(&instance.id), ContentKind::Mod)
+            .await
+            .unwrap();
+        assert_eq!(on_disk.len(), plan.mods.len() + next.mods.len());
+    }
+
+    #[tokio::test]
     async fn preview_is_scoped_to_the_game_version_loader_world_and_profile() {
         let profile = super::super::tests::Profile::new();
         let content = profile.content();
@@ -271,27 +365,113 @@ mod tests {
             world: None,
             items: vec![],
         };
-        content.preview_install(request()).await.unwrap();
+        let ticket = content
+            .preview_install(request())
+            .await
+            .unwrap()
+            .ticket
+            .unwrap();
+        assert!(
+            content
+                .inspect_install(&request())
+                .await
+                .unwrap()
+                .ticket
+                .is_none()
+        );
+        assert!(
+            content
+                .take_preview(&request(), &instance, ticket.wrapping_add(1))
+                .is_none()
+        );
         let mut different = request();
         different.world = Some("other".into());
-        assert!(content.take_preview(&different, &instance).is_none());
+        assert!(
+            content
+                .take_preview(&different, &instance, ticket)
+                .is_none()
+        );
+        let mut recreated = instance.clone();
+        recreated.created_at = jiff::Timestamp::UNIX_EPOCH;
+        assert!(
+            content
+                .take_preview(&request(), &recreated, ticket)
+                .is_none()
+        );
         instance.version = "1.21.5".into();
-        assert!(content.take_preview(&request(), &instance).is_none());
+        assert!(
+            content
+                .take_preview(&request(), &instance, ticket)
+                .is_none()
+        );
         instance.version = "1.21.4".into();
         instance.loader = Some(LoaderVersion {
             loader: Loader::Fabric,
             version: "1".into(),
         });
-        assert!(content.take_preview(&request(), &instance).is_none());
+        assert!(
+            content
+                .take_preview(&request(), &instance, ticket)
+                .is_none()
+        );
         instance.loader = None;
         let other = super::super::tests::Profile::new();
         assert!(
             other
                 .content()
-                .take_preview(&request(), &instance)
+                .take_preview(&request(), &instance, ticket)
                 .is_none()
         );
-        assert!(content.take_preview(&request(), &instance).is_some());
-        assert!(content.take_preview(&request(), &instance).is_none());
+        assert!(
+            content
+                .take_preview(&request(), &instance, ticket)
+                .is_some()
+        );
+        assert!(
+            content
+                .take_preview(&request(), &instance, ticket)
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn stale_confirmation_never_installs_a_replacement_plan() {
+        let profile = super::super::tests::Profile::new();
+        let content = profile.content();
+        let instance = profile
+            .instances
+            .create("Test", "1.21.4", None)
+            .await
+            .unwrap();
+        let request = || InstallRequest {
+            instance_id: instance.id.clone(),
+            kind: ContentKind::ResourcePack,
+            world: None,
+            items: vec![],
+        };
+        let old = content.preview_install(request()).await.unwrap().ticket;
+        let current = content.preview_install(request()).await.unwrap().ticket;
+        assert_ne!(old, current);
+        assert!(
+            content
+                .install_content(&request(), old, |_| panic!())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        // The rejected ticket didn't consume the newer plan.
+        assert!(matches!(
+            content
+                .install_content(&request(), current, |_| panic!())
+                .await,
+            Err(Error::NoCompatibleVersion)
+        ));
+        assert!(
+            content
+                .install_content(&request(), current, |_| panic!())
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 }

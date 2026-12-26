@@ -359,17 +359,18 @@ export const ru = {
     decline: "Не принимать и выйти",
   },
   catalog: {
+    queued: "В очереди",
+    requiredFor: "Для {name}",
     search: "Поиск в каталоге",
     remove: "Удалить",
     removeTitle: "Удалить «{name}»?",
     removeMessage: "Файл «{file}» переместится в корзину.",
   },
   install: {
-    title: "Установка модов",
+    title: "Установка дополнений",
     requested: "Вы выбрали ({count})",
     dependencies: "Зависимости ({count})",
-    dependenciesHint:
-      "Без них выбранные моды не запустятся, поэтому они установятся вместе с ними.",
+    dependenciesHint: "Эти файлы нужны для работы выбранных дополнений.",
     hideFiles: "Убрать из списка",
     manual: "Скачать вручную",
     confirm: "Установить ({count})",

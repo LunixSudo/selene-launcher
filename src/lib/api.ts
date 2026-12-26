@@ -203,6 +203,7 @@ export interface CatalogPage {
 export interface ManualDownload {
   title: string;
   url: string;
+  project?: CatalogItem;
   folder?: string;
 }
 
@@ -218,11 +219,15 @@ export interface CatalogItem {
 }
 
 export interface PlannedFile {
+  project: CatalogItem;
+  kind: ContentKind;
+  sha1: string;
   title: string;
   requested: boolean;
 }
 
 export interface InstallPreview {
+  ticket: number | null;
   mods: PlannedFile[];
   manual: ManualDownload[];
 }
@@ -604,7 +609,15 @@ export const api = {
     kind: ContentKind,
     world: string | null,
     items: CatalogItem[],
-  ) => invoke<InstallPreview>("preview_install", { instanceId, kind, world, items }),
+    queued: boolean,
+  ) => invoke<InstallPreview>("preview_install", { instanceId, kind, world, items, queued }),
+  installPlannedContent: (
+    instanceId: string,
+    kind: ContentKind,
+    world: string | null,
+    items: CatalogItem[],
+    ticket: number,
+  ) => invoke<InstallResult | null>("install_content", { instanceId, kind, world, items, ticket }),
   installContent: (
     instanceId: string,
     kind: ContentKind,

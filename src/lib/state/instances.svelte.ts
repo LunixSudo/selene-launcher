@@ -333,7 +333,8 @@ export async function updatePack(
   }
 }
 
-export function filesBusy(id: string) {
+/** Only the owning catalog may enqueue behind its own active transfer. */
+export function filesBusy(id: string, queueBehindInstall = false) {
   const status = library.launches.get(id)?.status;
   return (
     status === "running" ||
@@ -341,7 +342,8 @@ export function filesBusy(id: string) {
     (status === "preparing" && !preparing.has(id)) ||
     !!pendingPack(id) ||
     library.updatingPacks.has(id) ||
-    library.tasks.has(id)
+    (library.tasks.has(id) &&
+      !(queueBehindInstall && library.tasks.get(id)?.stage === "installing"))
   );
 }
 

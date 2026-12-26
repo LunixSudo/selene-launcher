@@ -48,6 +48,11 @@ beforeEach(() => {
   vi.spyOn(local, "observeConsole").mockRejectedValue("unavailable");
   vi.spyOn(local, "console").mockResolvedValue(stopped);
   vi.spyOn(local, "addons").mockResolvedValue([]);
+  vi.spyOn(local, "previewAddon").mockImplementation(async (_id, project, queued) => ({
+    ticket: queued ? null : 7,
+    mods: [{ project, kind: "mod", title: hit.title, sha1: addon.sha1, requested: true }],
+    manual: [],
+  }));
   vi.spyOn(local, "inspect").mockResolvedValue({ matches: [], failed: [] });
   vi.spyOn(local, "memoryLimit").mockResolvedValue(8192);
 });
@@ -427,15 +432,130 @@ test("a catalog installation targets its provider once and refreshes the install
   vi.mocked(local.addons).mockResolvedValueOnce([addon]);
   const installing = details.installAddon(hit);
   void details.installAddon(hit);
-  expect(details.catalog.installing).toBe("curseforge:123");
-  expect(install).toHaveBeenCalledWith("A", "123", "curseforge");
+  await vi.waitFor(() => expect(details.installs.status(hit)).toBe("busy"));
+  expect(install).toHaveBeenCalledWith("A", "123", "curseforge", 7);
   action.resolve(addon.sha1);
   await installing;
   await details.installAddon(hit);
   expect(install).toHaveBeenCalledTimes(1);
   expect(details.installed.has("curseforge:123")).toBe(true);
-  expect(details.catalog.installing).toBeUndefined();
+  expect(details.installs.active).toBe(false);
   expect(details.addons).toEqual([addon]);
+});
+
+test("other server rows queue once during transfer and identification, skipping installed dependencies", async () => {
+  const first = Promise.withResolvers<string>();
+  const identified = Promise.withResolvers<Awaited<ReturnType<typeof local.inspect>>>();
+  const install = vi
+    .spyOn(local, "install")
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValue("next");
+  const dependency = { ...hit, id: "456" };
+  const last = { ...hit, id: "789" };
+  await page.select("A", "A", "paper");
+  const details = page.details;
+  details.catalog.hits = [hit, dependency, last];
+  vi.mocked(local.addons).mockResolvedValueOnce([
+    addon,
+    { ...addon, name: "dep.jar", sha1: "dep" },
+  ]);
+  vi.mocked(local.inspect).mockReturnValueOnce(identified.promise);
+  const installing = details.installAddon(hit);
+  void details.installAddon(dependency);
+  void details.installAddon(dependency);
+  await vi.waitFor(() => expect(details.installs.status(dependency)).toBe("queued"));
+  expect(install).toHaveBeenCalledOnce();
+  first.resolve(addon.sha1);
+  await vi.waitFor(() => expect(local.inspect).toHaveBeenCalledOnce());
+  void details.installAddon(last);
+  await vi.waitFor(() => expect(details.installs.status(last)).toBe("queued"));
+  expect(install).toHaveBeenCalledOnce();
+  identified.resolve({
+    matches: [
+      {
+        sha1: "dep",
+        source: dependency.source,
+        project: dependency.id,
+        title: "Lib",
+        iconUrl: null,
+        version: "",
+        update: null,
+      },
+    ],
+    failed: [],
+  });
+  await installing;
+  expect(install.mock.calls).toEqual([
+    ["A", "123", "curseforge", 7],
+    ["A", "789", "curseforge", 7],
+  ]);
+  expect(details.installs.active).toBe(false);
+  expect(details.busy).toBe(false);
+});
+
+test("queued server installs stop when the server starts or the user leaves", async () => {
+  const install = vi.spyOn(local, "install");
+  for (const id of ["A", "B"]) {
+    const first = Promise.withResolvers<string>();
+    install.mockReturnValueOnce(first.promise);
+    await page.select(id, id, "fabric");
+    const details = page.details;
+    const second = { ...hit, id: "456" };
+    details.catalog.hits = [hit, second];
+    const installing = details.installAddon(hit);
+    void details.installAddon(second);
+    await vi.waitFor(() => expect(details.installs.status(hit)).toBe("busy"));
+    if (id === "A") details.output.phase = "running";
+    else details.dispose();
+    first.resolve(addon.sha1);
+    await installing;
+    expect(details.installs.active).toBe(false);
+  }
+  expect(install.mock.calls).toEqual([
+    ["A", "123", "curseforge", 7],
+    ["B", "123", "curseforge", 7],
+  ]);
+});
+
+test("a failed server job leaves the next project queued and keeps its provider", async () => {
+  const first = Promise.withResolvers<string>();
+  const install = vi
+    .spyOn(local, "install")
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValue("next");
+  const second = { ...hit, source: "modrinth" as const };
+  await page.select("A", "A", "fabric");
+  const details = page.details;
+  details.catalog.hits = [hit, second];
+  const installing = details.installAddon(hit);
+  void details.installAddon(second);
+  details.catalog.hits = [];
+  await vi.waitFor(() => expect(install).toHaveBeenCalledOnce());
+  first.reject("incompatibleAddon");
+  await installing;
+  expect(details.error).toContain("incompatibleAddon");
+  expect(install.mock.calls).toEqual([
+    ["A", "123", "curseforge", 7],
+    ["A", "123", "modrinth", 7],
+  ]);
+  expect(details.installs.active).toBe(false);
+  expect(details.busy).toBe(false);
+});
+
+test("a failed server file listing stops queued writes until the user can retry", async () => {
+  const install = vi.spyOn(local, "install").mockResolvedValue(addon.sha1);
+  await page.select("A", "A", "paper");
+  const details = page.details;
+  const second = { ...hit, id: "456" };
+  details.catalog.hits = [hit, second];
+  vi.mocked(local.addons).mockRejectedValueOnce("unavailable");
+  const installing = details.installAddon(hit);
+  void details.installAddon(second);
+  await installing;
+  expect(details.canQueueAddon).toBe(false);
+  expect(details.installs.active).toBe(false);
+  expect(install).toHaveBeenCalledOnce();
+  expect(details.listError).toBe("unavailable");
 });
 
 test("a failed server installation can be retried without marking the file as installed", async () => {
@@ -447,7 +567,7 @@ test("a failed server installation can be retried without marking the file as in
   const details = page.details;
   details.catalog.hits = [hit];
   await details.installAddon(hit);
-  expect(details.error).toBe("incompatibleAddon");
+  expect(details.error).toBe("Test · incompatibleAddon");
   expect(details.installed.size).toBe(0);
   await details.installAddon(hit);
   expect(details.error).toBe("");
@@ -1331,4 +1451,63 @@ test("a queued setup does not wait for unrelated plugins to finish re-indexing",
     files.resolve([plugin]);
     await launch;
   }
+});
+
+test("server dependencies reserve rows and require only one decision even if lookup later fails", async () => {
+  const first = Promise.withResolvers<string>();
+  const install = vi
+    .spyOn(local, "install")
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValue("two");
+  const shared = { ...hit, id: "456", title: "Library" };
+  const second = { ...hit, id: "789", title: "Second" };
+  const dep = { ...addon, name: "library.jar", sha1: "lib" };
+  vi.mocked(local.previewAddon).mockImplementation(async (_server, project, queued) => ({
+    ticket: queued ? null : Number(project.id),
+    mods: [
+      {
+        project,
+        kind: "mod",
+        title: project.id,
+        sha1: project.id === hit.id ? addon.sha1 : "two",
+        requested: true,
+      },
+      ...(queued || project.id === hit.id
+        ? [
+            {
+              project: shared,
+              kind: "mod" as const,
+              title: shared.title,
+              sha1: dep.sha1,
+              requested: false,
+            },
+          ]
+        : []),
+    ],
+    manual: [],
+  }));
+  await page.select("A", "A", "paper");
+  const details = page.details;
+  details.catalog.hits = [hit, shared, second];
+  vi.mocked(local.addons).mockResolvedValue([addon, dep]);
+  vi.mocked(local.inspect).mockRejectedValue("offline");
+  await details.installAddon(hit);
+  expect(details.installs.preview?.mods[1]?.title).toBe("Library");
+  const started = details.installs.install();
+  await details.installAddon(shared);
+  expect(details.installs.status(shared)).toBe("busy");
+  expect(details.installs.dependencyOf(shared)).toBe(hit.title);
+  await details.installAddon(second);
+  expect(details.installs.preview).toBeNull();
+  expect(details.installs.status(second)).toBe("queued");
+  expect(vi.mocked(local.previewAddon).mock.calls.map(([, , files]) => files)).toEqual([null, []]);
+  first.resolve(addon.sha1);
+  await started;
+  await details.installAddon(shared);
+  expect(vi.mocked(local.previewAddon).mock.calls[2]?.[2]).toBeNull();
+  expect(details.installed.get("curseforge:456")).toEqual([dep]);
+  expect(install.mock.calls).toEqual([
+    ["A", "123", "curseforge", 123],
+    ["A", "789", "curseforge", 789],
+  ]);
 });

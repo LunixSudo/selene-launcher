@@ -367,17 +367,18 @@ export const ptBR: Messages = {
     decline: "Recusar e sair",
   },
   catalog: {
+    queued: "Na fila",
+    requiredFor: "Para {name}",
     search: "Buscar no catálogo",
     remove: "Remover",
     removeTitle: "Remover {name}?",
     removeMessage: "O arquivo “{file}” será movido para a lixeira.",
   },
   install: {
-    title: "Instalar mods",
+    title: "Instalar complementos",
     requested: "Você escolheu ({count})",
     dependencies: "Dependências ({count})",
-    dependenciesHint:
-      "Os mods escolhidos precisam delas para funcionar, então elas também são instaladas.",
+    dependenciesHint: "Os complementos escolhidos precisam destes arquivos para funcionar.",
     hideFiles: "Remover da lista",
     manual: "Baixar manualmente",
     confirm: "Instalar ({count})",

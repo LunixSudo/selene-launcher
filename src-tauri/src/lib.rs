@@ -122,6 +122,7 @@ pub fn run() {
             local_servers::update_server_addon,
             local_servers::remove_server_addon,
             local_servers::search_server_addons,
+            local_servers::preview_server_addon,
             local_servers::install_server_addon,
             local_servers::enable_server_addon,
             commands::accounts,

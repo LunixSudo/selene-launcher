@@ -370,17 +370,18 @@ export const de: Messages = {
     decline: "Ablehnen und beenden",
   },
   catalog: {
+    queued: "Wartet",
+    requiredFor: "Für {name}",
     search: "Katalog durchsuchen",
     remove: "Entfernen",
     removeTitle: "{name} entfernen?",
     removeMessage: "Die Datei „{file}“ wird in den Papierkorb verschoben.",
   },
   install: {
-    title: "Mods installieren",
+    title: "Erweiterungen installieren",
     requested: "Deine Auswahl ({count})",
     dependencies: "Abhängigkeiten ({count})",
-    dependenciesHint:
-      "Die gewählten Mods brauchen diese zum Laufen, deshalb werden sie mitinstalliert.",
+    dependenciesHint: "Diese Dateien werden für deine Auswahl benötigt.",
     hideFiles: "Aus Liste entfernen",
     manual: "Manuell herunterladen",
     confirm: "Installieren ({count})",

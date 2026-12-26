@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import type { CatalogHit, CatalogSort, ContentKind, Instance } from "#lib/api.ts";
   import { categoryName } from "#lib/categories.ts";
   import { openExternal } from "#lib/external-links.svelte.ts";
@@ -8,6 +8,7 @@
   import { type CatalogPreviews, CatalogSearch } from "#lib/state/catalog-search.svelte.ts";
   import type { InstanceWorlds } from "#lib/state/instance-worlds.svelte.ts";
   import { filesBusy, library } from "#lib/state/instances.svelte.ts";
+  import CatalogInstallStatus from "./CatalogInstallStatus.svelte";
   import CatalogResult from "./CatalogResult.svelte";
   import CatalogResults from "./CatalogResults.svelte";
   import CatalogSearchBar from "./CatalogSearchBar.svelte";
@@ -37,11 +38,13 @@
   const SORTS: CatalogSort[] = ["relevance", "downloads", "newest", "updated"];
 
   const instanceId = $derived(instance.id);
+  const createdAt = $derived(instance.createdAt);
   const gameVersion = $derived(instance.version);
   const loader = $derived(instance.loader?.loader);
   const loaderVersion = $derived(instance.loader?.version);
   const target = $derived({
     id: instanceId,
+    createdAt,
     version: gameVersion,
     loader: loader && loaderVersion !== undefined ? { loader, version: loaderVersion } : null,
   });
@@ -62,11 +65,18 @@
 
   const world = $derived(kind === "dataPack" ? worlds.dataPackFolder : null);
   const actions = $derived(
-    new CatalogActions(target.id, kind, world, () => oninstall(), search.source),
+    new CatalogActions(
+      target.id,
+      untrack(() => kind),
+      untrack(() => world),
+      () => oninstall(),
+      untrack(() => search.source),
+      (ownInstall) => filesBusy(instanceId, ownInstall),
+    ),
   );
-  const canChange = $derived(actions.canChange && !filesBusy(instanceId));
+  const canChange = $derived(actions.canChange);
+  const irisStatus = $derived(actions.status(IRIS));
   const labels = $derived({
-    busy: t("instance.adding"),
     done: t("catalog.remove"),
     available: actions.reading ? t("instance.loadingMore") : t("instance.add"),
   });
@@ -75,7 +85,16 @@
   $effect(() => search.loadCategories(kind, instanceId));
   $effect(() => search.schedule(target, kind));
   $effect(() => {
-    if (!library.updatingPacks.has(instanceId)) void actions.refresh();
+    const current = actions;
+    const view = kind;
+    const source = search.source;
+    const folder = world;
+    const updating = library.updatingPacks.has(instanceId);
+    untrack(() => {
+      current.select(view, source, folder);
+      showing = false;
+      if (!updating) void current.refresh();
+    });
   });
   $effect(() => {
     const current = actions;
@@ -158,14 +177,22 @@
 {:else if actions.hasIris === false}
   <div class="manual iris" role="alert">
     <p>{t("content.needIris")}</p>
-    <button
-      type="button"
-      class="pill-button primary"
-      disabled={!canChange}
-      onclick={() => actions.requestInstall(IRIS, "mod")}
-    >
-      {t("content.addIris")}
-    </button>
+    {#if irisStatus && irisStatus !== "done"}
+      <CatalogInstallStatus
+        status={irisStatus}
+        title="Iris"
+        owner={actions.queue.dependencyOf(IRIS)}
+      />
+    {:else}
+      <button
+        type="button"
+        class="pill-button primary"
+        disabled={!canChange || !!irisStatus}
+        onclick={() => actions.requestInstall({ ...IRIS, title: "Iris" }, "mod")}
+      >
+        {t("content.addIris")}
+      </button>
+    {/if}
   </div>
 {/if}
 
@@ -187,26 +214,30 @@
 <CatalogResults {search}>
   {#snippet row(hit)}
     {const status = $derived(actions.status(hit))}
-    {const label = $derived(labels[status ?? "available"])}
     <CatalogResult
       {hit}
       downloads={numberFormat.format(hit.downloads)}
       onshow={() => showProject(hit)}
     >
-      <button
-        type="button"
-        class={["add", { done: status === "done" }]}
-        aria-label={`${label} · ${hit.title}`}
-        disabled={!canChange}
-        onclick={() => (status === "done" ? actions.askRemove(hit) : actions.requestInstall(hit))}
-      >
-        {#if status === "done"}
-          <span class="installed-label">{t("instance.added")}</span>
-          <span class="remove-label">{label}</span>
-        {:else}
-          {label}
-        {/if}
-      </button>
+      {#if status && status !== "done"}
+        <CatalogInstallStatus {status} title={hit.title} owner={actions.queue.dependencyOf(hit)} />
+      {:else}
+        {const label = $derived(labels[status ?? "available"])}
+        <button
+          type="button"
+          class={["add", { done: status === "done" }]}
+          aria-label={`${label} · ${hit.title}`}
+          disabled={status === "done" ? !actions.canRemove : !canChange}
+          onclick={() => (status === "done" ? actions.askRemove(hit) : actions.requestInstall(hit))}
+        >
+          {#if status === "done"}
+            <span class="installed-label">{t("instance.added")}</span>
+            <span class="remove-label">{label}</span>
+          {:else}
+            {label}
+          {/if}
+        </button>
+      {/if}
     </CatalogResult>
   {/snippet}
 </CatalogResults>
@@ -232,14 +263,7 @@
   />
 {/if}
 
-{#if actions.preview}
-  <InstallPreviewDialog
-    preview={actions.preview}
-    bind:open={actions.confirming}
-    onconfirm={() => void actions.install()}
-    oncancel={() => actions.cancelInstall()}
-  />
-{/if}
+<InstallPreviewDialog queue={actions.queue} />
 
 <style>
   .kinds {

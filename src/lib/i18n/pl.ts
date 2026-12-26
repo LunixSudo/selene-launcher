@@ -364,17 +364,18 @@ export const pl: Messages = {
     decline: "Nie akceptuję i wychodzę",
   },
   catalog: {
+    queued: "W kolejce",
+    requiredFor: "Dla {name}",
     search: "Szukaj w katalogu",
     remove: "Usuń",
     removeTitle: "Usunąć {name}?",
     removeMessage: "Plik „{file}” trafi do kosza.",
   },
   install: {
-    title: "Instalacja modów",
+    title: "Instalacja dodatków",
     requested: "Wybrane ({count})",
     dependencies: "Zależności ({count})",
-    dependenciesHint:
-      "Bez nich wybrane mody nie zadziałają, więc zostaną zainstalowane razem z nimi.",
+    dependenciesHint: "Wybrane dodatki potrzebują tych plików do działania.",
     hideFiles: "Usuń z listy",
     manual: "Pobierz ręcznie",
     confirm: "Zainstaluj ({count})",

@@ -333,6 +333,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Instance and server catalogs stay usable during installs. Dependency checks start when
+  you select an add-on. Shared files only need one confirmation per queue, and queued
+  add-ons and dependencies no longer offer a second install button.
 - A blocked Quilt record or Purpur latest-build lookup can use the publisher's
   other metadata for the selected Minecraft version.
 - OptiFine can show a build from a complete section even if the rest of the
