@@ -67,8 +67,11 @@ and there is no cracked mode.
 
 - Mods, resource packs, shaders and data packs from Modrinth and CurseForge in one tab, with
   several categories at once and required dependencies added for you.
-- Pick more add-ons while one downloads. Selene checks dependencies as you go, asks once
-  for each shared file and installs add-ons in order. Server catalogs work the same way.
+- Selene downloads up to three files at once and installs add-ons in the order you picked
+  them. Keep browsing as they download. You only need to approve a shared dependency once.
+  This works in both instance and server catalogs.
+- When a resource pack needs a mod, Selene checks the mods folder and tells you if you
+  need to enable a disabled dependency.
 - Close the window and approved downloads keep running. After a sudden shutdown, reopen
   Selene to resume the queue. Selene checks installed files and asks before adding
   new or changed dependencies. A file interrupted in transit may start over.

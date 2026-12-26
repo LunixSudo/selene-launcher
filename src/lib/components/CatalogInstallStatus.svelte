@@ -3,37 +3,21 @@
   import { overflowTooltip } from "#lib/tooltip.ts";
 
   let {
-    status,
     title,
     owner,
   }: {
-    status: "checking" | "queued" | "busy";
     title: string;
     owner?: string;
   } = $props();
 
-  const label = $derived(
-    status === "queued"
-      ? t("catalog.queued")
-      : status === "checking"
-        ? t("instance.checking")
-        : t("instance.adding"),
-  );
+  const label = $derived(t("instance.adding"));
   const reason = $derived(owner && t("catalog.requiredFor", { name: owner }));
 </script>
 
 <div class="install-status" role="status" aria-label={`${label} · ${title}`}>
-  <span class={["line", { queued: status === "queued" }]}>
+  <span class="line">
     <svg viewBox="0 0 16 16" aria-hidden="true">
-      {#if status === "queued"}
-        <circle cx="8" cy="8" r="6" />
-        <path d="M8 4.5V8l2.5 1.5" />
-      {:else if status === "checking"}
-        <circle cx="6.8" cy="6.8" r="4.8" />
-        <path d="m10.5 10.5 3.5 3.5" />
-      {:else}
-        <path d="M8 2v8m-3.5-3.5L8 10l3.5-3.5M2 11v2a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-2" />
-      {/if}
+      <path d="M8 2v8m-3.5-3.5L8 10l3.5-3.5M2 11v2a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-2" />
     </svg>
     {label}
   </span>
@@ -61,10 +45,6 @@
     justify-content: center;
     gap: 6px;
     font-weight: 750;
-  }
-
-  .queued {
-    color: var(--text-2);
   }
 
   svg {

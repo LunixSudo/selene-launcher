@@ -191,6 +191,8 @@ pub fn run() {
             catalog_queue::save_catalog_queue,
             catalog_queue::background_catalog,
             commands::content::install::preview_install,
+            commands::content::install::prefetch_catalog,
+            commands::content::install::release_catalog_prefetch,
             commands::content::install::install_content,
             commands::content::installed::set_content_enabled,
             commands::content::installed::watch_content,

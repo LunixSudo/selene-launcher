@@ -580,6 +580,7 @@ export const en: Messages = {
     requiresInstall: "Needs {title} · Install",
     installMissing: "Install missing ({count})",
     installingMissing: "Installing…",
+    disabledDependency: "Enable {title}",
     conflictsWith: "Conflicts with {title}",
     duplicate: "Same mod as {title}",
     notForVersion: "Not for {version}",
@@ -1001,7 +1002,7 @@ export const en: Messages = {
     noWorld:
       "This instance has no worlds yet. Create one in the game, then add the data pack to it.",
     curseforgeUnavailable: "CurseForge is unavailable in this build. Try Modrinth.",
-    noCompatibleVersion: "This mod has no version for this instance.",
+    noCompatibleVersion: "This add-on has no compatible version for this instance.",
     alreadyRunning: "This instance is busy. Wait for the operation to finish or close the game.",
     invalidServerList:
       "Couldn’t read servers.dat. Check the file in the instance folder and try again.",

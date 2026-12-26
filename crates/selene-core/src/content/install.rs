@@ -1,6 +1,5 @@
-use std::collections::HashMap;
+use std::collections::HashSet;
 
-use crate::curseforge::CurseForge;
 use crate::download::Progress;
 use crate::instance::Instance;
 use crate::loader::{Loader, LoaderVersion};
@@ -10,7 +9,7 @@ use crate::{Error, Result};
 
 use super::{
     Content, InstallPreview, InstallResult, ManualDownload, PlannedFile, ProjectRef, Source,
-    curseforge_id, curseforge_loader, loader_for,
+    curseforge_id, loader_for,
 };
 
 #[derive(PartialEq, Eq)]
@@ -22,6 +21,8 @@ pub struct InstallRequest {
 }
 
 struct Plan {
+    already_present: bool,
+    versions: Vec<modrinth::Version>,
     files: Vec<(ContentKind, RemoteFile)>,
     preview: InstallPreview,
 }
@@ -48,7 +49,12 @@ impl Content<'_> {
     /// must neither replace the active plan nor authorize a write to a stale folder.
     pub async fn inspect_install(&self, request: &InstallRequest) -> Result<InstallPreview> {
         let instance = self.instances.require(&request.instance_id).await?;
-        Ok(self.plan(&instance, request).await?.preview)
+        let mut plan = self.plan(&instance, request).await?;
+        plan.preview.prefetch = self
+            .cache
+            .transfers
+            .offer(plan.files.iter().map(|(_, file)| file));
+        Ok(plan.preview)
     }
 
     pub async fn preview_install(&self, request: InstallRequest) -> Result<InstallPreview> {
@@ -97,7 +103,7 @@ impl Content<'_> {
             None => self.plan(&instance, request).await?,
         };
         let installed = plan.files.len();
-        if installed == 0 && plan.preview.manual.is_empty() {
+        if installed == 0 && plan.preview.manual.is_empty() && !plan.already_present {
             return Err(Error::NoCompatibleVersion);
         }
 
@@ -107,7 +113,26 @@ impl Content<'_> {
         } else {
             None
         };
-        mods::install_batch(self.client, &root, world.as_deref(), &plan.files, report).await?;
+        mods::install_batch(
+            self.client,
+            &root,
+            world.as_deref(),
+            &plan.files,
+            Some(&self.cache.transfers),
+            report,
+        )
+        .await?;
+        // install_batch has now verified every published (or reused) file by hash.
+        modrinth::remember_installed(plan.versions);
+        if let Some(api) = self.curseforge {
+            for file in &plan.preview.mods {
+                if file.project.source == Source::Curseforge
+                    && let Ok(id) = file.project.id.parse()
+                {
+                    api.remember_installed(&file.sha1, id);
+                }
+            }
+        }
         Ok(Some(InstallResult {
             installed,
             manual: plan.preview.manual,
@@ -128,9 +153,12 @@ impl Content<'_> {
             }
         }
         let mut plan = Plan {
+            already_present: !request.items.is_empty(),
+            versions: Vec::new(),
             files: Vec::new(),
             preview: InstallPreview {
                 ticket: None,
+                prefetch: None,
                 mods: Vec::new(),
                 manual: Vec::new(),
             },
@@ -144,45 +172,53 @@ impl Content<'_> {
             let installed = self
                 .curseforge_matches(curseforge, &game_dir, kind, &present)
                 .await?
-                .into_values();
+                .into_values()
+                .collect::<HashSet<_>>();
+            plan.already_present &= curseforge_ids.iter().all(|id| installed.contains(id));
             let resolved = curseforge
                 .resolve_install(
                     &curseforge_ids,
+                    kind,
                     &instance.version,
-                    curseforge_loader(kind, loader),
+                    loader,
                     installed,
+                    async {
+                        let mods = self.related_mods(instance, kind).await?;
+                        let game = self.instances.checked_game_dir(&instance.id)?;
+                        Ok(self
+                            .curseforge_matches(curseforge, &game, ContentKind::Mod, &mods)
+                            .await?
+                            .into_values()
+                            .collect())
+                    },
                 )
                 .await?;
-            let mod_ids: Vec<u32> = resolved.files.iter().map(|(id, _)| *id).collect();
-            let titles: HashMap<u32, String> = curseforge
-                .mods(&mod_ids)
-                .await
-                .unwrap_or_default()
-                .into_iter()
-                .map(|found| (found.id, found.name))
-                .collect();
-            for (mod_id, file) in resolved.files {
+            for (mod_id, file_kind, file) in resolved.files {
                 plan.preview.mods.push(PlannedFile {
                     project: ProjectRef {
                         source: Source::Curseforge,
                         id: mod_id.to_string(),
                     },
-                    kind,
+                    kind: file_kind,
                     sha1: file.sha1.clone(),
-                    title: titles
+                    title: resolved
+                        .projects
                         .get(&mod_id)
-                        .cloned()
-                        .unwrap_or_else(|| file.file_name.clone()),
+                        .map_or_else(|| file.file_name.clone(), |p| p.name.clone()),
                     requested: curseforge_ids.contains(&mod_id),
                 });
-                plan.files.push((kind, file));
+                plan.files.push((file_kind, file));
             }
-            plan.preview.manual = manual_downloads(curseforge, &resolved.manual).await;
+            plan.preview.manual = resolved
+                .manual
+                .iter()
+                .map(|&id| ManualDownload::curseforge(id, None, resolved.projects.get(&id)))
+                .collect();
         }
 
         // Publish dependencies before their parent. After an interrupted commit,
         // seeing the requested project on disk means its dependencies are there too.
-        let requested: std::collections::HashSet<_> = plan
+        let requested: HashSet<_> = plan
             .preview
             .mods
             .iter()
@@ -206,18 +242,21 @@ impl Content<'_> {
         modrinth_ids: &[String],
         plan: &mut Plan,
     ) -> Result<()> {
-        let mut hashes: Vec<String> = present.iter().map(|file| file.sha1.clone()).collect();
-        // Dependencies of another kind are nearly always mods, so installed mods count too.
-        if kind != ContentKind::Mod && instance.loader.is_some() {
-            let game_dir = self.instances.game_dir(&instance.id);
-            hashes.extend(
-                mods::list(&game_dir, ContentKind::Mod)
-                    .await?
-                    .into_iter()
-                    .map(|file| file.sha1),
-            );
-        }
+        let hashes: Vec<String> = present.iter().map(|file| file.sha1.clone()).collect();
         let installed = modrinth::versions_by_hash(self.client, &hashes).await?;
+        let related = async {
+            let hashes = self
+                .related_mods(instance, kind)
+                .await?
+                .into_iter()
+                .map(|file| file.sha1)
+                .collect::<Vec<_>>();
+            Ok(modrinth::versions_by_hash(self.client, &hashes)
+                .await?
+                .into_values()
+                .map(|v| v.project_id)
+                .collect())
+        };
         let instance_loader = loader;
         let target_for = |dependency_kind: ContentKind| match dependency_kind {
             _ if dependency_kind == kind => Some(Target::new(kind, &instance.version, loader)),
@@ -230,24 +269,17 @@ impl Content<'_> {
                 instance_loader,
             )),
         };
-        let versions = modrinth::resolve_install(
+        let resolved = modrinth::resolve_install(
             self.client,
             modrinth_ids,
             kind,
             target_for,
-            installed.into_values().map(|version| version.project_id),
+            installed,
+            related,
         )
         .await?;
-        let project_ids: Vec<String> = versions
-            .iter()
-            .map(|(_, version)| version.project_id.clone())
-            .collect();
-        let titles: HashMap<String, String> = modrinth::projects(self.client, &project_ids)
-            .await?
-            .into_iter()
-            .map(|project| (project.id, project.title))
-            .collect();
-        for (file_kind, version) in &versions {
+        plan.already_present &= resolved.already_present;
+        for (file_kind, version) in resolved.versions {
             let Some(file) = version.remote_file() else {
                 continue;
             };
@@ -256,38 +288,114 @@ impl Content<'_> {
                     source: Source::Modrinth,
                     id: version.project_id.clone(),
                 },
-                kind: *file_kind,
+                kind: file_kind,
                 sha1: file.sha1.clone(),
-                title: titles
+                title: resolved
+                    .titles
                     .get(&version.project_id)
                     .cloned()
-                    .unwrap_or_else(|| file.file_name.clone()),
+                    .unwrap_or_else(|| version.name.clone()),
                 requested: modrinth_ids.contains(&version.project_id),
             });
-            plan.files.push((*file_kind, file));
+            plan.files.push((file_kind, file));
+            plan.versions.push(version);
         }
         Ok(())
     }
-}
-
-async fn manual_downloads(curseforge: &CurseForge, mod_ids: &[u32]) -> Vec<ManualDownload> {
-    let projects: HashMap<_, _> = curseforge
-        .mods(mod_ids)
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .map(|info| (info.id, info))
-        .collect();
-    mod_ids
-        .iter()
-        .map(|&id| ManualDownload::curseforge(id, None, projects.get(&id)))
-        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::loader::Loader;
+
+    #[tokio::test]
+    #[ignore = "queries Modrinth and installs a resource pack and its mod into a temporary instance"]
+    async fn live_resource_pack_depends_on_a_mod() {
+        let profile = super::super::tests::Profile::new();
+        let client = crate::http::client().unwrap();
+        let content = Content {
+            client: &client,
+            ..profile.content()
+        };
+        let instance = profile
+            .instances
+            .create(
+                "Test",
+                "26.4.1",
+                Some(LoaderVersion {
+                    loader: Loader::Fabric,
+                    version: "0.20.1".into(),
+                }),
+            )
+            .await
+            .unwrap();
+        let pack = ContentKind::ResourcePack;
+        let request = |id: &str| InstallRequest {
+            instance_id: instance.id.clone(),
+            kind: pack,
+            world: None,
+            items: vec![ProjectRef {
+                source: Source::Modrinth,
+                id: id.into(),
+            }],
+        };
+        let sodium = "AANobbMI";
+        let translations = "yfDziwn1";
+        let preview = content
+            .preview_install(request(translations))
+            .await
+            .unwrap();
+        assert!(
+            preview
+                .mods
+                .iter()
+                .any(|f| f.kind == ContentKind::Mod && f.project.id == sodium && !f.requested),
+            "{preview:?}"
+        );
+        assert_eq!(
+            content
+                .install_content(&request(translations), preview.ticket, |_| {})
+                .await
+                .unwrap()
+                .unwrap()
+                .installed,
+            2
+        );
+        let load = || content.installed_content(&instance.id, pack, None);
+        let files = load().await.unwrap();
+        assert_eq!(files.len(), 1);
+        assert!(files[0].issues.is_empty(), "{:?}", files[0].issues);
+        let game = profile.instances.game_dir(&instance.id);
+        let file = mods::list(&game, ContentKind::Mod).await.unwrap().remove(0);
+        mods::set_enabled(&game, ContentKind::Mod, &file.file_name, false)
+            .await
+            .unwrap();
+        assert!(matches!(
+            &load().await.unwrap()[0].issues[..],
+            [super::super::Issue::DisabledDependency { .. }]
+        ));
+        std::fs::remove_file(
+            ContentKind::Mod
+                .dir(&game)
+                .join(format!("{}.disabled", file.file_name)),
+        )
+        .unwrap();
+        assert!(matches!(
+            &load().await.unwrap()[0].issues[..],
+            [super::super::Issue::Requires { .. }]
+        ));
+        for count in [1, 0] {
+            let result = content
+                .install_content(&request(sodium), None, |_| {})
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(result.installed, count);
+            assert!(load().await.unwrap()[0].issues.is_empty());
+            assert_eq!(mods::list(&game, ContentKind::Mod).await.unwrap().len(), 1);
+        }
+    }
 
     #[tokio::test]
     #[ignore = "queries Modrinth and downloads two add-ons with a shared library to a temporary instance"]

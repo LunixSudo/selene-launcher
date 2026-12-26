@@ -28,6 +28,32 @@ pub async fn preview_install(
     }
 }
 
+fn transfers(launcher: &Launcher, server: bool) -> &selene_core::download::CatalogTransfers {
+    if server {
+        &launcher.servers.addon_previews.transfers
+    } else {
+        &launcher.content().cache.transfers
+    }
+}
+
+#[tauri::command]
+pub async fn prefetch_catalog(
+    launcher: State<'_, Launcher>,
+    server: bool,
+    handle: u32,
+    skip: Vec<String>,
+) -> CommandResult<()> {
+    transfers(&launcher, server)
+        .prepare(&launcher.client, handle, &skip)
+        .await?;
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn release_catalog_prefetch(launcher: State<'_, Launcher>, server: bool, handle: u32) {
+    transfers(&launcher, server).release(handle);
+}
+
 #[tauri::command]
 pub async fn install_content(
     app: AppHandle,

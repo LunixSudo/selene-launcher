@@ -121,7 +121,7 @@ pub async fn set_addon_enabled(
     move_new(&from, &to)
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Project {
     id: String,
     #[serde(default)]
@@ -162,6 +162,7 @@ async fn resolve(
     server: &Server,
     key: &str,
     existing: &HashMap<String, Version>,
+    installing: bool,
 ) -> Result<Vec<(String, Version)>> {
     let target = server.addon_target()?;
     let mut queue = VecDeque::from([(key.to_owned(), None::<String>)]);
@@ -171,7 +172,14 @@ async fn resolve(
         if !project_key(&id) || chosen.len() >= 128 {
             return Err(invalid("invalidAddon"));
         }
-        let project: Project = modrinth::project_info(client, &id).await?;
+        let info = || modrinth::project_info(client, &id);
+        let project: Project = if installing {
+            static PROJECTS: std::sync::LazyLock<crate::http::CatalogMemo<String, Project>> =
+                std::sync::LazyLock::new(Default::default);
+            PROJECTS.get(id.clone(), info).await?
+        } else {
+            info().await?
+        };
         if project.server_side == "unsupported" {
             return Err(invalid("incompatibleAddon"));
         }
@@ -193,8 +201,12 @@ async fn resolve(
             }
             modrinth::version(client, &pin).await?
         } else {
-            modrinth::compatible_versions(client, &project.id, target)
-                .await?
+            let versions = if installing {
+                modrinth::install_versions(client, &project.id, target).await?
+            } else {
+                modrinth::compatible_versions(client, &project.id, target).await?
+            };
+            versions
                 .into_iter()
                 .find(|v| v.version_type == "release" && target.accepts(v))
                 .ok_or_else(|| invalid("incompatibleAddon"))?
@@ -270,7 +282,7 @@ async fn install_modrinth(
     let installed = addons(server, dir).await?;
     let plan = plan_modrinth(client, server, &installed, key, update).await?;
     let files = plan.into_iter().map(|item| item.file).collect();
-    install_files(client, server, &path, files, update.map(|u| &u.file)).await
+    install_files(client, server, &path, files, update.map(|u| &u.file), None).await
 }
 
 async fn plan_modrinth(
@@ -300,7 +312,7 @@ async fn plan_modrinth(
     if update.is_some() && old.is_none() {
         return Err(invalid("staleAddon"));
     }
-    let versions = resolve(client, server, key, &existing).await?;
+    let versions = resolve(client, server, key, &existing, update.is_none()).await?;
     if let (Some(u), Some(current)) = (update, old) {
         let (_, next) = versions.first().ok_or_else(|| invalid("staleAddon"))?;
         if next.id != u.release || !inventory::newer_modrinth(current, next) {
@@ -325,9 +337,10 @@ async fn plan_modrinth(
             .remote_file()
             .ok_or_else(|| invalid("invalidAddon"))?;
         files.push(AddonFile {
-            id: version.project_id,
+            id: version.project_id.clone(),
             title,
             file,
+            version: Some(version),
         });
     }
     Ok(files)
@@ -401,6 +414,7 @@ async fn install_files(
     path: &Path,
     files: Vec<RemoteFile>,
     replacing: Option<&Addon>,
+    transfers: Option<&download::CatalogTransfers>,
 ) -> Result<String> {
     // Both resolvers put the requested project before its dependencies.
     let primary = files
@@ -442,7 +456,7 @@ async fn install_files(
         });
     }
     let staged: Vec<_> = downloads.iter().map(|d| d.path.clone()).collect();
-    download::download_all(client, downloads, 4, |_| {}).await?;
+    download::catalog::download(client, transfers, downloads, |_| {}).await?;
     // Validate the entire plan before the first file becomes visible to the server.
     let engine = server.engine;
     let version = server.version.clone();
@@ -729,7 +743,7 @@ mod tests {
         }
         .expect("a fixture with at least two releases");
         let before = previous.sha1.clone();
-        install_files(client, server, &path, vec![previous], None)
+        install_files(client, server, &path, vec![previous], None, None)
             .await
             .unwrap();
         let files = addons(server, &dir).await.unwrap();

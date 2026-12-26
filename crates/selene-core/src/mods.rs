@@ -396,7 +396,7 @@ pub async fn install(
         .iter()
         .map(|file| file.download(&dir))
         .collect::<Result<_>>()?;
-    update::install_new(client, game_dir, downloads, on_progress).await
+    update::install_new(client, game_dir, downloads, None, on_progress).await
 }
 
 impl RemoteFile {
@@ -417,6 +417,7 @@ pub(crate) async fn install_batch(
     game_dir: &Path,
     world: Option<&Path>,
     files: &[(ContentKind, RemoteFile)],
+    transfers: Option<&crate::download::CatalogTransfers>,
     on_progress: impl Fn(Progress) + Sync,
 ) -> Result<()> {
     let downloads = files
@@ -430,7 +431,7 @@ pub(crate) async fn install_batch(
             file.download(&kind.dir(root))
         })
         .collect::<Result<_>>()?;
-    update::install_new(client, game_dir, downloads, on_progress).await
+    update::install_new(client, game_dir, downloads, transfers, on_progress).await
 }
 
 /// Swaps an installed file for a newer one, keeping it disabled if it was.

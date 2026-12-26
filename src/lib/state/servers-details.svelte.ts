@@ -149,6 +149,12 @@ export class ServerDetails {
   private acting = $state(false);
   private actionError = $state("");
   readonly installs = new CatalogQueue({
+    server: true,
+    drained: () => {
+      const inspect = this.deferredCheck;
+      this.deferredCheck = undefined;
+      inspect?.();
+    },
     writable: () => this.canQueueAddon,
     eligible: (project) => !this.installed.has(projectKey(project)),
     reconnect: async () => {
@@ -173,6 +179,7 @@ export class ServerDetails {
 
   private disposed = false;
   private addonRequest = 0;
+  private deferredCheck?: () => void;
   private commands?: Promise<DeclaredCommand[] | undefined>;
 
   constructor(
@@ -235,7 +242,12 @@ export class ServerDetails {
     this.output.dispose();
   }
 
-  private async loadAddons(id: string, waitForMatches = false) {
+  private async loadAddons(
+    id: string,
+    waitForMatches = false,
+    installedFrom?: CatalogItem["source"],
+  ) {
+    this.deferredCheck = undefined;
     const request = ++this.addonRequest;
     const previous = this.addons;
     this.listError = "";
@@ -255,6 +267,27 @@ export class ServerDetails {
         .filter((m) => active.has(m.sha1))
         .map((m) => (m.update ? { ...m, update: null } : m));
       if (items.length) {
+        // A successful plan identifies its exact files. Check for remote updates
+        // once per burst, unless a new unknown file or another provider needs a
+        // full lookup before the next selection can safely be skipped.
+        if (
+          installedFrom &&
+          this.installs.size > 1 &&
+          this.installs.snapshot().every(({ source }) => source === installedFrom)
+        ) {
+          const known = new Set(
+            this.matches.filter((m) => m.source === installedFrom).map((m) => m.sha1),
+          );
+          if (items.every((item) => known.has(item.sha1))) {
+            this.checking = false;
+            this.deferredCheck = () => {
+              if (this.disposed || request !== this.addonRequest) return;
+              this.checking = true;
+              void this.identify(id, items, request);
+            };
+            return;
+          }
+        }
         const matches = this.identify(id, items, request);
         if (waitForMatches) await matches;
       }
@@ -472,6 +505,7 @@ export class ServerDetails {
     const id = this.id;
     if (!id) return false;
     let expired = false;
+    let installedFrom: CatalogItem["source"] | undefined;
     try {
       const sha1 = await local.install(id, project.id, project.source, ticket);
       if (sha1 === null) {
@@ -479,6 +513,7 @@ export class ServerDetails {
         return false;
       }
       if (this.disposed) return true;
+      installedFrom = project.source;
       // Keep the approved dependencies identifiable even if a provider is offline on refresh.
       this.matches = [
         ...this.matches,
@@ -494,7 +529,7 @@ export class ServerDetails {
       ];
       return true;
     } finally {
-      if (!this.disposed && !expired) await this.loadAddons(id, true);
+      if (!this.disposed && !expired) await this.loadAddons(id, true, installedFrom);
     }
   }
 

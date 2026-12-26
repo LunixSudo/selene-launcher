@@ -9,6 +9,9 @@ use super::{
 };
 use crate::{Error, Result};
 
+mod memo;
+pub(crate) use memo::CatalogMemo;
+
 const FIRST_IDLE: Duration = Duration::from_secs(6);
 const RETRY_IDLE: Duration = Duration::from_secs(12);
 

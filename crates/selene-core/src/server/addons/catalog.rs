@@ -15,6 +15,7 @@ pub(super) struct AddonFile {
     pub(super) id: String,
     pub(super) title: String,
     pub(super) file: RemoteFile,
+    pub(super) version: Option<crate::modrinth::Version>,
 }
 
 struct Prepared {
@@ -22,11 +23,14 @@ struct Prepared {
     dir: PathBuf,
     project: ProjectRef,
     installed: Vec<Addon>,
-    files: Vec<RemoteFile>,
+    files: Vec<AddonFile>,
 }
 
 #[derive(Default)]
-pub struct AddonPreviews(PreviewSlot<Prepared>);
+pub struct AddonPreviews {
+    plans: PreviewSlot<Prepared>,
+    pub transfers: crate::download::CatalogTransfers,
+}
 
 async fn snapshot(server: &Server, dir: &Path) -> Result<Vec<Addon>> {
     let path = addon_path(server, dir)?;
@@ -86,20 +90,26 @@ impl AddonPreviews {
                 requested: i == 0,
             })
             .collect();
+        let prefetch = if queued && selected.iter().all(|f| super::valid_download(&f.file)) {
+            self.transfers.offer(selected.iter().map(|f| &f.file))
+        } else {
+            None
+        };
         let ticket = (!queued).then(|| {
-            self.0.store(
+            self.plans.store(
                 &server.id,
                 Prepared {
                     server: server.clone(),
                     dir: dir.to_owned(),
                     project,
                     installed,
-                    files: selected.into_iter().map(|f| f.file).collect(),
+                    files: selected,
                 },
             )
         });
         Ok(InstallPreview {
             ticket,
+            prefetch,
             mods,
             manual: Vec::new(),
         })
@@ -113,7 +123,7 @@ impl AddonPreviews {
         project: &ProjectRef,
         ticket: u32,
     ) -> Result<Option<String>> {
-        let Some(plan) = self.0.take(ticket, |p| {
+        let Some(plan) = self.plans.take(ticket, |p| {
             p.dir == dir
                 && p.server.id == server.id
                 && p.server.engine == server.engine
@@ -127,9 +137,18 @@ impl AddonPreviews {
             return Ok(None);
         }
         let path = directory(server, dir).await?;
-        install_files(client, server, &path, plan.files, None)
-            .await
-            .map(Some)
+        let mut versions = Vec::new();
+        let files = plan
+            .files
+            .into_iter()
+            .map(|item| {
+                versions.extend(item.version);
+                item.file
+            })
+            .collect();
+        let sha1 = install_files(client, server, &path, files, None, Some(&self.transfers)).await?;
+        crate::modrinth::remember_installed(versions);
+        Ok(Some(sha1))
     }
 }
 
@@ -150,7 +169,7 @@ mod tests {
             id: "example".into(),
         };
         let previews = AddonPreviews::default();
-        let ticket = previews.0.store(
+        let ticket = previews.plans.store(
             &target.id,
             Prepared {
                 server: target.clone(),

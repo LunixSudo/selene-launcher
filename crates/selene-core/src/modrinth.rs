@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasher;
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use futures_util::{StreamExt, TryStreamExt, stream};
 use jiff::Timestamp;
@@ -350,6 +350,34 @@ pub async fn compatible_versions(
     Ok(versions)
 }
 
+/// The read-ahead plan and the writer share catalog metadata briefly, but
+/// always resolve against a fresh inventory and the right game and loader.
+pub(crate) async fn install_versions(
+    client: &Client,
+    project: &str,
+    target: Target<'_>,
+) -> Result<Vec<Version>> {
+    type Key = (String, String, &'static [&'static str]);
+    static VERSIONS: LazyLock<http::CatalogMemo<Key, Vec<Version>>> =
+        LazyLock::new(Default::default);
+    let key = (
+        project.to_owned(),
+        target.game_version.to_owned(),
+        target.loaders,
+    );
+    VERSIONS
+        .get(key, || async {
+            let mut versions = compatible_versions(client, project, target).await?;
+            versions.retain(|v| target.accepts(v));
+            // Release notes are not used in an installation plan.
+            for version in &mut versions {
+                version.changelog = None;
+            }
+            Ok(versions)
+        })
+        .await
+}
+
 /// Every version of a project, newest first, for picking an older one.
 pub async fn all_versions(client: &Client, project_id: &str) -> Result<Vec<Version>> {
     let mut versions: Vec<Version> = http::catalog_json(
@@ -395,21 +423,50 @@ pub async fn version(client: &Client, version_id: &str) -> Result<Version> {
 }
 
 pub async fn projects(client: &Client, ids: &[String]) -> Result<Vec<Project>> {
+    static LABELS: LazyLock<http::CatalogMemo<String, Vec<Project>>> =
+        LazyLock::new(Default::default);
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    http::catalog_json(
-        client,
-        client
-            .get(format!("{API_URL}/projects"))
-            .query(&[("ids", serde_json::to_string(ids)?)]),
-    )
-    .await
+    let query = serde_json::to_string(ids)?;
+    let request = || {
+        http::catalog_json(
+            client,
+            client
+                .get(format!("{API_URL}/projects"))
+                .query(&[("ids", &query)]),
+        )
+    };
+    // The dependency prompt and installed list often need the same few names.
+    // Avoid keeping a second copy of an entire instance's project descriptions.
+    if ids.len() > 16 {
+        return request().await;
+    }
+    LABELS.get(query.clone(), request).await
 }
 
 // A successful lookup may return no match. A failed request must leave the hash absent.
 static KNOWN_VERSIONS: LazyLock<Mutex<HashMap<String, Option<Version>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Reuse the catalog record for an exact, verified primary file. Never infer the
+/// identity of other files in the release or cache an uncommitted preview.
+pub(crate) fn remember_installed(versions: Vec<Version>) {
+    if versions.is_empty() {
+        return;
+    }
+    let mut known = KNOWN_VERSIONS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    for version in versions {
+        if let Some(file) = version.primary_file() {
+            let hash = &file.hashes.sha1;
+            if hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                known.insert(hash.to_ascii_lowercase(), Some(version));
+            }
+        }
+    }
+}
 
 fn lookup_versions(sha1s: &[String]) -> (HashMap<String, Version>, Vec<&String>) {
     let known = KNOWN_VERSIONS
@@ -439,28 +496,49 @@ pub async fn versions_by_hash(
     client: &Client,
     sha1s: &[String],
 ) -> Result<HashMap<String, Version>> {
-    let (mut versions, mut unknown) = lookup_versions(sha1s);
-    if !unknown.is_empty() {
-        unknown.sort_unstable();
-        unknown.dedup();
-        let mut found: HashMap<String, Version> = http::catalog_json(
+    identify_versions(sha1s, |unknown| async move {
+        http::catalog_json(
             client,
             client
                 .post(format!("{API_URL}/version_files"))
-                .json(&json!({ "hashes": unknown, "algorithm": "sha1" })),
+                .json(&json!({ "hashes": &*unknown, "algorithm": "sha1" })),
         )
-        .await?;
-        let mut known = KNOWN_VERSIONS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        for sha1 in unknown {
-            let version = found.remove(sha1);
-            if let Some(item) = &version {
-                versions.insert(sha1.clone(), item.clone());
-            }
-            known.insert(sha1.clone(), version);
-        }
+        .await
+    })
+    .await
+}
+
+// Several restored items can inspect the same cold instance at once. Only
+// share the exact sorted lookup. The file inventory itself stays live.
+async fn identify_versions<F: Future<Output = Result<HashMap<String, Version>>>>(
+    sha1s: &[String],
+    fetch: impl FnOnce(Arc<[String]>) -> F,
+) -> Result<HashMap<String, Version>> {
+    static LOOKUPS: LazyLock<http::CatalogMemo<Arc<[String]>, ()>> =
+        LazyLock::new(Default::default);
+    let (mut versions, mut unknown) = lookup_versions(sha1s);
+    if unknown.is_empty() {
+        return Ok(versions);
     }
+    unknown.sort_unstable();
+    unknown.dedup();
+    let hashes: Arc<[String]> = unknown.into_iter().cloned().collect();
+    LOOKUPS
+        .get(hashes.clone(), || async {
+            let mut found = fetch(hashes.clone()).await?;
+            let mut known = KNOWN_VERSIONS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            for hash in &*hashes {
+                // A concurrent install can already have verified this file.
+                known
+                    .entry(hash.clone())
+                    .or_insert_with(|| found.remove(hash));
+            }
+            Ok(())
+        })
+        .await?;
+    versions.extend(lookup_versions(&hashes).0);
     Ok(versions)
 }
 
@@ -513,6 +591,13 @@ fn stable_as(version_type: &str) -> &'static [&'static str] {
     }
 }
 
+#[derive(Default)]
+pub struct InstallPlan {
+    pub versions: Vec<(ContentKind, Version)>,
+    pub titles: HashMap<String, String>,
+    pub already_present: bool,
+}
+
 /// The projects to download, each with its kind and the version picked for the instance:
 /// the requested ones first, then their required dependencies. A dependency can be of
 /// another kind than what it is for, like a mod a resource pack needs; `target_for` says
@@ -524,22 +609,76 @@ pub async fn resolve_install<'a>(
     project_ids: &[String],
     kind: ContentKind,
     target_for: impl Fn(ContentKind) -> Option<Target<'a>>,
-    installed_projects: impl IntoIterator<Item = String>,
-) -> Result<Vec<(ContentKind, Version)>> {
-    let mut seen: HashSet<String> = installed_projects.into_iter().collect();
+    present: HashMap<String, Version, impl BuildHasher>,
+    installed_mods: impl Future<Output = Result<HashSet<String>>>,
+) -> Result<InstallPlan> {
+    let mut seen = HashSet::new();
+    let mut related = (kind != ContentKind::Mod).then_some(installed_mods);
+    // The "install missing" button in the pack list can name a mod directly.
+    // Check that instance's mods before looking up an already satisfied request.
+    let mut installed = HashSet::new();
+    if related.is_some()
+        && present.values().flat_map(|v| &v.dependencies).any(|d| {
+            d.dependency_type == DependencyType::Required
+                && d.project_id
+                    .as_ref()
+                    .is_some_and(|id| project_ids.contains(id))
+        })
+        && let Some(inventory) = related.take()
+    {
+        installed.extend(inventory.await?);
+    }
+    installed.extend(present.into_values().map(|v| v.project_id));
     let mut level: Vec<(String, Option<String>)> =
         project_ids.iter().map(|id| (id.clone(), None)).collect();
-    let mut plan = Vec::new();
+    let mut plan = InstallPlan::default();
 
     // Each depth of the dependency tree is looked up at once.
     while !level.is_empty() {
-        level.retain(|(project, _)| seen.insert(project.clone()));
-        let found: Vec<_> = stream::iter(level.drain(..))
+        level.retain(|(project, _)| !installed.contains(project) && seen.insert(project.clone()));
+        if level.is_empty() {
+            break;
+        }
+        // Only a dependency prompt needs catalog names. Fetch them alongside
+        // the next level. If a label is slow, use the exact release name.
+        let mut ids = Vec::new();
+        if !plan.versions.is_empty() {
+            if plan.titles.is_empty() {
+                ids.extend_from_slice(project_ids);
+            }
+            ids.extend(level.iter().map(|(id, _)| id.clone()));
+            ids.sort();
+            ids.dedup();
+        }
+        let versions = stream::iter(level.drain(..))
             .map(|(project, pinned)| resolve_one(client, project, pinned, kind, &target_for))
             .buffered(RESOLVE_CONCURRENCY)
-            .try_collect()
-            .await?;
+            .try_collect::<Vec<_>>();
+        let names = tokio::time::timeout(std::time::Duration::from_secs(1), projects(client, &ids));
+        let (found, labels) = tokio::join!(versions, names);
+        if let Ok(Ok(projects)) = labels {
+            plan.titles
+                .extend(projects.into_iter().map(|p| (p.id, p.title)));
+        }
+        let found = found?;
+        // A standalone pack should not have to hash hundreds of unrelated JARs.
+        // A missing-dependency action may itself name a mod from the pack tab.
+        if related.is_some()
+            && found.iter().flatten().any(|(target, version)| {
+                *target == ContentKind::Mod
+                    || version
+                        .dependencies
+                        .iter()
+                        .any(|d| d.dependency_type == DependencyType::Required)
+            })
+            && let Some(inventory) = related.take()
+        {
+            installed.extend(inventory.await?);
+        }
         for (found_kind, version) in found.into_iter().flatten() {
+            if installed.contains(&version.project_id) {
+                continue;
+            }
             level.extend(
                 version
                     .dependencies
@@ -552,9 +691,10 @@ pub async fn resolve_install<'a>(
                         ))
                     }),
             );
-            plan.push((found_kind, version));
+            plan.versions.push((found_kind, version));
         }
     }
+    plan.already_present = project_ids.iter().all(|id| installed.contains(id));
     Ok(plan)
 }
 
@@ -566,63 +706,60 @@ async fn resolve_one<'a>(
     target_for: &impl Fn(ContentKind) -> Option<Target<'a>>,
 ) -> Result<Option<(ContentKind, Version)>> {
     if let Some(version_id) = pinned {
-        let version = version(client, &version_id).await?;
+        static PINS: LazyLock<http::CatalogMemo<String, Version>> = LazyLock::new(Default::default);
+        let version = PINS
+            .get(version_id.clone(), || version(client, &version_id))
+            .await?;
         let pinned_kind = kind_of(&version, kind);
         // A pin made for another game version or loader would not run here.
-        if target_for(pinned_kind).is_some_and(|target| target.accepts(&version)) {
+        if version.project_id == project
+            && version.id == version_id
+            && target_for(pinned_kind).is_some_and(|target| target.accepts(&version))
+        {
             return Ok(Some((pinned_kind, version)));
         }
     }
     newest_for_kind(client, &project, kind, target_for).await
 }
 
-/// The newest fitting version, looked up as `kind` first and then as the project's own kind.
+/// Prefer the requested kind, then allow an eligible cross-kind dependency.
 async fn newest_for_kind<'a>(
     client: &Client,
     project_id: &str,
     kind: ContentKind,
     target_for: &impl Fn(ContentKind) -> Option<Target<'a>>,
 ) -> Result<Option<(ContentKind, Version)>> {
-    if let Some(target) = target_for(kind)
-        && let Some(version) = compatible_versions(client, project_id, target)
-            .await?
-            .into_iter()
-            .next()
-    {
-        return Ok(Some((kind, version)));
-    }
-    let Some(own_kind) = project_kind(client, project_id).await? else {
+    let Some(target) = target_for(kind) else {
         return Ok(None);
     };
-    if own_kind == kind {
-        return Ok(None);
-    }
-    let Some(target) = target_for(own_kind) else {
-        return Ok(None);
+    // A mod can be selected directly and also required by a resource pack.
+    // Share one game-filtered response, then check the actual loader locally.
+    let any = Target {
+        game_version: target.game_version,
+        loaders: &[],
     };
-    Ok(compatible_versions(client, project_id, target)
-        .await?
-        .into_iter()
-        .next()
-        .map(|version| (own_kind, version)))
+    let candidates = install_versions(client, project_id, any).await?;
+    Ok(select_version(candidates, kind, target, target_for))
 }
 
-async fn project_kind(client: &Client, project_id: &str) -> Result<Option<ContentKind>> {
-    #[derive(Deserialize)]
-    struct ProjectType {
-        project_type: String,
+fn select_version<'a>(
+    mut candidates: Vec<Version>,
+    kind: ContentKind,
+    target: Target<'_>,
+    target_for: &impl Fn(ContentKind) -> Option<Target<'a>>,
+) -> Option<(ContentKind, Version)> {
+    if let Some(index) = candidates.iter().position(|v| target.accepts(v)) {
+        return Some((kind, candidates.swap_remove(index)));
     }
-    let project: ProjectType = project_info(client, project_id).await?;
-    Ok(match project.project_type.as_str() {
-        "mod" => Some(ContentKind::Mod),
-        "resourcepack" => Some(ContentKind::ResourcePack),
-        "shader" => Some(ContentKind::ShaderPack),
-        "datapack" => Some(ContentKind::DataPack),
-        _ => None,
+    candidates.into_iter().find_map(|v| {
+        let found = kind_of(&v, kind);
+        target_for(found)
+            .filter(|t| t.accepts(&v))
+            .map(|_| (found, v))
     })
 }
 
-/// A version's kind from its loader tags, for versions pinned by a dependency.
+/// Identify a dependency's kind from its loader tags.
 fn kind_of(version: &Version, fallback: ContentKind) -> ContentKind {
     let has = |tag: &str| version.loaders.iter().any(|loader| loader == tag);
     if has("minecraft") {
@@ -641,6 +778,51 @@ fn kind_of(version: &Version, fallback: ContentKind) -> ContentKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn concurrent_inventory_reads_share_the_same_cold_batch_and_retry_errors() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let hashes = ["cold-a".to_owned(), "cold-b".to_owned()];
+        let again = [hashes[1].clone(), hashes[0].clone(), hashes[0].clone()];
+        let calls = AtomicUsize::new(0);
+        let fetch = |keys: Arc<[String]>| {
+            let calls = &calls;
+            let hashes = &hashes;
+            async move {
+                assert_eq!(&*keys, hashes);
+                calls.fetch_add(1, Ordering::Relaxed);
+                tokio::task::yield_now().await;
+                let file = serde_json::from_value(json!({
+                    "id": "cold-version", "project_id": "cold-project", "name": "Mod",
+                    "version_number": "1", "version_type": "release", "files": []
+                }))
+                .unwrap();
+                Ok(HashMap::from([(hashes[0].clone(), file)]))
+            }
+        };
+        assert!(
+            identify_versions(&hashes, |_| async {
+                Err(crate::Error::NoCompatibleVersion)
+            })
+            .await
+            .is_err()
+        );
+        let (first, second) = tokio::join!(
+            identify_versions(&hashes, fetch),
+            identify_versions(&again, fetch),
+        );
+        for result in [first, second] {
+            let found = result.unwrap();
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[&hashes[0]].id, "cold-version");
+        }
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert!(cached_versions(&hashes).is_some());
+        let mut known = KNOWN_VERSIONS.lock().unwrap();
+        for hash in hashes {
+            known.remove(&hash);
+        }
+    }
 
     #[test]
     fn cached_lookups_distinguish_unlisted_files_from_incomplete_results() {
@@ -708,6 +890,45 @@ mod tests {
     fn quilt_accepts_fabric_mods() {
         let target = Target::new(ContentKind::Mod, "1.21.10", Some(Loader::Quilt));
         assert_eq!(target.loaders, ["quilt", "fabric"]);
+    }
+
+    #[test]
+    fn shared_release_list_preserves_loader_game_and_destination_checks() {
+        use ContentKind::{DataPack, Mod, ResourcePack};
+
+        let version = |game: &str, tag: &str| -> Version {
+            serde_json::from_value(json!({
+                "id": tag, "project_id": "project", "name": "Release",
+                "version_number": "1", "version_type": "release", "files": [],
+                "game_versions": [game], "loaders": [tag]
+            }))
+            .unwrap()
+        };
+        let target =
+            |kind| (kind != DataPack).then(|| Target::new(kind, "1.21.4", Some(Loader::Fabric)));
+        let pack = target(ResourcePack).unwrap();
+        let candidates = vec![
+            version("1.21.3", "fabric"),
+            version("1.21.4", "neoforge"),
+            version("1.21.4", "datapack"),
+            version("1.21.4", "fabric"),
+        ];
+        let (kind, selected) =
+            select_version(candidates.clone(), ResourcePack, pack, &target).unwrap();
+        assert_eq!(kind, Mod);
+        assert_eq!(selected.id, "fabric");
+        assert_eq!(selected.game_versions, ["1.21.4"]);
+        assert!(
+            select_version(candidates.clone(), ResourcePack, pack, &|kind| {
+                (kind == ResourcePack).then_some(pack)
+            })
+            .is_none()
+        );
+        let mut mixed = candidates;
+        mixed.push(version("1.21.4", "minecraft"));
+        let (kind, selected) = select_version(mixed, ResourcePack, pack, &target).unwrap();
+        assert_eq!(kind, ResourcePack);
+        assert_eq!(selected.id, "minecraft");
     }
 
     #[test]

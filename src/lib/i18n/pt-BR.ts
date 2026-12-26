@@ -588,6 +588,7 @@ export const ptBR: Messages = {
     requiresInstall: "Precisa de {title} · Instalar",
     installMissing: "Instalar o que falta ({count})",
     installingMissing: "Instalando…",
+    disabledDependency: "Ative {title}",
     conflictsWith: "Conflita com {title}",
     duplicate: "Mesmo mod que {title}",
     notForVersion: "Não é para {version}",
@@ -1015,7 +1016,7 @@ export const ptBR: Messages = {
     noWorld:
       "Esta instância ainda não tem mundos. Crie um no jogo e depois adicione o pacote de dados a ele.",
     curseforgeUnavailable: "O CurseForge não está disponível nesta versão. Tente o Modrinth.",
-    noCompatibleVersion: "Este mod não tem versão para esta instância.",
+    noCompatibleVersion: "Não há uma versão deste complemento compatível com esta instância.",
     alreadyRunning: "A instância está ocupada. Aguarde o fim da operação ou feche o jogo.",
     invalidServerList:
       "Não foi possível ler servers.dat. Verifique o arquivo na pasta da instância e tente novamente.",

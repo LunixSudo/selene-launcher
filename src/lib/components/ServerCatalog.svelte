@@ -94,11 +94,7 @@
       {:else if !vanilla}
         {const status = $derived(details.installs.status(hit))}
         {#if status}
-          <CatalogInstallStatus
-            {status}
-            title={hit.title}
-            owner={details.installs.dependencyOf(hit)}
-          />
+          <CatalogInstallStatus title={hit.title} owner={details.installs.dependencyOf(hit)} />
         {:else}
           <button
             type="button"

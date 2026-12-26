@@ -598,6 +598,7 @@ export const de: Messages = {
     requiresInstall: "Benötigt {title} · Installieren",
     installMissing: "Fehlende installieren ({count})",
     installingMissing: "Wird installiert…",
+    disabledDependency: "{title} aktivieren",
     conflictsWith: "Konflikt mit {title}",
     duplicate: "Gleicher Mod wie {title}",
     notForVersion: "Nicht für {version}",
@@ -1036,7 +1037,7 @@ export const de: Messages = {
       "Diese Instanz hat noch keine Welten. Erstelle eine im Spiel und füge dann das Datenpaket hinzu.",
     curseforgeUnavailable:
       "CurseForge ist in dieser Version nicht verfügbar. Versuche es mit Modrinth.",
-    noCompatibleVersion: "Dieser Mod hat keine Version für diese Instanz.",
+    noCompatibleVersion: "Für diese Instanz gibt es keine kompatible Version des Add-ons.",
     alreadyRunning:
       "Die Instanz ist beschäftigt. Warte, bis der Vorgang abgeschlossen ist, oder schließe das Spiel.",
     invalidServerList:

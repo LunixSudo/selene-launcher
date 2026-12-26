@@ -594,6 +594,7 @@ export const es: Messages = {
     requiresInstall: "Necesita {title} · Instalar",
     installMissing: "Instalar lo que falta ({count})",
     installingMissing: "Instalando…",
+    disabledDependency: "Activa {title}",
     conflictsWith: "Choca con {title}",
     duplicate: "Mismo mod que {title}",
     notForVersion: "No es para {version}",
@@ -1025,7 +1026,7 @@ export const es: Messages = {
     noWorld:
       "Esta instancia aún no tiene mundos. Crea uno en el juego y luego añádele el paquete de datos.",
     curseforgeUnavailable: "CurseForge no está disponible en esta versión. Prueba Modrinth.",
-    noCompatibleVersion: "Este mod no tiene versión para esta instancia.",
+    noCompatibleVersion: "No hay una versión de este complemento compatible con esta instancia.",
     alreadyRunning:
       "La instancia está ocupada. Espera a que termine la operación o cierra el juego.",
     invalidServerList:

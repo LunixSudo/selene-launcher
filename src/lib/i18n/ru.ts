@@ -575,6 +575,7 @@ export const ru = {
     requiresInstall: "Нужен {title} · Установить",
     installMissing: "Установить недостающие ({count})",
     installingMissing: "Устанавливаем…",
+    disabledDependency: "Включите {title}",
     conflictsWith: "Конфликтует с {title}",
     duplicate: "Тот же мод, что {title}",
     notForVersion: "Не для {version}",
@@ -993,7 +994,7 @@ export const ru = {
     noLoader: "В этой сборке нет загрузчика модов.",
     noWorld: "В сборке пока нет миров. Создайте мир в игре, и датапак можно будет добавить в него.",
     curseforgeUnavailable: "В этой версии лаунчера нет доступа к CurseForge. Попробуйте Modrinth.",
-    noCompatibleVersion: "У этого мода нет версии для этой сборки.",
+    noCompatibleVersion: "Нет версии дополнения, совместимой с этой сборкой.",
     alreadyRunning: "Сборка занята. Дождитесь завершения операции или закройте игру.",
     invalidServerList:
       "Не удалось разобрать servers.dat. Проверьте файл в папке сборки и повторите попытку.",

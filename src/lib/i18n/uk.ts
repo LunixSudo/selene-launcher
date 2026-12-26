@@ -578,6 +578,7 @@ export const uk: Messages = {
     requiresInstall: "Потрібен {title} · Встановити",
     installMissing: "Встановити відсутні ({count})",
     installingMissing: "Встановлюємо…",
+    disabledDependency: "Увімкніть {title}",
     conflictsWith: "Конфліктує з {title}",
     duplicate: "Той самий мод, що {title}",
     notForVersion: "Не для {version}",
@@ -997,7 +998,7 @@ export const uk: Messages = {
     noLoader: "У цієї збірки немає завантажувача модів.",
     noWorld: "У цій збірці ще немає світів. Створіть світ у грі, а потім додайте до нього датапак.",
     curseforgeUnavailable: "У цій версії лаунчера немає доступу до CurseForge. Спробуйте Modrinth.",
-    noCompatibleVersion: "У цього мода немає версії для цієї збірки.",
+    noCompatibleVersion: "Для цієї збірки немає сумісної версії доповнення.",
     alreadyRunning: "Збірка зайнята. Дочекайтеся завершення операції або закрийте гру.",
     invalidServerList:
       "Не вдалося прочитати servers.dat. Перевірте файл у папці збірки та повторіть спробу.",

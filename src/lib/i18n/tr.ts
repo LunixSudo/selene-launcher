@@ -586,6 +586,7 @@ export const tr: Messages = {
     requiresInstall: "{title} gerekli · Yükle",
     installMissing: "Eksikleri yükle ({count})",
     installingMissing: "Yükleniyor…",
+    disabledDependency: "{title} öğesini etkinleştirin",
     conflictsWith: "{title} ile çakışıyor",
     duplicate: "{title} ile aynı mod",
     notForVersion: "{version} için değil",
@@ -1016,7 +1017,7 @@ export const tr: Messages = {
     noLoader: "Bu profilde mod yükleyici yok.",
     noWorld: "Bu profilde henüz dünya yok. Oyunda bir dünya oluştur, sonra veri paketini ona ekle.",
     curseforgeUnavailable: "Bu sürümde CurseForge kullanılamıyor. Modrinth’i deneyin.",
-    noCompatibleVersion: "Bu modun bu profil için sürümü yok.",
+    noCompatibleVersion: "Bu eklentinin bu profille uyumlu bir sürümü yok.",
     alreadyRunning: "Profil meşgul. İşlemin bitmesini bekle veya oyunu kapat.",
     invalidServerList:
       "servers.dat okunamadı. Kurulum klasöründeki dosyayı kontrol edip tekrar dene.",

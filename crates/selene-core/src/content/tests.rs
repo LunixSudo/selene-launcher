@@ -384,11 +384,15 @@ async fn mixed_install_validates_all_destinations_before_downloading() {
         (ContentKind::Mod, file("dep.jar")),
         (ContentKind::DataPack, file("data.zip")),
     ];
-    let result =
-        crate::mods::install_batch(&profile.client, &profile.dirs.root, None, &files, |_| {
-            panic!("unexpected download")
-        })
-        .await;
+    let result = crate::mods::install_batch(
+        &profile.client,
+        &profile.dirs.root,
+        None,
+        &files,
+        None,
+        |_| panic!("unexpected download"),
+    )
+    .await;
     assert!(matches!(result, Err(Error::NoWorld)));
     assert!(!profile.dirs.root.exists());
 }
@@ -399,4 +403,74 @@ fn project_keys_match_the_frontend_contract() {
     let project: ProjectRef = serde_json::from_value(value.clone()).unwrap();
     assert_eq!(project.source, Source::Curseforge);
     assert_eq!(serde_json::to_value(project).unwrap(), value);
+}
+
+#[tokio::test]
+async fn a_pack_sees_an_enabled_mod_without_mixing_the_two_file_lists() {
+    let profile = Profile::new();
+    let content = profile.content();
+    let instance = profile
+        .instances
+        .create(
+            "Test",
+            "1.21.4",
+            Some(LoaderVersion {
+                loader: Loader::Fabric,
+                version: "0.16.10".into(),
+            }),
+        )
+        .await
+        .unwrap();
+    let game = profile.instances.game_dir(&instance.id);
+    let mut verified = Vec::new();
+    for (name, project, loader, deps) in [
+        ("mods/performance.jar", "performance", "fabric", json!([])),
+        (
+            "resourcepacks/strings.zip",
+            "translation",
+            "minecraft",
+            json!([{"project_id":"performance","dependency_type":"required"}]),
+        ),
+    ] {
+        let path = game.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let data = format!("fixture-{name}");
+        std::fs::write(&path, &data).unwrap();
+        let sha1 = crate::download::sha1_bytes(data.as_bytes());
+        verified.push(
+            serde_json::from_value(json!({
+                "id": format!("{project}-one"), "project_id":project, "name":project,
+                "version_number":"1","version_type":"release","loaders":[loader],
+                "game_versions":["1.21.4"],"dependencies":deps,
+                "files":[{"url":"https://cdn.modrinth.com/test", "filename":name, "primary":true,
+                    "size":data.len(), "hashes":{"sha1":sha1}}]
+            }))
+            .unwrap(),
+        );
+    }
+    crate::modrinth::remember_installed(verified);
+    for kind in [ContentKind::Mod, ContentKind::ResourcePack] {
+        let items = content
+            .preview_installed_content(&instance.id, kind, None, |_| {})
+            .await
+            .unwrap();
+        assert_eq!(items.len(), 1);
+        assert!(items[0].issues.is_empty());
+        assert_eq!(items[0].fits_version, Some(true));
+    }
+    let already = InstallRequest {
+        instance_id: instance.id.clone(),
+        kind: ContentKind::ResourcePack,
+        world: None,
+        items: vec![ProjectRef {
+            source: Source::Modrinth,
+            id: "performance".into(),
+        }],
+    };
+    let result = content
+        .install_content(&already, None, |_| panic!("unexpected download"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.installed, 0);
 }

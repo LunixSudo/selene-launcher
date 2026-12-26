@@ -29,7 +29,7 @@ const LOG_LINES: usize = 500;
 
 #[derive(Default)]
 pub struct Servers {
-    addon_previews: server::AddonPreviews,
+    pub(crate) addon_previews: server::AddonPreviews,
     operations: Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
     installation: AsyncMutex<()>,
     sessions: Mutex<HashMap<String, Session>>,

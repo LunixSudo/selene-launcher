@@ -124,7 +124,7 @@ async fn incomplete_install_does_not_leave_unrequested_dependencies() {
             (MOD, remote(&base, "dep.jar", b"new")),
             (ContentKind::ResourcePack, pack),
         ];
-        let result = install_batch(&client(), game.path(), None, &files, |_| {}).await;
+        let result = install_batch(&client(), game.path(), None, &files, None, |_| {}).await;
         if same_size {
             assert!(matches!(result, Err(Error::ChecksumMismatch { .. })));
         } else {
@@ -145,7 +145,7 @@ async fn new_installs_reuse_exact_matches_and_preserve_unrelated_files() {
         (MOD, remote(&base, "dep.jar", b"dep")),
     ];
     assert!(
-        install_batch(&client(), game.path(), None, &files, |_| {})
+        install_batch(&client(), game.path(), None, &files, None, |_| {})
             .await
             .is_err()
     );
@@ -155,7 +155,7 @@ async fn new_installs_reuse_exact_matches_and_preserve_unrelated_files() {
         (MOD, remote("unused", "a.jar", b"player")),
         (MOD, remote(&base, "dep.jar", b"dep")),
     ];
-    install_batch(&client(), game.path(), None, &retry, |_| {})
+    install_batch(&client(), game.path(), None, &retry, None, |_| {})
         .await
         .unwrap();
     assert_eq!(fs::read(dir.join("dep.jar")).unwrap(), b"dep");
@@ -173,7 +173,7 @@ async fn mixed_install_places_the_pack_in_the_world_and_the_mod_in_the_instance(
         (MOD, remote(&base, "mod.jar", b"mod")),
         (ContentKind::DataPack, remote(&base, "data.zip", b"pack")),
     ];
-    install_batch(&client(), game.path(), Some(&world), &files, |_| {})
+    install_batch(&client(), game.path(), Some(&world), &files, None, |_| {})
         .await
         .unwrap();
     assert_eq!(
