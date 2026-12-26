@@ -12,6 +12,7 @@ pub async fn preview_install(
     kind: ContentKind,
     world: Option<String>,
     items: Vec<ProjectRef>,
+    queued: bool,
 ) -> CommandResult<InstallPreview> {
     let request = InstallRequest {
         instance_id,
@@ -19,7 +20,12 @@ pub async fn preview_install(
         world,
         items,
     };
-    Ok(launcher.content().preview_install(request).await?)
+    let content = launcher.content();
+    if queued {
+        Ok(content.inspect_install(&request).await?)
+    } else {
+        Ok(content.preview_install(request).await?)
+    }
 }
 
 #[tauri::command]
@@ -30,7 +36,8 @@ pub async fn install_content(
     kind: ContentKind,
     world: Option<String>,
     items: Vec<ProjectRef>,
-) -> CommandResult<InstallResult> {
+    ticket: Option<u32>,
+) -> CommandResult<Option<InstallResult>> {
     let request = InstallRequest {
         instance_id,
         kind,
@@ -41,6 +48,6 @@ pub async fn install_content(
     let task = ContentTask::start(&app, &request.instance_id, Stage::Installing);
     Ok(launcher
         .content()
-        .install_content(&request, |progress| task.report(progress))
+        .install_content(&request, ticket, |progress| task.report(progress))
         .await?)
 }

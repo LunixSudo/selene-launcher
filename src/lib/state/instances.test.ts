@@ -67,6 +67,26 @@ beforeEach(() => {
   subscriptions.clear();
 });
 
+test("the owning catalog can queue during installation but cannot bypass other file locks", async () => {
+  const { filesBusy, library } = await import("./instances.svelte.ts");
+  const task = library.setTask("sky", {
+    stage: "installing",
+    filesDone: 0,
+    filesTotal: 1,
+    percent: 0,
+  });
+  expect(filesBusy("sky")).toBe(true);
+  expect(filesBusy("sky", true)).toBe(false);
+  for (const stage of ["copying", "importing", "updating"] as const) {
+    task.stage = stage;
+    expect(filesBusy("sky", true)).toBe(true);
+  }
+  task.stage = "installing";
+  library.setLaunch("sky", { status: "running", since: 0 });
+  expect(filesBusy("sky", true)).toBe(true);
+  expect(filesBusy("other", true)).toBe(false);
+});
+
 test("local imports survive a pending library read without starting downloads or the game", async () => {
   const { library, loadInstances } = await import("./instances.svelte.ts");
   const source = {

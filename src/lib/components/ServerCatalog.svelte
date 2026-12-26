@@ -6,6 +6,7 @@
   import type { ServerDetails } from "#lib/state/servers-details.svelte.ts";
   import type { ServerForm } from "#lib/state/servers-form.svelte.ts";
   import { overflowTooltip, tooltip } from "#lib/tooltip.ts";
+  import CatalogInstallStatus from "./CatalogInstallStatus.svelte";
   import CatalogResult from "./CatalogResult.svelte";
   import CatalogResults from "./CatalogResults.svelte";
   import CatalogSearchBar from "./CatalogSearchBar.svelte";
@@ -91,18 +92,24 @@
           </div>
         {/each}
       {:else if !vanilla}
-        {const label = $derived(
-          catalog.installing === key ? t("instance.adding") : t("project.install"),
-        )}
-        <button
-          type="button"
-          class="add"
-          aria-label={`${label} · ${hit.title}`}
-          disabled={locked || details.checking}
-          onclick={() => details.installAddon(hit)}
-        >
-          {label}
-        </button>
+        {const status = $derived(details.installs.status(hit))}
+        {#if status}
+          <CatalogInstallStatus
+            {status}
+            title={hit.title}
+            owner={details.installs.dependencyOf(hit)}
+          />
+        {:else}
+          <button
+            type="button"
+            class="add"
+            aria-label={`${t("project.install")} · ${hit.title}`}
+            disabled={!details.canQueueAddon || (busy && !details.installs.active)}
+            onclick={() => details.installAddon(hit)}
+          >
+            {t("project.install")}
+          </button>
+        {/if}
       {/if}
     </CatalogResult>
   {/snippet}

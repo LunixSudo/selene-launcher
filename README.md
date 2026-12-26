@@ -67,6 +67,12 @@ and there is no cracked mode.
 
 - Mods, resource packs, shaders and data packs from Modrinth and CurseForge in one tab, with
   several categories at once and required dependencies added for you.
+- Pick more add-ons while one downloads. Selene checks dependencies as you go, asks once
+  for each shared file and installs add-ons in order. Server catalogs work the same way.
+- Close the window and approved downloads keep running. After a sudden shutdown, reopen
+  Selene to resume the queue. Selene checks installed files and asks before adding
+  new or changed dependencies. A file interrupted in transit may start over.
+  Use Downloads to retry a paused queue or cancel pending items.
 - Updates on the release channel you installed, a warning before turning on something made
   for another version, and a mark on two copies of one mod.
 - On Forge, OptiFine installs from its official site opened inside the launcher.

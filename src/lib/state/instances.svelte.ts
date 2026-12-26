@@ -68,6 +68,7 @@ class InstanceLibrary {
     return groups;
   });
   readonly packErrors = this.imports.byInstance;
+  readonly catalogInstalls = new SvelteSet<string>();
   readonly updatingPacks = new SvelteMap<string, InstanceRef>();
   readonly launches = new SvelteMap<string, LaunchState>();
   readonly tasks = new SvelteMap<string, ContentTask>();
@@ -333,7 +334,9 @@ export async function updatePack(
   }
 }
 
-export function filesBusy(id: string) {
+/** Only the owning catalog may enqueue behind its own active transfer. */
+export function filesBusy(id: string, queueBehindInstall?: boolean) {
+  if (queueBehindInstall === undefined && library.catalogInstalls.has(id)) return true;
   const status = library.launches.get(id)?.status;
   return (
     status === "running" ||
@@ -341,7 +344,8 @@ export function filesBusy(id: string) {
     (status === "preparing" && !preparing.has(id)) ||
     !!pendingPack(id) ||
     library.updatingPacks.has(id) ||
-    library.tasks.has(id)
+    (library.tasks.has(id) &&
+      !(queueBehindInstall && library.tasks.get(id)?.stage === "installing"))
   );
 }
 

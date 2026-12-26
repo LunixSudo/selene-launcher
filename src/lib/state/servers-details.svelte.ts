@@ -1,4 +1,4 @@
-import type { CatalogHit } from "#lib/api.ts";
+import type { CatalogHit, CatalogItem, InstallPreview } from "#lib/api.ts";
 import { serverError } from "#lib/i18n/local-servers.ts";
 import {
   type Addon,
@@ -12,6 +12,7 @@ import {
 } from "#lib/local-servers.ts";
 import { CommandHistory, commandText } from "#lib/server-console.ts";
 import { pendingPaper, savePendingPaper } from "#lib/server-suggestions.ts";
+import { CatalogQueue } from "./catalog-queue.svelte.ts";
 import { projectKey } from "./catalog-search.svelte.ts";
 import { PaperSuggestions } from "./paper-suggestions.svelte.ts";
 import { ServerCatalog } from "./server-catalog.svelte.ts";
@@ -147,7 +148,27 @@ export class ServerDetails {
   readonly catalog = new ServerCatalog();
   private acting = $state(false);
   private actionError = $state("");
-  busy = $derived.by(() => this.acting || (!!this.id && !this.output.phase));
+  readonly installs = new CatalogQueue({
+    writable: () => this.canQueueAddon,
+    eligible: (project) => !this.installed.has(projectKey(project)),
+    reconnect: async () => {
+      this.actionError = "";
+      if (this.id && !this.disposed) await this.loadAddons(this.id, true);
+    },
+    present: async (project, _kind, approved) => {
+      const file = approved.find((item) => projectKey(item) === projectKey(project));
+      return !!file && this.addons.some((addon) => addon.sha1 === file.sha1);
+    },
+    check: (project, _kind, queued) =>
+      local.previewAddon(this.id ?? "", project, queued ? this.addons : null),
+    write: (project, _kind, ticket, plan) => this.installPlanned(project, ticket, plan),
+    failed: (title, error) => {
+      this.actionError = `${title} · ${serverError(error)}`;
+    },
+  });
+  busy = $derived.by(
+    () => this.acting || this.installs.active || (!!this.id && !this.output.phase),
+  );
   error = $derived(this.actionError || this.output.error);
 
   private disposed = false;
@@ -159,6 +180,7 @@ export class ServerDetails {
     private readonly engine?: Engine,
     readonly version?: string,
     build?: string,
+    private readonly waitingForQueue: () => boolean = () => false,
   ) {
     if (id && engine && supportsPlugins(engine) && version && build) {
       this.paperTarget = [engine, version, build];
@@ -187,23 +209,33 @@ export class ServerDetails {
     this.tab = view.tab;
   }
 
-  async load() {
+  private loading?: Promise<void>;
+
+  load(waitForMatches = false) {
+    this.loading ??= this.loadDetails(waitForMatches).finally(() => {
+      this.loading = undefined;
+    });
+    return this.loading;
+  }
+
+  private async loadDetails(waitForMatches: boolean) {
     if (!this.id || this.disposed) return;
     await Promise.all([
-      this.output.connect(this.id),
+      this.output.phase ? this.output.refresh() : this.output.connect(this.id),
       this.loadSupport(),
-      this.engine === "vanilla" ? undefined : this.loadAddons(this.id),
+      this.engine === "vanilla" ? undefined : this.loadAddons(this.id, waitForMatches),
     ]);
   }
 
   dispose() {
     this.disposed = true;
+    this.installs.dispose();
     clearTimeout(this.copyTimer);
     this.paper.clear();
     this.output.dispose();
   }
 
-  private async loadAddons(id: string) {
+  private async loadAddons(id: string, waitForMatches = false) {
     const request = ++this.addonRequest;
     const previous = this.addons;
     this.listError = "";
@@ -222,7 +254,10 @@ export class ServerDetails {
       this.matches = this.matches
         .filter((m) => active.has(m.sha1))
         .map((m) => (m.update ? { ...m, update: null } : m));
-      if (items.length) void this.identify(id, items, request);
+      if (items.length) {
+        const matches = this.identify(id, items, request);
+        if (waitForMatches) await matches;
+      }
     } catch (err) {
       if (!this.disposed && request === this.addonRequest) this.listError = serverError(err);
     } finally {
@@ -391,42 +426,76 @@ export class ServerDetails {
     );
   }
 
+  get canQueueAddon() {
+    return !this.waitingForQueue() && this.canRestoreQueue;
+  }
+
+  get canRestoreQueue(): boolean {
+    return (
+      !!this.id &&
+      !!this.engine &&
+      this.engine !== "vanilla" &&
+      !this.running &&
+      !this.disposed &&
+      !this.listError &&
+      !this.acting &&
+      !!this.output.phase &&
+      (this.installs.active || !this.checking)
+    );
+  }
+
   installAddon(hit?: CatalogHit) {
-    if (this.engine === "vanilla") return;
+    if (this.engine === "vanilla" || this.running || this.disposed || !this.id) return;
+    if (hit) {
+      if (
+        !this.canQueueAddon ||
+        !hit.id ||
+        !this.catalog.hits.includes(hit) ||
+        this.installed.has(projectKey(hit))
+      )
+        return;
+      if (!this.installs.active) this.actionError = "";
+      return this.installs.requestInstall(hit, "mod");
+    }
     const input = this.project;
-    const project = hit?.id ?? input.trim();
-    if (this.running || !project || this.busy || this.disposed || !this.id) return;
-    const key = hit && projectKey(hit);
-    if (
-      hit &&
-      (!this.catalog.hits.includes(hit) ||
-        this.installed.has(projectKey(hit)) ||
-        this.listError ||
-        this.checking)
-    )
-      return;
-    this.catalog.installing = key;
+    const project = input.trim();
+    if (!project || this.busy) return;
     return this.act(async (id) => {
-      const sha1 = await local.install(id, project, hit?.source);
+      await local.install(id, project, undefined);
       if (this.disposed) return;
-      if (hit) {
-        this.matches = [
-          ...this.matches,
-          {
-            sha1,
-            source: hit.source,
-            project,
-            title: hit.title,
-            iconUrl: hit.iconUrl,
-            version: "",
-            update: null,
-          },
-        ];
-      } else if (this.project === input) this.project = "";
+      if (this.project === input) this.project = "";
       await this.loadAddons(id);
-    }).finally(() => {
-      this.catalog.installing = undefined;
     });
+  }
+
+  private async installPlanned(project: CatalogItem, ticket: number, plan: InstallPreview) {
+    const id = this.id;
+    if (!id) return false;
+    let expired = false;
+    try {
+      const sha1 = await local.install(id, project.id, project.source, ticket);
+      if (sha1 === null) {
+        expired = true;
+        return false;
+      }
+      if (this.disposed) return true;
+      // Keep the approved dependencies identifiable even if a provider is offline on refresh.
+      this.matches = [
+        ...this.matches,
+        ...plan.mods.map((file) => ({
+          sha1: file.requested ? sha1 : file.sha1,
+          source: file.project.source,
+          project: file.project.id,
+          title: file.title,
+          iconUrl: null,
+          version: "",
+          update: null,
+        })),
+      ];
+      return true;
+    } finally {
+      if (!this.disposed && !expired) await this.loadAddons(id, true);
+    }
   }
 
   toggleAddon(item: Addon) {

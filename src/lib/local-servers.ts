@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { CatalogPage, LogSnapshot, Source } from "#lib/api.ts";
+import type { CatalogItem, CatalogPage, InstallPreview, LogSnapshot, Source } from "#lib/api.ts";
 
 export type Engine = keyof typeof engines;
 export type SuggestionBuild = readonly [Engine, string, string];
@@ -183,8 +183,10 @@ export const local = {
     page: number,
     preview?: "paper" | "fabric",
   ) => invoke<CatalogPage>("search_server_addons", { id, source, query, page, preview }),
-  install: (id: string, project: string, source: Source = "modrinth") =>
-    invoke<string>("install_server_addon", { id, project, source }),
+  previewAddon: (id: string, project: CatalogItem, queuedFiles: Addon[] | null) =>
+    invoke<InstallPreview>("preview_server_addon", { id, project, queuedFiles }),
+  install: (id: string, project: string, source: Source = "modrinth", ticket?: number) =>
+    invoke<string | null>("install_server_addon", { id, project, source, ticket }),
   enable: (id: string, file: Addon, enabled: boolean) =>
     invoke<void>("enable_server_addon", { id, file, enabled }),
 };

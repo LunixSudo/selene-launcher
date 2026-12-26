@@ -18,7 +18,9 @@ pub use registry::{get, list};
 mod resources;
 pub use resources::{CommandResources, command_resources};
 pub mod workspace;
-pub use addons::{Addon, addons, install_addon, install_curseforge_addon, set_addon_enabled};
+pub use addons::{
+    Addon, AddonPreviews, addons, install_addon, install_curseforge_addon, set_addon_enabled,
+};
 pub use install::{create, versions};
 
 use std::path::{Path, PathBuf};

@@ -368,17 +368,24 @@ export const es: Messages = {
     decline: "Rechazar y salir",
   },
   catalog: {
+    saveFailed: "No se pudo guardar la cola de descargas. Comprueba el espacio libre.",
+    restoreFailed: "No se pudo restaurar la cola de descargas.",
+    paused: "En pausa",
+    cancelPending: "Cancelar descargas pendientes",
+    missingWorld:
+      "No se encontró el mundo de los paquetes de datos. Las demás descargas continuarán.",
+    queued: "En cola",
+    requiredFor: "Para {name}",
     search: "Buscar en el catálogo",
     remove: "Quitar",
     removeTitle: "¿Quitar {name}?",
     removeMessage: "El archivo «{file}» se moverá a la papelera.",
   },
   install: {
-    title: "Instalar mods",
+    title: "Instalar complementos",
     requested: "Elegidos ({count})",
     dependencies: "Dependencias ({count})",
-    dependenciesHint:
-      "Los mods elegidos las necesitan para funcionar, así que también se instalan.",
+    dependenciesHint: "Los complementos elegidos necesitan estos archivos para funcionar.",
     hideFiles: "Quitar de la lista",
     manual: "Descargar a mano",
     confirm: "Instalar ({count})",

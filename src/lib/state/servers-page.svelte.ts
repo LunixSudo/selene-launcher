@@ -1,6 +1,7 @@
 import { serverError } from "#lib/i18n/local-servers.ts";
 import { type Engine, type LocalServer, local } from "#lib/local-servers.ts";
 import { goto } from "$app/navigation";
+import { catalogs } from "./catalog-sessions.svelte.ts";
 import { clearServerEditorState } from "./server-editor.svelte.ts";
 import { reloadServers, removeServer } from "./server-library.svelte.ts";
 import { ServerDetails } from "./servers-details.svelte.ts";
@@ -38,9 +39,16 @@ export class ServersPage {
       this.removing = false;
     }
     // Reopening the same server must not reuse responses from its previous view.
-    this.details.dispose();
-    this.details = new ServerDetails(id, engine, version, build);
+    catalogs.release(this.details);
+    this.details =
+      id && engine && version && build !== undefined
+        ? catalogs.server({ id, engine, version, build })
+        : new ServerDetails(id, engine, version, build);
     if (sameServer) this.details.tab = tab;
+    if (this.details.installs.active) {
+      this.details.output.show(this.details.tab === "console");
+      return Promise.resolve();
+    }
     return this.details.load();
   }
 
@@ -48,7 +56,7 @@ export class ServersPage {
     this.disposed = true;
     this.libraryRequest++;
     this.removalRequest++;
-    this.details.dispose();
+    catalogs.release(this.details);
     this.form.dispose();
   }
 

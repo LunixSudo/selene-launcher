@@ -148,11 +148,18 @@ pub async fn inspect_addons(
         modrinth_matches(client, server, files),
         curseforge_matches(api, server, files)
     );
-    for (source, result) in [(Source::Modrinth, mr), (Source::Curseforge, cf)] {
-        match result {
-            Ok(found) => report.matches.extend(found),
-            Err(_) => report.failed.push(source),
+    match mr {
+        Ok((found, complete)) => {
+            report.matches.extend(found);
+            if !complete {
+                report.failed.push(Source::Modrinth);
+            }
         }
+        Err(_) => report.failed.push(Source::Modrinth),
+    }
+    match cf {
+        Ok(found) => report.matches.extend(found),
+        Err(_) => report.failed.push(Source::Curseforge),
     }
     Ok(report)
 }
@@ -167,24 +174,34 @@ pub(super) fn newer_modrinth(current: &Version, next: &Version) -> bool {
             .is_some_and(|(a, b)| b > a)
 }
 
-async fn modrinth_matches(client: &Client, server: &Server, files: &[Addon]) -> Result<Vec<Match>> {
+async fn modrinth_matches(
+    client: &Client,
+    server: &Server,
+    files: &[Addon],
+) -> Result<(Vec<Match>, bool)> {
     let target = server.addon_target()?;
     let hashes: Vec<_> = files.iter().map(|f| f.sha1.clone()).collect();
     let known = modrinth::versions_by_hash(client, &hashes).await?;
     if known.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), true));
     }
     let ids: Vec<_> = known.values().map(|v| v.project_id.clone()).collect();
-    let (projects, updates) = tokio::try_join!(
+    // Failure to fetch artwork or updates must not turn a verified match
+    // back into an install button, especially after an interrupted install.
+    let (projects, updates) = tokio::join!(
         modrinth::projects(client, &ids),
         modrinth::updates_by_hash(client, &known, target)
-    )?;
-    let projects: HashMap<_, _> = projects.into_iter().map(|p| (p.id.clone(), p)).collect();
+    );
+    let complete = projects.is_ok() && updates.is_ok();
+    let projects: HashMap<_, _> = projects
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| (p.id.clone(), p))
+        .collect();
+    let updates = updates.unwrap_or_default();
     let mut found = Vec::new();
     for (hash, current) in known {
-        let Some(project) = projects.get(&current.project_id) else {
-            continue;
-        };
+        let project = projects.get(&current.project_id);
         let update = updates
             .get(&hash)
             .filter(|v| {
@@ -197,14 +214,14 @@ async fn modrinth_matches(client: &Client, server: &Server, files: &[Addon]) -> 
         found.push(Match {
             sha1: hash,
             source: Source::Modrinth,
+            title: project.map_or_else(|| current.project_id.clone(), |p| p.title.clone()),
             project: current.project_id,
-            title: project.title.clone(),
-            icon_url: project.icon_url.clone(),
+            icon_url: project.and_then(|p| p.icon_url.clone()),
             version: current.version_number,
             update,
         });
     }
-    Ok(found)
+    Ok((found, complete))
 }
 
 pub(super) fn newer_curseforge(current: &File, next: &File) -> bool {

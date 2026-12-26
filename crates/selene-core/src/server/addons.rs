@@ -1,3 +1,6 @@
+mod catalog;
+use catalog::AddonFile;
+pub use catalog::AddonPreviews;
 mod commands;
 pub(super) use commands::plugin_matches;
 mod curseforge;
@@ -29,12 +32,16 @@ pub struct Addon {
     pub fingerprint: Option<u32>,
 }
 
-async fn directory(server: &Server, dir: &Path) -> Result<PathBuf> {
-    let path = dir.join(match server.engine {
+fn addon_path(server: &Server, dir: &Path) -> Result<PathBuf> {
+    Ok(dir.join(match server.engine {
         Engine::Fabric | Engine::Quilt | Engine::Forge | Engine::NeoForge => "mods",
         Engine::Paper | Engine::Purpur => "plugins",
         Engine::Vanilla => return Err(invalid("noAddons")),
-    });
+    }))
+}
+
+async fn directory(server: &Server, dir: &Path) -> Result<PathBuf> {
+    let path = addon_path(server, dir)?;
     match fs::symlink_metadata(&path).await {
         Ok(m) if m.is_dir() && !crate::fs::is_link(&m) => Ok(path),
         Ok(_) => Err(invalid("invalidAddonDirectory")),
@@ -59,9 +66,13 @@ pub async fn addons(server: &Server, dir: &Path) -> Result<Vec<Addon>> {
         return Ok(Vec::new());
     }
     let path = directory(server, dir).await?;
-    let mut files = fs::read_dir(&path).await.map_err(|e| Error::io(&path, e))?;
+    read_addons(&path).await
+}
+
+async fn read_addons(path: &Path) -> Result<Vec<Addon>> {
+    let mut files = fs::read_dir(path).await.map_err(|e| Error::io(path, e))?;
     let mut found = Vec::new();
-    while let Some(entry) = files.next_entry().await.map_err(|e| Error::io(&path, e))? {
+    while let Some(entry) = files.next_entry().await.map_err(|e| Error::io(path, e))? {
         if !entry
             .file_type()
             .await
@@ -78,7 +89,7 @@ pub async fn addons(server: &Server, dir: &Path) -> Result<Vec<Addon>> {
             found.push(Addon::inspect(&entry.path(), jar.to_owned(), disabled.is_none()).await?);
         }
     }
-    found.sort_by(|a, b| a.name.cmp(&b.name));
+    found.sort_by(|a, b| a.name.cmp(&b.name).then(a.enabled.cmp(&b.enabled)));
     Ok(found)
 }
 
@@ -113,6 +124,8 @@ pub async fn set_addon_enabled(
 #[derive(Deserialize)]
 struct Project {
     id: String,
+    #[serde(default)]
+    title: String,
     server_side: String,
 }
 
@@ -149,7 +162,7 @@ async fn resolve(
     server: &Server,
     key: &str,
     existing: &HashMap<String, Version>,
-) -> Result<Vec<Version>> {
+) -> Result<Vec<(String, Version)>> {
     let target = server.addon_target()?;
     let mut queue = VecDeque::from([(key.to_owned(), None::<String>)]);
     let mut chosen = HashMap::new();
@@ -199,9 +212,9 @@ async fn resolve(
             }
         }
         chosen.insert(project.id, version.id.clone());
-        plan.push(version);
+        plan.push((project.title, version));
     }
-    for v in plan.iter().chain(existing.values()) {
+    for v in plan.iter().map(|(_, v)| v).chain(existing.values()) {
         if v.dependencies.iter().any(|d| {
             d.dependency_type == DependencyType::Incompatible
                 && d.project_id.as_ref().is_some_and(|id| {
@@ -255,6 +268,18 @@ async fn install_modrinth(
 ) -> Result<String> {
     let path = directory(server, dir).await?;
     let installed = addons(server, dir).await?;
+    let plan = plan_modrinth(client, server, &installed, key, update).await?;
+    let files = plan.into_iter().map(|item| item.file).collect();
+    install_files(client, server, &path, files, update.map(|u| &u.file)).await
+}
+
+async fn plan_modrinth(
+    client: &Client,
+    server: &Server,
+    installed: &[Addon],
+    key: &str,
+    update: Option<&Update>,
+) -> Result<Vec<AddonFile>> {
     let hashes = installed.iter().map(|f| f.sha1.clone()).collect::<Vec<_>>();
     let known = modrinth::versions_by_hash(client, &hashes).await?;
     let mut existing = HashMap::new();
@@ -266,7 +291,7 @@ async fn install_modrinth(
         };
         if !file.enabled {
             disabled.insert(&version.project_id);
-        } else if update.is_some_and(|u| u.file == file && version.project_id == key) {
+        } else if update.is_some_and(|u| &u.file == file && version.project_id == key) {
             old = Some(version);
         } else {
             existing.insert(version.project_id.clone(), version.clone());
@@ -277,7 +302,7 @@ async fn install_modrinth(
     }
     let versions = resolve(client, server, key, &existing).await?;
     if let (Some(u), Some(current)) = (update, old) {
-        let next = versions.first().ok_or_else(|| invalid("staleAddon"))?;
+        let (_, next) = versions.first().ok_or_else(|| invalid("staleAddon"))?;
         if next.id != u.release || !inventory::newer_modrinth(current, next) {
             return Err(invalid("staleAddon"));
         }
@@ -292,17 +317,20 @@ async fn install_modrinth(
         }
     }
     let mut files = Vec::new();
-    for version in versions {
+    for (title, version) in versions {
         if disabled.contains(&version.project_id) {
             return Err(invalid("addonDisabled"));
         }
-        files.push(
-            version
-                .remote_file()
-                .ok_or_else(|| invalid("invalidAddon"))?,
-        );
+        let file = version
+            .remote_file()
+            .ok_or_else(|| invalid("invalidAddon"))?;
+        files.push(AddonFile {
+            id: version.project_id,
+            title,
+            file,
+        });
     }
-    install_files(client, server, &path, files, update.map(|u| &u.file)).await
+    Ok(files)
 }
 
 fn valid_download(file: &RemoteFile) -> bool {
@@ -418,7 +446,7 @@ async fn install_files(
     // Validate the entire plan before the first file becomes visible to the server.
     let engine = server.engine;
     let version = server.version.clone();
-    let staged = tokio::task::spawn_blocking(move || {
+    let mut staged = tokio::task::spawn_blocking(move || {
         for file in &staged {
             validate_jar(file, engine, &version)?;
         }
@@ -426,6 +454,10 @@ async fn install_files(
     })
     .await
     .map_err(|_| invalid("invalidAddon"))??;
+    if replacing.is_none() {
+        // A restored queue can skip an installed parent only if it went in last.
+        staged.rotate_left(1);
+    }
     publish(path, &staged, replacing).await?;
     Ok(primary)
 }
@@ -470,7 +502,7 @@ mod tests {
     use crate::http;
     use std::io::Write;
 
-    fn server(engine: Engine) -> Server {
+    pub(super) fn server(engine: Engine) -> Server {
         Server {
             id: "catalog".into(),
             name: "Catalog".into(),
@@ -590,7 +622,43 @@ mod tests {
                     }
                 }
             };
-            let primary = install().await.unwrap();
+            let previews = AddonPreviews::default();
+            let item = crate::content::ProjectRef {
+                source,
+                id: project.to_owned(),
+            };
+            let plan = previews
+                .preview(&client, api, &server, temp.path(), item.clone(), None)
+                .await
+                .unwrap();
+            let advisory = previews
+                .preview(
+                    &client,
+                    api,
+                    &server,
+                    temp.path(),
+                    item.clone(),
+                    Some(vec![]),
+                )
+                .await
+                .unwrap();
+            assert!(advisory.ticket.is_none());
+            assert_eq!(advisory.mods[0].project, item);
+            assert!(!addon_path(&server, temp.path()).unwrap().exists());
+            let ticket = plan.ticket.unwrap();
+            let primary = previews
+                .install(&client, &server, temp.path(), &item, ticket)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(plan.mods[0].sha1, primary);
+            assert_eq!(
+                previews
+                    .install(&client, &server, temp.path(), &item, ticket)
+                    .await
+                    .unwrap(),
+                None
+            );
             let files = addons(&server, temp.path()).await.unwrap();
             assert!(files.iter().any(|file| file.sha1 == primary));
             let report =

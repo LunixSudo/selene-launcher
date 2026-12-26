@@ -3,11 +3,13 @@ use std::path::Path;
 
 use reqwest::Client;
 
-use super::{Engine, Server, addons, directory, install_files, invalid, jar_name};
+use super::{
+    Addon, AddonFile, Engine, Server, addons, directory, install_files, invalid, jar_name,
+};
 use crate::Result;
 use crate::curseforge::{self, CurseForge, File};
 use crate::loader::Loader;
-use crate::mods::{ContentKind, RemoteFile};
+use crate::mods::ContentKind;
 
 const REQUIRED: u32 = 3;
 const INCOMPATIBLE: u32 = 5;
@@ -50,11 +52,9 @@ struct Installed {
 
 async fn installed(
     api: &CurseForge,
-    server: &Server,
-    dir: &Path,
+    files: &[Addon],
     update: Option<&super::Update>,
 ) -> Result<Installed> {
-    let files = addons(server, dir).await?;
     let fingerprints = files
         .iter()
         .filter_map(|f| f.fingerprint)
@@ -77,7 +77,7 @@ async fn installed(
         };
         if !addon.enabled {
             found.disabled.insert(info.mod_id);
-        } else if update.is_some_and(|u| u.file == addon && u.project == info.mod_id.to_string()) {
+        } else if update.is_some_and(|u| &u.file == addon && u.project == info.mod_id.to_string()) {
             found.replacing = Some(file.clone());
         } else {
             found.enabled.insert(info.mod_id);
@@ -103,7 +103,7 @@ async fn resolve(
     project: u32,
     mut known: Installed,
     update: Option<&super::Update>,
-) -> Result<Vec<RemoteFile>> {
+) -> Result<Vec<AddonFile>> {
     let (class, loader) = server.curseforge_target()?;
     if known.enabled.contains(&project) {
         return Err(invalid("alreadyInstalled"));
@@ -155,7 +155,11 @@ async fn resolve(
         if file.download_url.is_none() {
             return Err(invalid("manualDownload"));
         }
-        plan.push(file.remote_file().ok_or_else(|| invalid("invalidAddon"))?);
+        plan.push(AddonFile {
+            id: id.to_string(),
+            title: info.name,
+            file: file.remote_file().ok_or_else(|| invalid("invalidAddon"))?,
+        });
     }
     Ok(plan)
 }
@@ -178,14 +182,26 @@ pub(super) async fn install(
     key: &str,
     update: Option<&super::Update>,
 ) -> Result<String> {
+    let path = directory(server, dir).await?;
+    let files = addons(server, dir).await?;
+    let selected = plan(api, server, &files, key, update).await?;
+    let downloads = selected.into_iter().map(|item| item.file).collect();
+    install_files(client, server, &path, downloads, update.map(|u| &u.file)).await
+}
+
+pub(super) async fn plan(
+    api: Option<&CurseForge>,
+    server: &Server,
+    files: &[Addon],
+    key: &str,
+    update: Option<&super::Update>,
+) -> Result<Vec<AddonFile>> {
     let api = api.ok_or_else(|| invalid("curseforgeUnavailable"))?;
     let project = key
         .parse::<u32>()
         .ok()
         .filter(|id| *id != 0)
         .ok_or_else(|| invalid("invalidAddon"))?;
-    let path = directory(server, dir).await?;
-    let known = installed(api, server, dir, update).await?;
-    let files = resolve(api, server, project, known, update).await?;
-    install_files(client, server, &path, files, update.map(|u| &u.file)).await
+    let known = installed(api, files, update).await?;
+    resolve(api, server, project, known, update).await
 }

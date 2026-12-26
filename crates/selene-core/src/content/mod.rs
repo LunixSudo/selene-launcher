@@ -7,13 +7,14 @@ mod labels;
 mod modpacks;
 pub mod optifine;
 mod packs;
+mod preview;
+pub(crate) use preview::PreviewSlot;
 #[cfg(test)]
 mod tests;
 mod version_change;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use crate::curseforge::{self, CurseForge};
 use crate::game::GameDirs;
@@ -43,7 +44,7 @@ pub struct Content<'a> {
 #[derive(Default)]
 pub struct ContentCache {
     labels: labels::Labels,
-    preview: Mutex<Option<install::Previewed>>,
+    preview: PreviewSlot<install::Previewed>,
     optifine_page: tokio::sync::Mutex<Option<optifine::Builds>>,
 }
 
@@ -123,6 +124,8 @@ pub struct ManualDownload {
     pub(crate) title: String,
     pub(crate) url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    project: Option<ProjectRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     folder: Option<String>,
 }
 
@@ -155,7 +158,15 @@ impl ManualDownload {
                 format!("https://www.curseforge.com/projects/{project_id}")
             }
         };
-        Self { title, url, folder }
+        Self {
+            title,
+            url,
+            folder,
+            project: Some(ProjectRef {
+                source: Source::Curseforge,
+                id: project_id.to_string(),
+            }),
+        }
     }
 
     pub(crate) fn unlinked(path: &str) -> Self {
@@ -178,6 +189,7 @@ impl ManualDownload {
             title: name.to_owned(),
             url,
             folder: folder.map(str::to_owned),
+            project: None,
         }
     }
 }
@@ -194,16 +206,21 @@ pub struct ContentUpdate {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlannedFile {
-    title: String,
+    pub(crate) project: ProjectRef,
+    pub(crate) kind: ContentKind,
+    pub(crate) sha1: String,
+    pub(crate) title: String,
     /// `false` for dependencies that come along with the picked projects.
-    requested: bool,
+    pub(crate) requested: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallPreview {
-    mods: Vec<PlannedFile>,
-    manual: Vec<ManualDownload>,
+    /// Only a plan prepared for the next write has a single-use ticket.
+    pub(crate) ticket: Option<u32>,
+    pub(crate) mods: Vec<PlannedFile>,
+    pub(crate) manual: Vec<ManualDownload>,
 }
 
 #[derive(Debug, Clone, Serialize)]

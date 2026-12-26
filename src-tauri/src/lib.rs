@@ -1,5 +1,6 @@
 mod account;
 mod backdrop;
+mod catalog_queue;
 mod commands;
 mod config;
 mod diagnostics;
@@ -122,6 +123,7 @@ pub fn run() {
             local_servers::update_server_addon,
             local_servers::remove_server_addon,
             local_servers::search_server_addons,
+            local_servers::preview_server_addon,
             local_servers::install_server_addon,
             local_servers::enable_server_addon,
             commands::accounts,
@@ -185,6 +187,9 @@ pub fn run() {
             commands::content::installed::installed_projects,
             commands::content::installed::installed_content,
             commands::content::installed::refresh_installed_labels,
+            catalog_queue::load_catalog_queue,
+            catalog_queue::save_catalog_queue,
+            catalog_queue::background_catalog,
             commands::content::install::preview_install,
             commands::content::install::install_content,
             commands::content::installed::set_content_enabled,
@@ -291,6 +296,7 @@ fn show_if_still_hidden(app: &AppHandle) {
         std::thread::sleep(WAIT);
         if let Some(window) = app.get_webview_window(MAIN_WINDOW)
             && !window.is_visible().unwrap_or(true)
+            && !catalog_queue::in_background()
         {
             let _ = window.show();
         }
@@ -365,7 +371,9 @@ pub(crate) fn show_main_window(app: &AppHandle) {
     // the lock both would see it missing and each would open one.
     static OPENING: Mutex<()> = Mutex::new(());
     let _opening = OPENING.lock().unwrap_or_else(PoisonError::into_inner);
+    catalog_queue::foreground();
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
         return;

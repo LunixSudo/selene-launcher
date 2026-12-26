@@ -9,7 +9,6 @@ export class ServerCatalog extends CatalogPages {
   preview = $state<"paper" | "fabric">("paper");
   source = $state<Source>("modrinth");
   query = $state("");
-  installing = $state<string>();
 
   constructor() {
     super(serverError);

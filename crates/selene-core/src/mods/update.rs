@@ -63,6 +63,7 @@ fn check_target(root: &Path, file: &Path) -> Result<()> {
 
 fn prepare_new(root: &Path, files: Vec<Download>) -> Result<(Changes, Vec<Download>)> {
     let mut required = BTreeMap::new();
+    let mut order = Vec::with_capacity(files.len());
     let mut buffer = Vec::new();
     for file in files {
         check_target(root, &file.path)?;
@@ -74,6 +75,11 @@ fn prepare_new(root: &Path, files: Vec<Download>) -> Result<(Changes, Vec<Downlo
             }
             continue;
         }
+        // The map checks for collisions. Do not let alphabetical file names
+        // decide the commit order of dependencies and requested projects.
+        if !required.contains_key(&file.path) {
+            order.push(file.path.clone());
+        }
         file.insert_unique(&mut required)?;
     }
 
@@ -81,7 +87,8 @@ fn prepare_new(root: &Path, files: Vec<Download>) -> Result<(Changes, Vec<Downlo
     let stage = staging(root)?;
     let mut moves = Vec::with_capacity(required.len());
     let mut downloads = Vec::with_capacity(required.len());
-    for (index, (destination, mut item)) in required.into_iter().enumerate() {
+    for (index, destination) in order.into_iter().enumerate() {
+        let mut item = required.remove(&destination).ok_or(Error::ContentChanged)?;
         item.path = stage.path().join(index.to_string());
         moves.push((item.path.clone(), destination));
         downloads.push(item);
@@ -294,4 +301,32 @@ pub async fn remove(
         Ok(())
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn staging_deduplicates_without_publishing_a_parent_before_its_dependencies() {
+        let root = tempfile::tempdir().unwrap();
+        let file = |name| Download {
+            path: root.path().join(name),
+            sha1: "a".repeat(40),
+            url: "https://example.com/mod".into(),
+            size: 12,
+        };
+        let (changes, downloads) = prepare_new(
+            root.path(),
+            vec![
+                file("z-library.jar"),
+                file("z-library.jar"),
+                file("a-parent.jar"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(downloads.len(), 2);
+        assert!(changes.moves[0].1.ends_with("z-library.jar"));
+        assert!(changes.moves[1].1.ends_with("a-parent.jar"));
+    }
 }

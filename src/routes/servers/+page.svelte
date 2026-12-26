@@ -7,6 +7,7 @@
   import DetailHeader from "#lib/components/DetailHeader.svelte";
   import DetailTabs from "#lib/components/DetailTabs.svelte";
   import Dialog from "#lib/components/Dialog.svelte";
+  import InstallPreviewDialog from "#lib/components/InstallPreviewDialog.svelte";
   import LaunchControl from "#lib/components/LaunchControl.svelte";
   import NameField from "#lib/components/NameField.svelte";
   import Select from "#lib/components/Select.svelte";
@@ -356,6 +357,9 @@
         >
           <ServerCatalog server={selected} {details} {form} {busy} />
         </div>
+        {#if !details.installs.hosted}
+          <InstallPreviewDialog queue={details.installs} />
+        {/if}
       {/if}
     {/key}
   {:else if servers.length}

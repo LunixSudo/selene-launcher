@@ -370,17 +370,24 @@ export const de: Messages = {
     decline: "Ablehnen und beenden",
   },
   catalog: {
+    saveFailed:
+      "Die Warteschlange konnte nicht gespeichert werden. Prüfe den freien Speicherplatz.",
+    restoreFailed: "Die Warteschlange konnte nicht wiederhergestellt werden.",
+    paused: "Pausiert",
+    cancelPending: "Ausstehende Downloads abbrechen",
+    missingWorld: "Die Welt für die Datenpakete fehlt. Die anderen Downloads werden fortgesetzt.",
+    queued: "Wartet",
+    requiredFor: "Für {name}",
     search: "Katalog durchsuchen",
     remove: "Entfernen",
     removeTitle: "{name} entfernen?",
     removeMessage: "Die Datei „{file}“ wird in den Papierkorb verschoben.",
   },
   install: {
-    title: "Mods installieren",
+    title: "Erweiterungen installieren",
     requested: "Deine Auswahl ({count})",
     dependencies: "Abhängigkeiten ({count})",
-    dependenciesHint:
-      "Die gewählten Mods brauchen diese zum Laufen, deshalb werden sie mitinstalliert.",
+    dependenciesHint: "Diese Dateien werden für deine Auswahl benötigt.",
     hideFiles: "Aus Liste entfernen",
     manual: "Manuell herunterladen",
     confirm: "Installieren ({count})",

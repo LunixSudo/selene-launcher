@@ -333,6 +333,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Instance and server catalogs stay usable during installs. Dependency checks start when
+  you select an add-on. Shared files only need one confirmation per queue, and queued
+  add-ons and dependencies no longer offer a second install button.
+- Approved catalog downloads continue after the window closes. Selene restores
+  interrupted queues on startup, checks the destination and installed files, and
+  asks again if a dependency changed. Pending downloads can be cancelled in Downloads.
+- The Downloads and account menus now animate correctly when no offset is specified.
 - A blocked Quilt record or Purpur latest-build lookup can use the publisher's
   other metadata for the selected Minecraft version.
 - OptiFine can show a build from a complete section even if the rest of the

@@ -10,8 +10,10 @@ export function mountPopup(node: HTMLElement) {
 
 // A single reversible transition keeps focus and click handling on the active panel.
 // Independent translate preserves the alignment of centred and upward-opening menus.
-export function popup(_node: Element, offset = -5): TransitionConfig {
+export function popup(_node: Element, params?: number | Record<string, never>): TransitionConfig {
   if (!motionEnabled()) return { duration: 0 };
+  // Svelte passes an empty object when transition:popup has no parameters.
+  const offset = typeof params === "number" ? params : -5;
   return {
     duration: 180,
     easing: cubicOut,
