@@ -446,7 +446,7 @@ async fn install_files(
     // Validate the entire plan before the first file becomes visible to the server.
     let engine = server.engine;
     let version = server.version.clone();
-    let staged = tokio::task::spawn_blocking(move || {
+    let mut staged = tokio::task::spawn_blocking(move || {
         for file in &staged {
             validate_jar(file, engine, &version)?;
         }
@@ -454,6 +454,10 @@ async fn install_files(
     })
     .await
     .map_err(|_| invalid("invalidAddon"))??;
+    if replacing.is_none() {
+        // A restored queue can skip an installed parent only if it went in last.
+        staged.rotate_left(1);
+    }
     publish(path, &staged, replacing).await?;
     Ok(primary)
 }

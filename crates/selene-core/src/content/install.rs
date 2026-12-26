@@ -62,7 +62,7 @@ impl Content<'_> {
             loader: instance.loader,
             plan,
         };
-        preview.ticket = Some(self.cache.preview.store(entry));
+        preview.ticket = Some(self.cache.preview.store(&instance.id, entry));
         Ok(preview)
     }
 
@@ -180,7 +180,18 @@ impl Content<'_> {
             plan.preview.manual = manual_downloads(curseforge, &resolved.manual).await;
         }
 
-        // Requested projects first, then the dependencies they pull in.
+        // Publish dependencies before their parent. After an interrupted commit,
+        // seeing the requested project on disk means its dependencies are there too.
+        let requested: std::collections::HashSet<_> = plan
+            .preview
+            .mods
+            .iter()
+            .filter(|file| file.requested)
+            .map(|file| file.sha1.as_str())
+            .collect();
+        plan.files
+            .sort_by_key(|(_, file)| requested.contains(file.sha1.as_str()));
+        // The confirmation dialog still shows the requested projects first.
         plan.preview.mods.sort_by_key(|planned| !planned.requested);
         Ok(plan)
     }

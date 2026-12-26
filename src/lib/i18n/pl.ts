@@ -364,6 +364,11 @@ export const pl: Messages = {
     decline: "Nie akceptuję i wychodzę",
   },
   catalog: {
+    saveFailed: "Nie udało się zapisać kolejki pobierania. Sprawdź wolne miejsce na dysku.",
+    restoreFailed: "Nie udało się przywrócić kolejki pobierania.",
+    paused: "Wstrzymano",
+    cancelPending: "Anuluj oczekujące pobierania",
+    missingWorld: "Nie znaleziono świata dla paczek danych. Pozostałe pliki będą pobierane dalej.",
     queued: "W kolejce",
     requiredFor: "Dla {name}",
     search: "Szukaj w katalogu",

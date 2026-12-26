@@ -344,6 +344,11 @@ export const zhCN: Messages = {
     decline: "拒绝并退出",
   },
   catalog: {
+    saveFailed: "无法保存下载队列。请检查可用磁盘空间。",
+    restoreFailed: "无法恢复下载队列。",
+    paused: "已暂停",
+    cancelPending: "取消等待中的下载",
+    missingWorld: "未找到数据包的目标世界。其他下载将继续。",
     queued: "排队中",
     requiredFor: "{name} 所需",
     search: "在资源库中搜索",

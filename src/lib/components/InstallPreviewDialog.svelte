@@ -4,7 +4,7 @@
   import type { CatalogQueue } from "#lib/state/catalog-queue.svelte.ts";
   import Dialog from "./Dialog.svelte";
 
-  let { queue }: { queue: CatalogQueue } = $props();
+  let { queue, name }: { queue: CatalogQueue; name?: string } = $props();
 </script>
 
 {#each queue.preview ? [queue.preview] : [] as preview (preview)}
@@ -17,7 +17,7 @@
         if (!open) void queue.cancelInstall(preview);
       }
     }
-    title={t("install.title")}
+    title={name ? `${t("install.title")} · ${name}` : t("install.title")}
     onsubmit={() => void queue.install(preview)}
   >
     {#if requested.length > 0}

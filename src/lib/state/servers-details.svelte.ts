@@ -151,6 +151,14 @@ export class ServerDetails {
   readonly installs = new CatalogQueue({
     writable: () => this.canQueueAddon,
     eligible: (project) => !this.installed.has(projectKey(project)),
+    reconnect: async () => {
+      this.actionError = "";
+      if (this.id && !this.disposed) await this.loadAddons(this.id, true);
+    },
+    present: async (project, _kind, approved) => {
+      const file = approved.find((item) => projectKey(item) === projectKey(project));
+      return !!file && this.addons.some((addon) => addon.sha1 === file.sha1);
+    },
     check: (project, _kind, queued) =>
       local.previewAddon(this.id ?? "", project, queued ? this.addons : null),
     write: (project, _kind, ticket, plan) => this.installPlanned(project, ticket, plan),
@@ -172,6 +180,7 @@ export class ServerDetails {
     private readonly engine?: Engine,
     readonly version?: string,
     build?: string,
+    private readonly waitingForQueue: () => boolean = () => false,
   ) {
     if (id && engine && supportsPlugins(engine) && version && build) {
       this.paperTarget = [engine, version, build];
@@ -200,12 +209,21 @@ export class ServerDetails {
     this.tab = view.tab;
   }
 
-  async load() {
+  private loading?: Promise<void>;
+
+  load(waitForMatches = false) {
+    this.loading ??= this.loadDetails(waitForMatches).finally(() => {
+      this.loading = undefined;
+    });
+    return this.loading;
+  }
+
+  private async loadDetails(waitForMatches: boolean) {
     if (!this.id || this.disposed) return;
     await Promise.all([
-      this.output.connect(this.id),
+      this.output.phase ? this.output.refresh() : this.output.connect(this.id),
       this.loadSupport(),
-      this.engine === "vanilla" ? undefined : this.loadAddons(this.id),
+      this.engine === "vanilla" ? undefined : this.loadAddons(this.id, waitForMatches),
     ]);
   }
 
@@ -409,6 +427,10 @@ export class ServerDetails {
   }
 
   get canQueueAddon() {
+    return !this.waitingForQueue() && this.canRestoreQueue;
+  }
+
+  get canRestoreQueue(): boolean {
     return (
       !!this.id &&
       !!this.engine &&

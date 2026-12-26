@@ -361,6 +361,11 @@ export const en: Messages = {
     decline: "Decline and quit",
   },
   catalog: {
+    saveFailed: "Could not save the download queue. Check your free disk space.",
+    restoreFailed: "Could not restore the download queue.",
+    paused: "Paused",
+    cancelPending: "Cancel pending downloads",
+    missingWorld: "The data pack world is missing. Other downloads will continue.",
     queued: "Queued",
     requiredFor: "For {name}",
     search: "Search the catalog",

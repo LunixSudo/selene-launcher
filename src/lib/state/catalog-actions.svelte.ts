@@ -8,7 +8,7 @@ import {
   type Source,
 } from "#lib/api.ts";
 import { describeError } from "#lib/errors.ts";
-import { CatalogQueue } from "./catalog-queue.svelte.ts";
+import { CatalogQueue, type PendingSelection } from "./catalog-queue.svelte.ts";
 import { projectKey } from "./catalog-search.svelte.ts";
 
 export const IRIS: CatalogItem = { source: "modrinth", id: "YL57xq9U" };
@@ -27,6 +27,19 @@ export class CatalogActions {
   readonly queue = new CatalogQueue({
     writable: () => this.writable,
     eligible: (project, kind) => !this.alreadyInstalled(project, kind),
+    reconnect: async () => {
+      this.error = "";
+      if (this.snapshotError) await this.refresh();
+    },
+    present: async (project, kind) => {
+      const current = await api.installedProjects(
+        this.instanceId,
+        kind,
+        this.targetWorld(kind),
+        project.source,
+      );
+      return Object.hasOwn(current, projectKey(project));
+    },
     check: (project, kind, queued) =>
       api.previewInstall(this.instanceId, kind, this.targetWorld(kind), [project], queued),
     write: (project, kind, ticket) => this.write(project, kind, ticket),
@@ -41,19 +54,40 @@ export class CatalogActions {
 
   private kind: ContentKind = $state("mod");
   private world: string | null = $state(null);
+  resumeWorld = $state<string | null>(null);
   private source: Source = $state("modrinth");
 
   constructor(
     private readonly instanceId: string,
     kind: ContentKind,
     world: string | null,
-    private readonly onChange: () => void,
+    public onChange: () => void,
     source: Source,
     private readonly blocked: (ownInstall: boolean) => boolean = () => false,
   ) {
     this.kind = kind;
     this.world = world;
     this.source = source;
+  }
+
+  restore(items: PendingSelection[], world: string | null) {
+    this.resumeWorld = world;
+    if (world && this.world !== world) {
+      this.world = world;
+      if (this.kind === "dataPack") this.installed = null;
+    }
+    this.queue.restore(items);
+  }
+
+  detach() {
+    this.onChange = () => {};
+    this.resumeWorld = this.queue.snapshot().some(({ kind }) => kind === "dataPack")
+      ? this.world
+      : null;
+  }
+
+  get destination() {
+    return this.world;
   }
 
   select(kind: ContentKind, source: Source, world: string | null) {

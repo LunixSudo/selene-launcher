@@ -364,6 +364,11 @@ export const tr: Messages = {
     decline: "Reddet ve çık",
   },
   catalog: {
+    saveFailed: "İndirme sırası kaydedilemedi. Boş disk alanını kontrol et.",
+    restoreFailed: "İndirme sırası geri yüklenemedi.",
+    paused: "Duraklatıldı",
+    cancelPending: "Bekleyen indirmeleri iptal et",
+    missingWorld: "Veri paketleri için dünya bulunamadı. Diğer indirmeler devam edecek.",
     queued: "Sırada",
     requiredFor: "{name} için",
     search: "Katalogda ara",

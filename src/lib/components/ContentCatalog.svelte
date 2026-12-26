@@ -4,10 +4,11 @@
   import { categoryName } from "#lib/categories.ts";
   import { openExternal } from "#lib/external-links.svelte.ts";
   import { locale, t } from "#lib/i18n/index.svelte.ts";
-  import { CatalogActions, IRIS } from "#lib/state/catalog-actions.svelte.ts";
+  import { IRIS } from "#lib/state/catalog-actions.svelte.ts";
   import { type CatalogPreviews, CatalogSearch } from "#lib/state/catalog-search.svelte.ts";
+  import { catalogs } from "#lib/state/catalog-sessions.svelte.ts";
   import type { InstanceWorlds } from "#lib/state/instance-worlds.svelte.ts";
-  import { filesBusy, library } from "#lib/state/instances.svelte.ts";
+  import { library } from "#lib/state/instances.svelte.ts";
   import CatalogInstallStatus from "./CatalogInstallStatus.svelte";
   import CatalogResult from "./CatalogResult.svelte";
   import CatalogResults from "./CatalogResults.svelte";
@@ -64,16 +65,10 @@
   );
 
   const world = $derived(kind === "dataPack" ? worlds.dataPackFolder : null);
-  const actions = $derived(
-    new CatalogActions(
-      target.id,
-      untrack(() => kind),
-      untrack(() => world),
-      () => oninstall(),
-      untrack(() => search.source),
-      (ownInstall) => filesBusy(instanceId, ownInstall),
-    ),
-  );
+  const actions = $derived.by(() => {
+    const profile = target;
+    return untrack(() => catalogs.instance(profile, kind, world, search.source, () => oninstall()));
+  });
   const canChange = $derived(actions.canChange);
   const irisStatus = $derived(actions.status(IRIS));
   const labels = $derived({
@@ -89,6 +84,16 @@
     const view = kind;
     const source = search.source;
     const folder = world;
+    // Loading the world's picker again is not a request to cancel its queue.
+    if (view === "dataPack" && current.resumeWorld) {
+      if (!worlds.entries) return;
+      const saved = current.resumeWorld;
+      current.resumeWorld = null;
+      if (saved !== folder) {
+        worlds.selectDataPack(saved);
+        if (worlds.dataPackFolder === saved) return;
+      }
+    }
     const updating = library.updatingPacks.has(instanceId);
     untrack(() => {
       current.select(view, source, folder);
@@ -99,7 +104,7 @@
   $effect(() => {
     const current = actions;
     return () => {
-      current.dispose();
+      catalogs.release(current);
       showing = false;
     };
   });
@@ -263,7 +268,9 @@
   />
 {/if}
 
-<InstallPreviewDialog queue={actions.queue} />
+{#if !actions.queue.hosted}
+  <InstallPreviewDialog queue={actions.queue} />
+{/if}
 
 <style>
   .kinds {

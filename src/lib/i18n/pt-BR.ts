@@ -367,6 +367,12 @@ export const ptBR: Messages = {
     decline: "Recusar e sair",
   },
   catalog: {
+    saveFailed: "Não foi possível salvar a fila de downloads. Verifique o espaço livre em disco.",
+    restoreFailed: "Não foi possível restaurar a fila de downloads.",
+    paused: "Em pausa",
+    cancelPending: "Cancelar downloads pendentes",
+    missingWorld:
+      "O mundo dos pacotes de dados não foi encontrado. Os outros downloads continuarão.",
     queued: "Na fila",
     requiredFor: "Para {name}",
     search: "Buscar no catálogo",

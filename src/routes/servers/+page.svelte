@@ -357,7 +357,9 @@
         >
           <ServerCatalog server={selected} {details} {form} {busy} />
         </div>
-        <InstallPreviewDialog queue={details.installs} />
+        {#if !details.installs.hosted}
+          <InstallPreviewDialog queue={details.installs} />
+        {/if}
       {/if}
     {/key}
   {:else if servers.length}

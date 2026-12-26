@@ -370,6 +370,12 @@ export const de: Messages = {
     decline: "Ablehnen und beenden",
   },
   catalog: {
+    saveFailed:
+      "Die Warteschlange konnte nicht gespeichert werden. Prüfe den freien Speicherplatz.",
+    restoreFailed: "Die Warteschlange konnte nicht wiederhergestellt werden.",
+    paused: "Pausiert",
+    cancelPending: "Ausstehende Downloads abbrechen",
+    missingWorld: "Die Welt für die Datenpakete fehlt. Die anderen Downloads werden fortgesetzt.",
     queued: "Wartet",
     requiredFor: "Für {name}",
     search: "Katalog durchsuchen",

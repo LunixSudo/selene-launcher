@@ -8,7 +8,9 @@
   import { instanceHref } from "#lib/history.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { popup } from "#lib/popup.ts";
+  import { catalogs } from "#lib/state/catalog-sessions.svelte.ts";
   import {
+    activity,
     cancelStart,
     downloadFailures,
     downloadItems,
@@ -34,8 +36,16 @@
 
   const items = $derived(downloadItems());
   const failures = $derived(downloadFailures());
-  const active = $derived(items.length > 0 || !!serverLibrary.installing);
-  const failed = $derived(failures.length > 0 || !!serverLibrary.failure);
+  const active = $derived(items.length > 0 || !!serverLibrary.installing || catalogs.progressing);
+  const transfers = $derived(
+    items.filter(({ instance }) => !catalogs.active.has(`instance:${instance.id}`)),
+  );
+  const failed = $derived(
+    failures.length > 0 ||
+      !!serverLibrary.failure ||
+      catalogs.waiting.size > 0 ||
+      Array.from(catalogs.active.values()).some(({ queue }) => queue.paused),
+  );
   const percent = $derived.by(() => {
     const values = items.map(({ busy }) => busy.percent);
     const server = serverLibrary.installing?.progress.percent;
@@ -115,7 +125,53 @@
           {/if}
         </div>
       {/if}
-      {#each items as { instance, busy } (instance.id)}
+      {#each catalogs.active as [key, { queue, target, name }] (key)}
+        {const instance = $derived(target.type === "instance" ? library.byId.get(target.id) : null)}
+        {const busy = $derived(instance && activity(instance.id))}
+        <div class="item reveal">
+          <span class="thumb server count">{queue.size}</span>
+          <div class="info">
+            <a
+              href={target.type === "instance"
+                ? instanceHref(target.id)
+                : installHref({ ...target, name })}
+              onclick={() => (open = false)}
+            >
+              <DisplayName name={instance?.name ?? name} />
+            </a>
+            <span class="label project">{queue.title}</span>
+            {#if queue.paused}
+              <span class="label error">{t("catalog.paused")}</span>
+              <button type="button" class="retry" onclick={() => queue.retry()}>
+                {t("account.retry")}
+              </button>
+            {:else if busy}
+              <GameTransfer {busy} />
+            {:else}
+              <span class="label"
+                >{queue.writing ? t("instance.adding") : t("catalog.queued")}</span
+              >
+            {/if}
+          </div>
+          {#if queue.canCancel}
+            {@render cancel(() => queue.cancelPending())}
+          {/if}
+        </div>
+      {/each}
+      {#each catalogs.waiting as [key, saved] (key)}
+        <div class="item reveal">
+          <span class="thumb server count">{saved.items.length}</span>
+          <div class="info">
+            <strong class="project">{saved.items[0]?.title}</strong>
+            <span class="label error">{t("catalog.paused")}</span>
+            <button type="button" class="retry" onclick={() => catalogs.resume(saved)}>
+              {t("account.retry")}
+            </button>
+          </div>
+          {@render cancel(() => catalogs.discard(saved))}
+        </div>
+      {/each}
+      {#each transfers as { instance, busy } (instance.id)}
         {const launch = $derived(library.launches.get(instance.id))}
         <div class="item reveal">
           <span class="thumb" style:background={coverOf(instance.id, instance.cover)}></span>
@@ -167,7 +223,7 @@
           </button>
         </div>
       {/each}
-      {#if !active && !failed}
+      {#if !active && !failed && !catalogs.active.size}
         <p class="empty reveal">{t("downloads.empty")}</p>
       {/if}
       <p class="note">
@@ -180,7 +236,31 @@
   {/if}
 </div>
 
+{#snippet cancel(action: () => void)}
+  <button
+    type="button"
+    class="icon-button"
+    aria-label={t("catalog.cancelPending")}
+    {@attach tooltip(t("catalog.cancelPending"))}
+    onclick={action}
+  >
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17" /></svg>
+  </button>
+{/snippet}
+
 <style>
+  .count {
+    font-size: 15px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .project {
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
   .downloads {
     position: relative;
     margin-right: 4px;

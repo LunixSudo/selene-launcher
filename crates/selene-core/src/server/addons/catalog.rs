@@ -87,13 +87,16 @@ impl AddonPreviews {
             })
             .collect();
         let ticket = (!queued).then(|| {
-            self.0.store(Prepared {
-                server: server.clone(),
-                dir: dir.to_owned(),
-                project,
-                installed,
-                files: selected.into_iter().map(|f| f.file).collect(),
-            })
+            self.0.store(
+                &server.id,
+                Prepared {
+                    server: server.clone(),
+                    dir: dir.to_owned(),
+                    project,
+                    installed,
+                    files: selected.into_iter().map(|f| f.file).collect(),
+                },
+            )
         });
         Ok(InstallPreview {
             ticket,
@@ -147,13 +150,16 @@ mod tests {
             id: "example".into(),
         };
         let previews = AddonPreviews::default();
-        let ticket = previews.0.store(Prepared {
-            server: target.clone(),
-            dir: dir.into(),
-            project: project.clone(),
-            installed,
-            files: vec![],
-        });
+        let ticket = previews.0.store(
+            &target.id,
+            Prepared {
+                server: target.clone(),
+                dir: dir.into(),
+                project: project.clone(),
+                installed,
+                files: vec![],
+            },
+        );
         let client = reqwest::Client::new();
         let mut other = target.clone();
         other.version.push_str(".1");

@@ -368,6 +368,12 @@ export const es: Messages = {
     decline: "Rechazar y salir",
   },
   catalog: {
+    saveFailed: "No se pudo guardar la cola de descargas. Comprueba el espacio libre.",
+    restoreFailed: "No se pudo restaurar la cola de descargas.",
+    paused: "En pausa",
+    cancelPending: "Cancelar descargas pendientes",
+    missingWorld:
+      "No se encontró el mundo de los paquetes de datos. Las demás descargas continuarán.",
     queued: "En cola",
     requiredFor: "Para {name}",
     search: "Buscar en el catálogo",

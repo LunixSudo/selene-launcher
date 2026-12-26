@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { invoke } from "@tauri-apps/api/core";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount } from "svelte";
   import logo from "#lib/assets/logo.png";
@@ -6,6 +7,7 @@
   import Downloads from "#lib/components/Downloads.svelte";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { UI_ICONS } from "#lib/icons.ts";
+  import { catalogs } from "#lib/state/catalog-sessions.svelte.ts";
   import { saveBeforeExit } from "#lib/state/exit.ts";
   import { toast } from "#lib/state/toasts.svelte.ts";
   import { ui } from "#lib/state/ui.svelte.ts";
@@ -16,10 +18,40 @@
   const appWindow = getCurrentWindow();
   let maximized = $state(false);
 
+  let background = $state(false);
+
   async function canClose() {
     const issue = await saveBeforeExit();
-    if (issue) toast({ kind: "error", ...issue });
-    return !issue;
+    if (issue) {
+      toast({ kind: "error", ...issue });
+      return false;
+    }
+    try {
+      await catalogs.flush();
+      if (!catalogs.progressing) return true;
+      await invoke("background_catalog", { finished: false });
+      background = true;
+    } catch {
+      toast({ kind: "error", title: t("downloads.title"), body: t("catalog.saveFailed") });
+    }
+    return false;
+  }
+
+  $effect(() => {
+    if (background && !catalogs.progressing) void finishBackground();
+  });
+
+  async function finishBackground() {
+    try {
+      await catalogs.flush();
+      if (!background || catalogs.progressing) return;
+      background = false;
+      await invoke("background_catalog", { finished: true });
+    } catch {
+      background = false;
+      await appWindow.show();
+      toast({ kind: "error", title: t("downloads.title"), body: t("catalog.saveFailed") });
+    }
   }
 
   onMount(() => {

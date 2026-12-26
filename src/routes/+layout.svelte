@@ -13,6 +13,7 @@
   import BrowserLinkDialog from "#lib/components/BrowserLinkDialog.svelte";
   import CommandPalette from "#lib/components/CommandPalette.svelte";
   import DropOverlay from "#lib/components/DropOverlay.svelte";
+  import InstallPreviewDialog from "#lib/components/InstallPreviewDialog.svelte";
   import NavDrawer from "#lib/components/NavDrawer.svelte";
   import TitleBar from "#lib/components/TitleBar.svelte";
   import Toaster from "#lib/components/Toaster.svelte";
@@ -28,6 +29,7 @@
   import { playClick, prepareClickSound } from "#lib/sound.ts";
   import { loadAccounts } from "#lib/state/accounts.svelte.ts";
   import { backdropPreview } from "#lib/state/backdrop-preview.svelte.ts";
+  import { catalogs } from "#lib/state/catalog-sessions.svelte.ts";
   import { loadCatalogs } from "#lib/state/catalogs.svelte.ts";
   import { GameEvents } from "#lib/state/game-events.svelte.ts";
   import { discordPresence, library } from "#lib/state/instances.svelte.ts";
@@ -202,7 +204,7 @@
   $effect(() => {
     if (!privacy.accepted) return;
     void loadAccounts();
-    void games.connect();
+    void catalogs.start(games.connect());
     return () => games.disconnect();
   });
 
@@ -298,6 +300,9 @@
   <NavDrawer />
   <CommandPalette />
   <Toaster />
+  {#if catalogs.decision}
+    <InstallPreviewDialog queue={catalogs.decision.queue} name={catalogs.decision.name} />
+  {/if}
   <DropOverlay />
   {#if !settings.setupDone}
     <WelcomeDialog />
