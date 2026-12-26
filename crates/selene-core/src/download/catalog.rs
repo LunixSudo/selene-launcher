@@ -83,6 +83,13 @@ impl CatalogTransfers {
         }
     }
 
+    /// The desktop runtime may exit without dropping its managed state.
+    /// Only remove this process's temporary offers, never the saved queue.
+    pub fn clear(&self) {
+        let pending = std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner));
+        drop(pending);
+    }
+
     fn claim(&self, id: u32, skip: &[String]) -> Option<(Vec<RemoteFile>, watch::Receiver<()>)> {
         let mut offers = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         offers.retain(|entry| entry.at.elapsed() < TTL);

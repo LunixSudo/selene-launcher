@@ -53,6 +53,27 @@ fn an_offer_is_bounded_single_use_and_does_not_authorize_an_arbitrary_url() {
 }
 
 #[tokio::test]
+async fn shutdown_removes_ready_offers_and_sends_cancellation_to_pending_ones() {
+    let pool = CatalogTransfers::default();
+    let base = crate::test_http::serve(&[("/test.jar", b"good")]).await;
+    let ready = local_offer(&pool, &base, b"good");
+    pool.prepare(&client(), ready, &[]).await.unwrap();
+    let pending = local_offer(&pool, &base, b"pending");
+    let (_, mut closed) = pool.claim(pending, &[]).unwrap();
+    let path = pool.0.lock().unwrap()[0]
+        .ready
+        .as_ref()
+        .unwrap()
+        .path()
+        .to_owned();
+    assert!(path.exists());
+    pool.clear();
+    assert!(!path.exists());
+    assert!(closed.changed().await.is_err());
+    assert!(pool.0.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn cache_never_publishes_files_and_the_writer_rechecks_the_bytes() {
     let pool = CatalogTransfers::default();
     let root = tempfile::tempdir().unwrap();
