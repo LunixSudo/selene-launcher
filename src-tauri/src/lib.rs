@@ -191,6 +191,8 @@ pub fn run() {
             catalog_queue::save_catalog_queue,
             catalog_queue::background_catalog,
             commands::content::install::preview_install,
+            commands::content::install::prefetch_catalog,
+            commands::content::install::release_catalog_prefetch,
             commands::content::install::install_content,
             commands::content::installed::set_content_enabled,
             commands::content::installed::watch_content,
@@ -323,6 +325,12 @@ fn report_startup_error(err: &tauri::Error) -> ! {
 }
 
 fn on_event(app: &AppHandle, event: RunEvent) {
+    if matches!(event, RunEvent::Exit) {
+        let launcher = app.state::<Launcher>();
+        launcher.content().cache.transfers.clear();
+        launcher.servers.addon_previews.transfers.clear();
+        return;
+    }
     if let RunEvent::ExitRequested {
         code: None, api, ..
     } = event

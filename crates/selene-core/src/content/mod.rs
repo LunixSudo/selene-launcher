@@ -43,6 +43,7 @@ pub struct Content<'a> {
 
 #[derive(Default)]
 pub struct ContentCache {
+    pub transfers: crate::download::CatalogTransfers,
     labels: labels::Labels,
     preview: PreviewSlot<install::Previewed>,
     optifine_page: tokio::sync::Mutex<Option<optifine::Builds>>,
@@ -89,6 +90,8 @@ pub struct ProjectRef {
 pub enum Issue {
     /// A required mod is not installed; `project` is where to get it.
     Requires { title: String, project: ProjectRef },
+    /// A matching file already exists. Offer to enable it instead of downloading again.
+    DisabledDependency { title: String },
     /// An installed mod is marked as incompatible with this one.
     ConflictsWith { title: String },
     /// Another enabled file, named by `title`, is the same mod: often an older copy added
@@ -219,6 +222,9 @@ pub struct PlannedFile {
 pub struct InstallPreview {
     /// Only a plan prepared for the next write has a single-use ticket.
     pub(crate) ticket: Option<u32>,
+    /// May populate temporary storage only, never authorizes an installation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) prefetch: Option<u32>,
     pub(crate) mods: Vec<PlannedFile>,
     pub(crate) manual: Vec<ManualDownload>,
 }
@@ -288,20 +294,27 @@ impl Content<'_> {
         kind: ContentKind,
         files: &[ModFile],
     ) -> Result<HashMap<String, u32>> {
+        let mut matches = HashMap::new();
         let mut by_fingerprint = HashMap::with_capacity(files.len());
         for file in files {
+            if let Some(id) = curseforge.installed_id(&file.sha1) {
+                matches.insert(file.sha1.clone(), id);
+                continue;
+            }
             let fingerprint = curseforge.mod_fingerprint(game_dir, kind, file).await?;
             by_fingerprint.insert(fingerprint, file.sha1.clone());
         }
         let fingerprints: Vec<u32> = by_fingerprint.keys().copied().collect();
-        Ok(curseforge
-            .files_by_fingerprint(&fingerprints)
-            .await?
-            .into_iter()
-            .filter_map(|(fingerprint, known)| {
-                Some((by_fingerprint.remove(&fingerprint)?, known.mod_id))
-            })
-            .collect())
+        matches.extend(
+            curseforge
+                .files_by_fingerprint(&fingerprints)
+                .await?
+                .into_iter()
+                .filter_map(|(fingerprint, known)| {
+                    Some((by_fingerprint.remove(&fingerprint)?, known.mod_id))
+                }),
+        );
+        Ok(matches)
     }
 }
 

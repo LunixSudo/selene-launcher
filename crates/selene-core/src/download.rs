@@ -11,7 +11,12 @@ use tokio::sync::Notify;
 
 use crate::{Error, Result};
 
+pub(crate) mod catalog;
 mod checksum;
+pub use catalog::CatalogTransfers;
+
+// Shared by the foreground writer, read-ahead and other instance/server queues.
+static CATALOG_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
 mod limits;
 mod transfer;
 
@@ -347,6 +352,7 @@ fn unique_bytes(mut report: impl FnMut(u64)) -> impl FnMut(u64) {
 #[derive(Clone, Copy)]
 enum Scope<'a> {
     All,
+    Catalog,
     Stage(&'a Path),
     Transfers,
 }
@@ -420,6 +426,16 @@ where
                 Some(Priority::Alongside) => ASKED.wait_until_done().await,
                 None => {}
             }
+            let _slot = if matches!(scope, Scope::Catalog) {
+                Some(
+                    CATALOG_SLOTS
+                        .acquire()
+                        .await
+                        .expect("catalog semaphore stays open"),
+                )
+            } else {
+                None
+            };
             if let Some(transfers) = transfers {
                 fetch_with_retry(client, &download, transfers.file()).await?;
             } else {

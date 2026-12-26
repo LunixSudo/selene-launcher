@@ -227,6 +227,7 @@ export interface PlannedFile {
 }
 
 export interface InstallPreview {
+  prefetch?: number;
   ticket: number | null;
   mods: PlannedFile[];
   manual: ManualDownload[];
@@ -252,7 +253,7 @@ export interface ProjectRef {
 
 export type Issue =
   | { kind: "requires"; title: string; project: ProjectRef }
-  | { kind: "conflictsWith" | "duplicate"; title: string };
+  | { kind: "conflictsWith" | "duplicate" | "disabledDependency"; title: string };
 
 export interface InstalledFile {
   fileName: string;
@@ -611,6 +612,10 @@ export const api = {
     items: CatalogItem[],
     queued: boolean,
   ) => invoke<InstallPreview>("preview_install", { instanceId, kind, world, items, queued }),
+  prefetchCatalog: (server: boolean, handle: number, skip: string[]) =>
+    invoke<void>("prefetch_catalog", { server, handle, skip }),
+  releaseCatalogPrefetch: (server: boolean, handle: number) =>
+    invoke<void>("release_catalog_prefetch", { server, handle }),
   installPlannedContent: (
     instanceId: string,
     kind: ContentKind,

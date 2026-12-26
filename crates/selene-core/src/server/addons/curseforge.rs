@@ -120,13 +120,17 @@ async fn resolve(
         if plan.len() >= 128 || known.conflicts.contains(&id) {
             return Err(invalid("dependencyConflict"));
         }
-        let info = api.mod_info(id).await?;
+        let (info, versions) = tokio::try_join!(api.mod_info(id), async {
+            if update.is_some() {
+                api.compatible_files(id, &server.version, loader).await
+            } else {
+                api.install_files(id, &server.version, loader).await
+            }
+        })?;
         if info.id != id || info.class_id != Some(class) {
             return Err(invalid("incompatibleAddon"));
         }
-        let file = api
-            .compatible_files(id, &server.version, loader)
-            .await?
+        let file = versions
             .into_iter()
             .find(|file| server.accepts(file, id))
             .ok_or_else(|| invalid("incompatibleAddon"))?;
@@ -156,6 +160,7 @@ async fn resolve(
             return Err(invalid("manualDownload"));
         }
         plan.push(AddonFile {
+            version: None,
             id: id.to_string(),
             title: info.name,
             file: file.remote_file().ok_or_else(|| invalid("invalidAddon"))?,
@@ -186,7 +191,15 @@ pub(super) async fn install(
     let files = addons(server, dir).await?;
     let selected = plan(api, server, &files, key, update).await?;
     let downloads = selected.into_iter().map(|item| item.file).collect();
-    install_files(client, server, &path, downloads, update.map(|u| &u.file)).await
+    install_files(
+        client,
+        server,
+        &path,
+        downloads,
+        update.map(|u| &u.file),
+        None,
+    )
+    .await
 }
 
 pub(super) async fn plan(

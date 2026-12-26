@@ -216,6 +216,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The catalog downloads up to three files at a time and installs add-ons in the
+  order you chose. It reuses recent lookups for the same files and dependencies.
 - Instance groups fold in place in both the grid and the list. Resizing the window or
   switching layouts during a fold keeps the next group in position.
 - Pages and tabs slide into view, including when leaving the server catalog.
@@ -333,6 +335,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Resource packs now recognize required mods in the instance's mods folder.
+  If a mod is disabled, Selene prompts you to enable it.
+- On Windows, Selene retries saving the catalog queue when another program
+  briefly locks the file.
 - Instance and server catalogs stay usable during installs. Dependency checks start when
   you select an add-on. Shared files only need one confirmation per queue, and queued
   add-ons and dependencies no longer offer a second install button.

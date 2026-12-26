@@ -19,7 +19,46 @@ pub(super) struct Inspection {
     instance: Instance,
 }
 
+/// Keep compatibility checks separate from the visible list. A resource pack can
+/// require a mod, but that mod must never be treated as an updatable resource pack.
+#[derive(Default)]
+struct Dependencies {
+    enabled: HashSet<String>,
+    disabled: HashSet<String>,
+}
+
+impl Dependencies {
+    fn include(&mut self, files: &[ModFile], versions: &HashMap<String, Version>) {
+        for file in files {
+            if let Some(version) = versions.get(&file.sha1) {
+                let set = if file.enabled {
+                    &mut self.enabled
+                } else {
+                    &mut self.disabled
+                };
+                set.insert(version.project_id.clone());
+            }
+        }
+    }
+
+    fn unknown(&self, id: &str) -> bool {
+        !self.enabled.contains(id) && !self.disabled.contains(id)
+    }
+}
+
 impl Content<'_> {
+    pub(super) async fn related_mods(
+        &self,
+        instance: &Instance,
+        kind: ContentKind,
+    ) -> Result<Vec<ModFile>> {
+        if kind == ContentKind::Mod || instance.loader.is_none() {
+            return Ok(Vec::new());
+        }
+        let game = self.instances.checked_game_dir(&instance.id)?;
+        mods::list(&game, ContentKind::Mod).await
+    }
+
     /// Only query the open catalog. Older clients omit the source to request both.
     pub async fn installed_projects(
         &self,
@@ -114,6 +153,26 @@ impl Content<'_> {
         let empty = HashMap::new();
         let versions = lookup.as_ref().unwrap_or(&empty);
 
+        let mut dependencies = Dependencies::default();
+        dependencies.include(&files, versions);
+        // Only inspect other folders for lists with unresolved requirements or conflicts.
+        let unresolved = versions.values().flat_map(|v| &v.dependencies).any(|dep| {
+            matches!(
+                dep.dependency_type,
+                DependencyType::Required | DependencyType::Incompatible
+            ) && dep
+                .project_id
+                .as_deref()
+                .is_some_and(|id| dependencies.unknown(id))
+        });
+        if unresolved
+            && let Ok(mods) = self.related_mods(&instance, kind).await
+            && !mods.is_empty()
+            && let Ok(identified) = self.identify_files(&mods).await
+        {
+            dependencies.include(&mods, &identified);
+        }
+
         let mut project_ids: Vec<String> = versions
             .values()
             .flat_map(|version| {
@@ -131,8 +190,7 @@ impl Content<'_> {
         project_ids.sort();
         project_ids.dedup();
         if preview.is_some() {
-            let installed: HashSet<_> = versions.values().map(|v| &v.project_id).collect();
-            project_ids.retain(|id| !installed.contains(id));
+            project_ids.retain(|id| !dependencies.enabled.contains(id));
         }
         // Files Modrinth does not know may still be on CurseForge.
         let unknown: Vec<ModFile> = files
@@ -157,6 +215,7 @@ impl Content<'_> {
             versions,
             &projects,
             &curseforge_files,
+            &dependencies,
         );
         settle_duplicates(&game_dir, kind, &mut installed, versions).await;
         if preview.is_some() && !installed.is_empty() {
@@ -363,13 +422,9 @@ fn describe_files(
     versions: &HashMap<String, Version>,
     projects: &HashMap<String, Project>,
     curseforge_files: &HashMap<String, (u32, Option<curseforge::Mod>)>,
+    dependencies: &Dependencies,
 ) -> Vec<InstalledFile> {
-    let installed_ids: HashSet<&str> = files
-        .iter()
-        .filter(|file| file.enabled)
-        .filter_map(|file| versions.get(&file.sha1))
-        .map(|version| version.project_id.as_str())
-        .collect();
+    let installed_ids = &dependencies.enabled;
     let loader = instance.loader.as_ref().map(|loader| loader.loader);
     let satisfied = |project_id: &str| {
         let fabric_api = project_id == FABRIC_API || project_id == QUILTED_FABRIC_API;
@@ -410,7 +465,7 @@ fn describe_files(
             if let Some(version) = versions.get(&file.sha1) {
                 let project = projects.get(&version.project_id);
                 let issues = if file.enabled {
-                    issues(version, &satisfied, &installed_ids, &title_of)
+                    issues(version, &satisfied, dependencies, &title_of)
                 } else {
                     Vec::new()
                 };
@@ -557,7 +612,7 @@ fn mark_duplicates(installed: &mut [InstalledFile]) {
 fn issues(
     version: &modrinth::Version,
     satisfied: &impl Fn(&str) -> bool,
-    installed: &HashSet<&str>,
+    installed: &Dependencies,
     title_of: &impl Fn(&str) -> String,
 ) -> Vec<Issue> {
     version
@@ -566,6 +621,11 @@ fn issues(
         .filter_map(|dependency| {
             let id = dependency.project_id.as_deref()?;
             match dependency.dependency_type {
+                DependencyType::Required if !satisfied(id) && installed.disabled.contains(id) => {
+                    Some(Issue::DisabledDependency {
+                        title: title_of(id),
+                    })
+                }
                 DependencyType::Required if !satisfied(id) => Some(Issue::Requires {
                     title: title_of(id),
                     project: ProjectRef {
@@ -573,7 +633,7 @@ fn issues(
                         id: id.to_owned(),
                     },
                 }),
-                DependencyType::Incompatible if installed.contains(id) => {
+                DependencyType::Incompatible if installed.enabled.contains(id) => {
                     Some(Issue::ConflictsWith {
                         title: title_of(id),
                     })

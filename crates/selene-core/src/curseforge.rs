@@ -25,11 +25,16 @@ pub struct CurseForge {
     api_key: Option<HeaderValue>,
     endpoint: String,
     files: Arc<Mutex<FileCache>>,
+    installs: Arc<http::CatalogMemo<InstallKey, Vec<File>>>,
+    install_info: Arc<http::CatalogMemo<Vec<u32>, Vec<Mod>>>,
 }
+
+type InstallKey = (u32, String, Option<Loader>);
 
 #[derive(Debug, Default)]
 struct FileCache {
     fingerprints: HashMap<String, u32>,
+    installed: HashMap<String, u32>,
     matches: HashMap<u32, Option<KnownFile>>,
 }
 
@@ -203,9 +208,9 @@ struct FileIndex {
 /// downloads from the CurseForge website.
 #[derive(Debug, Clone, Default)]
 pub struct InstallPlan {
-    /// Mod id and the file to download for it.
-    pub files: Vec<(u32, RemoteFile)>,
+    pub files: Vec<(u32, ContentKind, RemoteFile)>,
     pub manual: Vec<u32>,
+    pub projects: HashMap<u32, Mod>,
 }
 
 const MODPACK_CLASS_ID: u32 = 4471;
@@ -285,6 +290,8 @@ impl CurseForge {
             api_key,
             endpoint: API_URL.into(),
             files: Arc::default(),
+            installs: Arc::default(),
+            install_info: Arc::default(),
         })
     }
 
@@ -466,6 +473,19 @@ impl CurseForge {
         Ok(files)
     }
 
+    pub(crate) async fn install_files(
+        &self,
+        id: u32,
+        version: &str,
+        loader: Option<Loader>,
+    ) -> Result<Vec<File>> {
+        self.installs
+            .get((id, version.to_owned(), loader), || {
+                self.compatible_files(id, version, loader)
+            })
+            .await
+    }
+
     pub async fn mod_info(&self, mod_id: u32) -> Result<Mod> {
         let response: Response<Mod> =
             http::catalog_json(&self.client, self.get(&format!("/mods/{mod_id}"))).await?;
@@ -538,6 +558,18 @@ impl CurseForge {
 
     fn file_cache(&self) -> MutexGuard<'_, FileCache> {
         self.files.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn remember_installed(&self, sha1: &str, id: u32) {
+        if sha1.len() == 40 && sha1.bytes().all(|b| b.is_ascii_hexdigit()) {
+            self.file_cache()
+                .installed
+                .insert(sha1.to_ascii_lowercase(), id);
+        }
+    }
+
+    pub(crate) fn installed_id(&self, sha1: &str) -> Option<u32> {
+        self.file_cache().installed.get(sha1).copied()
     }
 
     pub(crate) async fn mod_fingerprint(
@@ -617,31 +649,104 @@ impl CurseForge {
             .collect())
     }
 
-    /// The mods plus their required dependencies, newest compatible file of each. Mods in
-    /// `installed` and their dependencies are skipped.
+    async fn install_projects(&self, mut ids: Vec<u32>) -> Result<Vec<Mod>> {
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.len() > 16 {
+            return self.mods(&ids).await;
+        }
+        self.install_info
+            .get(ids.clone(), || async {
+                let mut projects = self.mods(&ids).await?;
+                for item in &mut projects {
+                    item.screenshots = Vec::new();
+                    item.authors = Vec::new();
+                    item.summary = String::new();
+                }
+                Ok(projects)
+            })
+            .await
+    }
+
+    /// Only resolve other folders if a required dependency actually uses them.
     pub async fn resolve_install(
         &self,
         mod_ids: &[u32],
+        kind: ContentKind,
         game_version: &str,
         loader: Option<Loader>,
         installed: impl IntoIterator<Item = u32>,
+        installed_mods: impl Future<Output = Result<HashSet<u32>>>,
     ) -> Result<InstallPlan> {
         let mut seen: HashSet<u32> = installed.into_iter().collect();
+        let mut installed_mods = Some(installed_mods);
+        let mut existing_mods = HashSet::new();
         let mut level: Vec<u32> = mod_ids.to_vec();
         let mut plan = InstallPlan::default();
 
         // Each depth of the dependency tree is looked up at once.
         while !level.is_empty() {
             level.retain(|id| seen.insert(*id));
-            let found: Vec<_> = stream::iter(level.drain(..))
-                .map(|id| async move {
-                    let files = self.compatible_files(id, game_version, loader).await?;
-                    Ok::<_, crate::Error>(files.into_iter().next().map(|file| (id, file)))
+            if level.is_empty() {
+                break;
+            }
+            let dependencies = !plan.files.is_empty() || !plan.manual.is_empty();
+            if dependencies {
+                let mut ids = level.clone();
+                if plan.projects.is_empty() {
+                    ids.extend_from_slice(mod_ids);
+                }
+                let info = self.install_projects(ids).await?;
+                plan.projects.extend(info.into_iter().map(|p| (p.id, p)));
+            }
+            let mut targets = Vec::new();
+            for id in level.drain(..) {
+                let target = if dependencies {
+                    let class = plan.projects.get(&id).and_then(|p| p.class_id);
+                    let Some(target) = ContentKind::ALL
+                        .into_iter()
+                        .find(|k| Some(class_id(*k)) == class)
+                    else {
+                        continue;
+                    };
+                    target
+                } else {
+                    kind
+                };
+                if target == ContentKind::DataPack && kind != ContentKind::DataPack {
+                    continue; // No world was selected.
+                }
+                if target == ContentKind::Mod && kind != ContentKind::Mod {
+                    if loader.is_none() {
+                        continue;
+                    }
+                    if let Some(inventory) = installed_mods.take() {
+                        existing_mods = inventory.await?;
+                    }
+                    if existing_mods.contains(&id) {
+                        continue;
+                    }
+                }
+                targets.push((id, target));
+            }
+            let found: Vec<_> = stream::iter(targets)
+                .map(|(id, target)| async move {
+                    let filter = loader.filter(|_| target == ContentKind::Mod);
+                    let files = self.install_files(id, game_version, filter).await?;
+                    Ok::<_, crate::Error>(
+                        files
+                            .into_iter()
+                            .find(|f| {
+                                f.mod_id == id
+                                    && target.state(Path::new(&f.file_name)) == Some(true)
+                            })
+                            .map(|file| (id, target, file)),
+                    )
                 })
                 .buffered(RESOLVE_CONCURRENCY)
                 .try_collect()
                 .await?;
-            for (id, file) in found.into_iter().flatten() {
+            for (id, target, file) in found.into_iter().flatten() {
                 level.extend(
                     file.dependencies
                         .iter()
@@ -649,10 +754,17 @@ impl CurseForge {
                         .map(|dependency| dependency.mod_id),
                 );
                 match file.remote_file() {
-                    Some(remote) => plan.files.push((id, remote)),
+                    Some(remote) => plan.files.push((id, target, remote)),
                     None => plan.manual.push(id),
                 }
             }
+        }
+        if !plan.manual.is_empty() && plan.projects.is_empty() {
+            let info = self
+                .install_projects(mod_ids.to_vec())
+                .await
+                .unwrap_or_default();
+            plan.projects.extend(info.into_iter().map(|p| (p.id, p)));
         }
         Ok(plan)
     }
@@ -698,6 +810,74 @@ pub(crate) fn fingerprint_owned(mut data: Vec<u8>) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_curseforge_pack_requests_its_mod_with_the_instances_loader_only_once() {
+        let project = |id: u32, name: &str, class: u32| {
+            serde_json::json!({
+                "id": id, "classId": class, "name": name, "slug": name,
+                "downloadCount": 1, "summary": "", "links": {"websiteUrl": ""}
+            })
+        };
+        let metadata = serde_json::json!({"data": [
+            project(12, "Pack", 12), project(42, "Mod", 6), project(90, "World", 6945)
+        ]})
+        .to_string();
+        let file = |id: u32, name: &str, required: &[u32]| {
+            serde_json::json!({"data": [{
+                "id": id, "modId": id, "fileName": name, "fileLength": 42,
+                "downloadUrl": format!("https://example.org/{name}"),
+                "hashes": [{"algo": 1, "value": format!("{id:040x}")}],
+                "dependencies": required.iter().map(|id| serde_json::json!({
+                    "modId": id, "relationType": REQUIRED_DEPENDENCY
+                })).collect::<Vec<_>>()
+            }]})
+            .to_string()
+        };
+        let api = CurseForge::fixture(&[
+            (
+                "/mods/12/files?gameVersion=1.21.4",
+                file(12, "pack.zip", &[42, 42, 90]).as_bytes(),
+            ),
+            ("/mods", metadata.as_bytes()),
+            (
+                "/mods/42/files?gameVersion=1.21.4&modLoaderType=4",
+                file(42, "mod.jar", &[12]).as_bytes(),
+            ),
+            (
+                "/mods/9/files?gameVersion=1.21.4",
+                file(9, "plain.zip", &[]).as_bytes(),
+            ),
+        ])
+        .await;
+        let pack = ContentKind::ResourcePack;
+        let resolve = |mods: Vec<u32>, loader| {
+            api.resolve_install(&[12], pack, "1.21.4", loader, [], async move {
+                Ok(mods.into_iter().collect())
+            })
+        };
+        let plan = resolve(vec![], Some(Loader::Fabric)).await.unwrap();
+        assert_eq!(plan.files.len(), 2);
+        assert_eq!(plan.files[0].1, pack);
+        assert_eq!(plan.files[1].1, ContentKind::Mod);
+        assert_eq!(plan.files[1].2.file_name, "mod.jar");
+        assert_eq!(plan.projects[&42].name, "Mod");
+        for plan in [
+            resolve(vec![42], Some(Loader::Fabric)).await.unwrap(),
+            resolve(vec![], None).await.unwrap(),
+        ] {
+            assert_eq!(plan.files.len(), 1);
+            assert_eq!(plan.files[0].0, 12);
+        }
+        let standalone = api
+            .resolve_install(&[9], pack, "1.21.4", Some(Loader::Fabric), [], async {
+                panic!("a plain pack must not inspect the mods directory")
+            })
+            .await
+            .unwrap();
+        assert_eq!(standalone.files.len(), 1);
+        assert!(standalone.projects.is_empty());
+    }
 
     #[tokio::test]
     async fn repeated_files_keep_their_match_in_the_cache() {

@@ -3,7 +3,7 @@
 use crate::error::CommandResult;
 use crate::state::Launcher;
 use selene_core::content::Source;
-use selene_core::fs::{is_plain_name, read_limited};
+use selene_core::fs::{is_plain_name, read_limited, retry_locked_blocking};
 use selene_core::loader::LoaderVersion;
 use selene_core::mods::ContentKind;
 use selene_core::server::Engine;
@@ -210,13 +210,15 @@ fn save(dir: &Path, queues: &[Queue]) -> io::Result<()> {
 }
 
 async fn access<T: Send + 'static>(
-    operation: impl FnOnce() -> io::Result<T> + Send + 'static,
+    operation: impl Fn() -> io::Result<T> + Send + 'static,
 ) -> CommandResult<T> {
     Ok(tokio::task::spawn_blocking(move || {
         let _access = ACCESS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        operation()
+        // Keep the journal serialized while a reader briefly prevents the
+        // atomic rename. Never acknowledge a snapshot before it is durable.
+        retry_locked_blocking(operation)
     })
     .await
     .map_err(io::Error::other)??)
@@ -252,6 +254,40 @@ mod tests {
             "target":{"type":"server","id":"a","engine":"paper","version":"1.21.4","build":"232"},
             "items":[{"kind":"mod","source":"curseforge","id":"12","title":"Two","approved":[]}]
         }])
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_brief_windows_reader_cannot_pause_a_saved_download() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::sync::atomic::AtomicUsize;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(JOURNAL);
+        let queues: Vec<Queue> = serde_json::from_value(sample()).unwrap();
+        save(dir.path(), &queues).unwrap();
+        let parent = dir.path().to_owned();
+        let attempts = std::sync::Arc::new(AtomicUsize::new(0));
+        let count = attempts.clone();
+        access(move || {
+            if count.fetch_add(1, Ordering::Relaxed) == 0 {
+                // Allow reads and writes but not replacement during the first attempt.
+                let reader = File::options()
+                    .read(true)
+                    .share_mode(3)
+                    .open(parent.join(JOURNAL))?;
+                let result = save(&parent, &[]);
+                assert!(result.is_err());
+                assert_eq!(read(&parent.join(JOURNAL))?.len(), 2);
+                drop(reader);
+                return result;
+            }
+            save(&parent, &[])
+        })
+        .await
+        .unwrap();
+        assert_eq!(attempts.load(Ordering::Relaxed), 2);
+        assert!(read(&path).unwrap().is_empty());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

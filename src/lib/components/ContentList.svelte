@@ -492,6 +492,7 @@
     font-weight: 600;
   }
 
+  .issue.disabledDependency,
   .issue.requires {
     background: color-mix(in srgb, #e0a100 18%, transparent);
     color: #c98a00;

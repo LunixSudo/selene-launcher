@@ -209,14 +209,20 @@ pub(crate) fn replace_staged_blocking(mut temporary: TempPath, path: &Path) -> R
 }
 
 pub(crate) fn rename_blocking(from: &Path, to: &Path) -> Result<()> {
+    retry_locked_blocking(|| std::fs::rename(from, to)).map_err(|err| Error::io(to, err))
+}
+
+/// Retry an idempotent file operation after a short Windows lock. Only call
+/// from blocking workers. Other errors and persistent locks reach the caller.
+pub fn retry_locked_blocking<T>(mut operation: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let mut attempt = 1;
     loop {
-        match std::fs::rename(from, to) {
+        match operation() {
             Err(err) if is_transient(&err) && attempt < RENAME_ATTEMPTS => {
                 attempt += 1;
                 std::thread::sleep(RENAME_RETRY_DELAY);
             }
-            result => return result.map_err(|err| Error::io(to, err)),
+            result => return result,
         }
     }
 }

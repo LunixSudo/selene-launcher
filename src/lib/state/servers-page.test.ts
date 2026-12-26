@@ -1511,3 +1511,26 @@ test("server dependencies reserve rows and require only one decision even if loo
     ["A", "789", "curseforge", 789],
   ]);
 });
+
+test("a server burst with known files checks for remote updates only once", async () => {
+  const first = Promise.withResolvers<string>();
+  const install = vi
+    .spyOn(local, "install")
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValue("next");
+  const second = { ...hit, id: "456" };
+  const last = { ...addon, sha1: "next", name: "next.jar" };
+  await page.select("A", "A", "paper");
+  const details = page.details;
+  details.catalog.hits = [hit, second];
+  vi.mocked(local.addons).mockResolvedValueOnce([addon]).mockResolvedValueOnce([addon, last]);
+  const start = details.installAddon(hit);
+  void details.installAddon(second);
+  await vi.waitFor(() => expect(details.installs.status(second)).toBe("queued"));
+  first.resolve(addon.sha1);
+  await start;
+  expect(install).toHaveBeenCalledTimes(2);
+  expect(local.inspect).toHaveBeenCalledExactlyOnceWith("A", [addon, last]);
+  expect(details.installed.has("curseforge:123")).toBe(true);
+  expect(details.installed.has("curseforge:456")).toBe(true);
+});

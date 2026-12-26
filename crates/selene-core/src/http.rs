@@ -15,7 +15,7 @@ mod catalog;
 mod mirrors;
 
 pub(crate) use body::{Body, read_body, read_metadata};
-pub(crate) use catalog::catalog_json;
+pub(crate) use catalog::{CatalogMemo, catalog_json};
 pub(crate) use mirrors::{cacheable_library, file_sources, quilt_library, with_copies};
 
 /// Modrinth asks API clients to identify themselves with a contactable user agent.

@@ -582,6 +582,7 @@ export const pl: Messages = {
     requiresInstall: "Wymaga {title} · Zainstaluj",
     installMissing: "Zainstaluj brakujące ({count})",
     installingMissing: "Instalowanie…",
+    disabledDependency: "Włącz {title}",
     conflictsWith: "Konflikt z {title}",
     duplicate: "Ten sam mod co {title}",
     notForVersion: "Nie dla {version}",
@@ -1008,7 +1009,7 @@ export const pl: Messages = {
     noWorld:
       "Ta instancja nie ma jeszcze światów. Utwórz świat w grze, a potem dodaj do niego paczkę danych.",
     curseforgeUnavailable: "CurseForge jest niedostępny w tej wersji. Wypróbuj Modrinth.",
-    noCompatibleVersion: "Ten mod nie ma wersji dla tej instancji.",
+    noCompatibleVersion: "Brak wersji tego dodatku zgodnej z tą instancją.",
     alreadyRunning: "Instancja jest zajęta. Poczekaj na zakończenie operacji lub zamknij grę.",
     invalidServerList:
       "Nie udało się odczytać servers.dat. Sprawdź plik w folderze instancji i spróbuj ponownie.",

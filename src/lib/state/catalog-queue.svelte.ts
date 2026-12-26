@@ -1,5 +1,11 @@
 import { SvelteMap } from "svelte/reactivity";
-import type { CatalogItem, ContentKind, InstallPreview, Source } from "#lib/api.ts";
+import {
+  api,
+  type CatalogItem,
+  type ContentKind,
+  type InstallPreview,
+  type Source,
+} from "#lib/api.ts";
 import { type ApprovedFile, CatalogApproval } from "./catalog-approval.ts";
 import { projectKey } from "./catalog-search.svelte.ts";
 
@@ -16,6 +22,8 @@ export interface QueueObserver {
 }
 
 interface InstallTarget {
+  server?: boolean;
+  drained?: () => void;
   writable: () => boolean;
   eligible: (project: CatalogItem, kind: ContentKind) => boolean;
   present?: (project: CatalogItem, kind: ContentKind, approved: ApprovedFile[]) => Promise<boolean>;
@@ -32,6 +40,8 @@ interface InstallTarget {
 
 const MAX_CHECKS = 3;
 const MAX_RETRIES = 2;
+const MAX_TRANSFERS = 3;
+const MAX_AHEAD = 6;
 
 class Selection implements CatalogItem {
   readonly id: string;
@@ -42,6 +52,9 @@ class Selection implements CatalogItem {
   restored = false;
   approved: ApprovedFile[] = [];
   withdrawn = false;
+  handle?: number;
+  started = false;
+  preparing = false;
   plan = $state.raw<InstallPreview>();
 
   constructor(
@@ -67,6 +80,7 @@ export class CatalogQueue {
   preview = $state.raw<InstallPreview | null>(null);
   private readonly approval = new CatalogApproval();
   private checking = 0;
+  private preparing = 0;
   private decision = $state.raw<Selection>();
   private readonly dependencies = $derived.by(() => {
     const reserved = new Map<string, Selection>();
@@ -177,8 +191,8 @@ export class CatalogQueue {
 
   cancelPending() {
     this.dismiss();
-    for (const [key, item] of this.items) {
-      if (item.stage !== "writing") this.items.delete(key);
+    for (const item of this.items.values()) {
+      if (item.stage !== "writing") this.remove(item);
     }
     this.approval.clear();
     if (this.current?.plan) this.approval.accept(this.current.plan);
@@ -193,11 +207,11 @@ export class CatalogQueue {
   // A different data pack destination invalidates only the old world's choices.
   // Keep the writer until its promise settles, so two writes can never overlap.
   withdraw(kind: ContentKind) {
-    for (const [key, selection] of this.items) {
+    for (const selection of this.items.values()) {
       if (selection.kind !== kind) continue;
       if (selection === this.decision) this.dismiss();
       if (selection.stage === "writing") selection.withdrawn = true;
-      else this.items.delete(key);
+      else this.remove(selection);
     }
     this.approval.clear();
     for (const selection of this.items.values()) {
@@ -264,17 +278,20 @@ export class CatalogQueue {
           ? await this.target.present(project, kind, selection.approved)
           : false;
       if ((present || !this.target.eligible(project, kind)) && this.items.get(key) === selection)
-        this.items.delete(key);
+        this.remove(selection);
       if (this.items.get(key) === selection) {
         selection.restored = false;
         const plan = await this.target.check(project, kind, queued);
         if (this.items.get(key) === selection) {
+          if (plan.prefetch !== undefined) selection.handle = plan.prefetch;
           if (!queued && plan.ticket === null) {
             this.stale(selection);
           } else {
             selection.plan = plan;
             selection.stage = "planned";
           }
+        } else if (plan.prefetch !== undefined) {
+          this.release(plan.prefetch);
         }
       }
     } catch (error) {
@@ -298,7 +315,7 @@ export class CatalogQueue {
     ) {
       selection.stage = "paused";
     } else {
-      this.items.delete(projectKey(selection));
+      this.remove(selection);
     }
   }
 
@@ -331,7 +348,7 @@ export class CatalogQueue {
       if (selection.stage === "writing") continue;
       if (!this.target.eligible(selection, selection.kind)) {
         if (selection === this.decision) this.dismiss();
-        this.items.delete(projectKey(selection));
+        this.remove(selection);
         continue;
       }
       if (
@@ -359,12 +376,69 @@ export class CatalogQueue {
       this.approval.clear();
       return;
     }
+    this.lookAhead(first);
     // Withdrawing a paused head may reveal an item that never got a check.
     if (first.stage === "waiting") return this.checkNext();
     if (first.stage !== "ready" || !first.plan) return;
     if (first.plan.ticket === null)
       return this.checking < MAX_CHECKS ? this.check(first) : undefined;
+    if (first.preparing) return;
     return this.download(first, first.plan.ticket, first.plan);
+  }
+
+  private release(handle: number) {
+    // Cleanup is idempotent and offers also expire in the native cache.
+    void api.releaseCatalogPrefetch(!!this.target.server, handle).catch(() => {});
+  }
+
+  private remove(selection: Selection) {
+    if (selection.handle !== undefined) this.release(selection.handle);
+    this.items.delete(projectKey(selection));
+    if (!this.disposed && !this.active) this.target.drained?.();
+  }
+
+  // Reserve one slot for the writer unless it is itself awaiting a transfer.
+  // Read ahead only through consecutive, approved selections. A later selection
+  // never needs to download a dependency already covered by an earlier one.
+  private lookAhead(first: Selection) {
+    const limit = MAX_TRANSFERS - (first.preparing ? 0 : 1);
+    if (this.preparing >= limit) return;
+    const reserved = new Set<string>();
+    let ahead = 0;
+    for (const selection of this.items.values()) {
+      if (selection.stage !== "ready" && selection.stage !== "writing") break;
+      if (selection !== first && ++ahead > MAX_AHEAD) break;
+      const handle = selection.handle;
+      if (selection !== first && handle !== undefined && !selection.started) {
+        const skip = selection.approved.map((f) => f.sha1).filter((hash) => reserved.has(hash));
+        void this.prepare(selection, handle, skip);
+        if (this.preparing >= limit) break;
+      }
+      for (const file of selection.approved) reserved.add(file.sha1);
+    }
+  }
+
+  private async prepare(selection: Selection, handle: number, skip: string[]) {
+    this.preparing++;
+    selection.started = true;
+    selection.preparing = true;
+    try {
+      await this.observer?.flush();
+      if (
+        this.items.get(projectKey(selection)) !== selection ||
+        this.paused ||
+        !this.target.writable()
+      )
+        return;
+      await api.prefetchCatalog(!!this.target.server, handle, skip);
+    } catch {
+      // Read-ahead is optional. The writer still requires a durable journal,
+      // a fresh plan, and a verified download before making any change.
+    } finally {
+      this.preparing--;
+      selection.preparing = false;
+      void this.advance();
+    }
   }
 
   private approve(selection: Selection, plan: InstallPreview) {
@@ -386,7 +460,7 @@ export class CatalogQueue {
         await this.observer.flush();
         if (this.current !== selection) return;
         if (selection.withdrawn || !this.target.writable()) {
-          if (selection.withdrawn) this.items.delete(projectKey(selection));
+          if (selection.withdrawn) this.remove(selection);
           else selection.stage = "paused";
           return this.advance();
         }
@@ -407,7 +481,7 @@ export class CatalogQueue {
       }
       this.stale(selection);
     } else {
-      this.items.delete(projectKey(selection));
+      this.remove(selection);
     }
     return this.advance();
   }
@@ -419,7 +493,7 @@ export class CatalogQueue {
 
   private resetQueue() {
     this.dismiss();
-    this.items.clear();
+    for (const item of this.items.values()) this.remove(item);
     this.approval.clear();
   }
 
@@ -433,7 +507,7 @@ export class CatalogQueue {
 
   cancelInstall(preview = this.preview) {
     if (!this.decision || preview !== this.preview) return;
-    this.items.delete(projectKey(this.decision));
+    this.remove(this.decision);
     this.dismiss();
     return this.advance();
   }

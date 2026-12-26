@@ -73,7 +73,7 @@
   const irisStatus = $derived(actions.status(IRIS));
   const labels = $derived({
     done: t("catalog.remove"),
-    available: actions.reading ? t("instance.loadingMore") : t("instance.add"),
+    available: t("project.install"),
   });
   const numberFormat = $derived(new Intl.NumberFormat(locale(), { notation: "compact" }));
 
@@ -183,11 +183,7 @@
   <div class="manual iris" role="alert">
     <p>{t("content.needIris")}</p>
     {#if irisStatus && irisStatus !== "done"}
-      <CatalogInstallStatus
-        status={irisStatus}
-        title="Iris"
-        owner={actions.queue.dependencyOf(IRIS)}
-      />
+      <CatalogInstallStatus title="Iris" owner={actions.queue.dependencyOf(IRIS)} />
     {:else}
       <button
         type="button"
@@ -225,7 +221,7 @@
       onshow={() => showProject(hit)}
     >
       {#if status && status !== "done"}
-        <CatalogInstallStatus {status} title={hit.title} owner={actions.queue.dependencyOf(hit)} />
+        <CatalogInstallStatus title={hit.title} owner={actions.queue.dependencyOf(hit)} />
       {:else}
         {const label = $derived(labels[status ?? "available"])}
         <button

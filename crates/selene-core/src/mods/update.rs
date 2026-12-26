@@ -106,6 +106,7 @@ pub(super) async fn install_new(
     client: &Client,
     game_dir: &Path,
     files: Vec<Download>,
+    transfers: Option<&download::CatalogTransfers>,
     on_progress: impl Fn(Progress) + Sync,
 ) -> Result<()> {
     if files.is_empty() {
@@ -115,7 +116,7 @@ pub(super) async fn install_new(
     let (changes, downloads) = tokio::task::spawn_blocking(move || prepare_new(&root, files))
         .await
         .map_err(|err| Error::io(game_dir, io::Error::other(err)))??;
-    download::download_all(client, downloads, DOWNLOAD_CONCURRENCY, on_progress).await?;
+    download::catalog::download(client, transfers, downloads, on_progress).await?;
     let root = game_dir.to_owned();
     edit(game_dir, move || {
         for (_, path) in &changes.moves {
