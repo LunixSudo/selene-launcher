@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Labels missing from the file are left alone, so nothing is ever taken off an issue.
+      # Keep labels missing from the file so existing issues keep their labels.
       - name: Create or update the labels
         env:
           GH_TOKEN: ${{ github.token }}

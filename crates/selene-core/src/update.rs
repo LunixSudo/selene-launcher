@@ -34,12 +34,12 @@ struct Asset {
     name: String,
     browser_download_url: String,
     size: u64,
-    /// `sha256:<hex>`, which GitHub computes on upload.
+    /// GitHub computes `sha256:<hex>` when the file is uploaded.
     digest: Option<String>,
 }
 
-/// The newest release if it is newer than `current` and ships a verifiable installer.
-/// Only Windows updates itself; on Linux the package manager or a new download does.
+/// Returns a Windows release newer than `current` if the latest release includes an installer we
+/// can verify. On Linux, update through the package manager or download a new copy.
 pub async fn check(client: &Client, current: &str) -> Result<Option<Update>> {
     if !cfg!(windows) {
         return Ok(None);
@@ -54,7 +54,7 @@ async fn latest_release(client: &Client, url: &str) -> Result<Option<Release>> {
         .get(url)
         .header("Accept", "application/vnd.github+json");
     match crate::http::catalog_json(client, request).await {
-        // GitHub answers this way while the repository has no release yet.
+        // GitHub returns this status until the first release.
         Err(crate::Error::Http(error))
             if error.status() == Some(reqwest::StatusCode::NOT_FOUND) =>
         {
@@ -92,7 +92,7 @@ fn select_update(release: Release, current: &str) -> Option<Update> {
     })
 }
 
-/// Downloads the installer into `dir` and checks it against the digest GitHub published.
+/// Downloads the installer to `dir` and checks it against GitHub's digest.
 pub async fn download(client: &Client, update: &Update, dir: &Path) -> Result<PathBuf> {
     let path = dir.join(format!("{INSTALLER_PREFIX}{}.exe", update.version));
     download::verified::<Sha256>(

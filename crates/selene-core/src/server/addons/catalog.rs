@@ -1,5 +1,5 @@
-//! Preparing a later selection is read-only. Only the next write receives a
-//! ticket, bound to the exact server, installed files and resolved downloads.
+//! Preview later selections without writing to disk. Only the next install gets a ticket for this
+//! server, the files on disk and the downloads we picked.
 
 use std::path::{Path, PathBuf};
 
@@ -52,8 +52,8 @@ impl AddonPreviews {
         project: ProjectRef,
         queued_files: Option<Vec<Addon>>,
     ) -> Result<InstallPreview> {
-        // Use the visible inventory for read-ahead instead of hashing every JAR
-        // for each click. Only a fresh inventory from disk can produce a ticket.
+        // Use the list on screen to preview queued installs. Hashing every JAR on every click is
+        // slow. Read the files again before issuing a ticket.
         let queued = queued_files.is_some();
         let installed = match queued_files {
             Some(files) => files,
@@ -67,8 +67,7 @@ impl AddonPreviews {
                 curseforge::plan(api, server, &installed, &project.id, None).await?
             }
         };
-        // Catalogs supply canonical project IDs. Manual entry also allows slugs
-        // and continues to use the direct installer.
+        // The catalog passes project IDs. The direct installer also accepts slugs typed by hand.
         if selected.first().is_none_or(|f| f.id != project.id) {
             return Err(invalid("invalidAddon"));
         }

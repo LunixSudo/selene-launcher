@@ -15,16 +15,16 @@ use crate::{Error, Result, fs};
 const SITE: &str = "optifine.net";
 const DOWNLOADS: &str = "https://optifine.net/downloads";
 const MIRROR: &str = "https://optifine.net/adloadx";
-/// The list changes a few times a year; this spares a second download when the window opens
-/// right after the button checked the list.
+/// Reuse the list the button just fetched when the window opens. It only changes a few times a
+/// year.
 const PAGE_KEPT: Duration = Duration::from_mins(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OptifineState {
-    /// A Forge instance whose game version has a build.
+    /// A Forge instance with an available `OptiFine` build for its game version.
     Available,
-    /// Some `OptiFine` jar is in the mods folder already, switched on or off.
+    /// The mods folder already contains an `OptiFine` JAR, enabled or disabled.
     Installed,
     Unavailable,
 }
@@ -129,8 +129,8 @@ impl Content<'_> {
             .await
             .map_err(|err| Error::io(&mods, err))?;
 
-        // There is no published checksum. A fresh staging directory keeps an old
-        // partial download from passing the downloader's existing-file check.
+        // `OptiFine` doesn't publish a checksum. Use an empty staging directory so the downloader
+        // can't mistake a partial file for a complete one.
         let staging = tempfile::tempdir_in(&mods).map_err(|err| Error::io(&mods, err))?;
         let path = staging.path().join(&file.name);
         download::download_all(
@@ -215,9 +215,9 @@ fn is_site(host: &str) -> bool {
             .is_some_and(|sub| sub.ends_with('.'))
 }
 
-// A slow listing may stop after the desired Minecraft section. Only names
-// from finished sections can be used to open the official site. The actual
-// download still requires a user action there and a separate archive check.
+// A slow response can stop after the requested Minecraft section. Only use names from complete
+// sections to open the official site. The player still starts the download there and we check the
+// archive separately.
 pub(super) struct Builds {
     fetched: Instant,
     files: std::collections::HashMap<String, String>,
@@ -292,7 +292,7 @@ impl Builds {
     }
 }
 
-/// Prefer a stable release to a preview from the same Minecraft section.
+/// Prefer a stable release over a preview for the same Minecraft version.
 fn preferred_jar(section: &str) -> Option<&str> {
     let mut preview = None;
     for link in section.split("optifine.net/adloadx?f=").skip(1) {

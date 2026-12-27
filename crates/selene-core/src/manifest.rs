@@ -62,14 +62,15 @@ impl VersionManifest {
             .map(Self::plain)
     }
 
-    /// Like [`Self::fetch`], falling back to the copy saved at `path` when offline.
+    /// Like [`Self::fetch`], with an offline fallback to the copy at `path`.
     pub async fn fetch_cached(client: &Client, path: &Path) -> Result<Self> {
         cache::get_json(client, VERSION_MANIFEST_URL, path)
             .await
             .map(Self::plain)
     }
 
-    /// Version ids name folders, so one from a mirror that would lead out of them is dropped.
+    /// Version IDs become folder names. Discard IDs from mirrors that could escape the versions
+    /// folder.
     fn plain(mut self) -> Self {
         self.versions
             .retain(|version| crate::fs::is_plain_relative(&version.id));
@@ -80,7 +81,7 @@ impl VersionManifest {
         self.versions.iter().find(|version| version.id == id)
     }
 
-    /// Versions of the given kind, newest first, as Mojang orders them.
+    /// Lists versions of the requested kind in Mojang's order, newest first.
     pub fn of_kind(&self, kind: VersionKind) -> impl Iterator<Item = &VersionEntry> {
         self.versions
             .iter()

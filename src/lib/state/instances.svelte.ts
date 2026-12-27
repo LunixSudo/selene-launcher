@@ -104,7 +104,7 @@ export const library = new InstanceLibrary();
 let listing: Promise<void> | undefined;
 let listChanged = false;
 
-/** Navigation and background preparation can request the same list during startup. */
+/** Navigation and background preparation can both request this list at startup. */
 export function loadInstances(): Promise<void> {
   listing ??= readInstances();
   return listing;
@@ -117,7 +117,7 @@ export function refreshInstances() {
 
 async function readInstances() {
   library.loading = true;
-  // All callers wait for a fresh snapshot if the library changes during a read.
+  // If the library changes mid-read, every caller waits for a fresh snapshot.
   do {
     listChanged = false;
     try {
@@ -201,10 +201,10 @@ async function installStarterMods({ id, name, createdAt }: Instance, mods: reado
   if (library.byId.get(id)?.createdAt === createdAt && !library.tasks.has(id)) prepare(id);
 }
 
-/** Background downloads of new instances, which a start has to wait for. */
+/** Launching a new instance waits for its background download to finish. */
 const preparing = new SvelteMap<string, Promise<boolean>>();
 
-/** Downloads the instance's game right away, so the first start is quick. */
+/** Download the game files now to speed up the first launch. */
 export function prepare(id: string, { startup = false } = {}) {
   if (starting.has(id) || library.launches.get(id)?.status === "running" || pendingPack(id)) return;
   const createdAt = library.byId.get(id)?.createdAt;
@@ -238,7 +238,7 @@ export function prepare(id: string, { startup = false } = {}) {
   preparing.set(id, task);
   const show = () => library.setLaunch(id, { status: "preparing", stage: null, percent: 0 });
   if (startup) {
-    // A startup check can finish from disk before any progress is reported.
+    // A startup check can finish using local files before it reports progress.
     delay = setTimeout(() => {
       if (current() && !library.launches.has(id)) show();
     }, 350);
@@ -248,16 +248,16 @@ export function prepare(id: string, { startup = false } = {}) {
   return task;
 }
 
-/** Instances the player pressed Play on, as opposed to downloads of their own. */
+/** Track instances the player asked to launch. Exclude background downloads. */
 const starting = new SvelteSet<string>();
-/** Errors a start fixes by signing in. */
+/** Launch errors that signing in can resolve. */
 const SIGN_IN_KINDS = new Set<CommandError["kind"]>(["notSignedIn", "sessionExpired"]);
 
 function pendingPack(id: string) {
   return library.byId.get(id)?.pack?.installing;
 }
 
-/** Downloads the games of all instances one after another, at startup and after signing in. */
+/** Download each instance's game files in sequence at startup and after sign-in. */
 export async function prepareAll() {
   if (!library.loaded) {
     await loadInstances();
@@ -267,7 +267,7 @@ export async function prepareAll() {
     if (!instance || instance.createdAt !== createdAt) continue;
     const { pack } = instance;
     if (pack?.installing) {
-      // Retry automatically once per session. A failed retry waits for the player.
+      // Retry automatically once per session. After that, wait for a manual retry.
       if (!library.packErrors.has(id)) void resumePack(instance);
       continue;
     }
@@ -277,7 +277,7 @@ export async function prepareAll() {
   }
 }
 
-/** Resume only the release recorded on disk, even if the catalog has changed. */
+/** Resume only the release saved on disk, even if the catalog has changed. */
 export async function resumePack(instance: Instance) {
   const version = instance.pack?.installing;
   if (!version || library.tasks.get(instance.id) || pendingPack(instance.id) !== version) return;
@@ -321,7 +321,7 @@ export async function updatePack(
     prepare(id);
     return result;
   } catch (error) {
-    // A final write can fail after the target version was saved.
+    // The final write can fail after the target version is already on disk.
     if (!pack?.installing) await refreshInstances();
     if (isCommandError(error) && error.kind === "cancelled") return null;
     if (!sameTarget()) return null;
@@ -334,7 +334,7 @@ export async function updatePack(
   }
 }
 
-/** Only the owning catalog may enqueue behind its own active transfer. */
+/** Only the catalog running this transfer can queue work behind it. */
 export function filesBusy(id: string, queueBehindInstall?: boolean) {
   if (queueBehindInstall === undefined && library.catalogInstalls.has(id)) return true;
   const status = library.launches.get(id)?.status;
@@ -363,7 +363,7 @@ function downloadFor(id: string) {
   return launch?.status === "preparing" ? launch : null;
 }
 
-// Keep the membership of the queue independent of its changing file counts and percentages.
+// Keep queue membership stable as file counts and percentages change.
 const downloading = $derived.by(() => {
   const active = new Set([...library.tasks.keys(), ...library.updatingPacks.keys()]);
   for (const [id, launch] of library.launches) {
@@ -491,7 +491,7 @@ export async function deleteInstance({ id, createdAt }: InstanceRef) {
   if (settings.pinned.includes(id)) settings.pinned = settings.pinned.filter((pin) => pin !== id);
 }
 
-/** Starts the game in its menu, or joins the requested server or local world. */
+/** Open the main menu, join the requested server or load the requested local world. */
 export function play(
   id: string,
   server: string | null = null,
@@ -500,10 +500,10 @@ export function play(
   return start(id, server, world, true);
 }
 
-/** Without an account that can play, the sign-in opens and the game starts after it, once. */
+/** If no account can play, prompt for sign-in and retry the launch once. */
 async function start(id: string, server: string | null, world: string | null, maySignIn: boolean) {
-  // Only a background download can be taken over. The launch command can resolve
-  // just before game-started arrives, while the button still shows progress.
+  // Only a background download can be reused. The launch command can finish
+  // before game-started arrives, while the button still shows progress.
   const target = library.byId.get(id);
   if (filesBusy(id)) return;
   const player = session.active;
@@ -515,7 +515,7 @@ async function start(id: string, server: string | null, world: string | null, ma
   let needsSignIn: CommandError | null = null;
   try {
     if (pending) {
-      // Reusing the transfer keeps in-flight files and their verified progress.
+      // Reuse the transfer to keep active file downloads and their verified progress.
       const ready = await pending;
       if (current?.status === "preparing" && current.cancelQueuedPlay) return;
       if (session.active !== player || library.byId.get(id)?.createdAt !== target?.createdAt)
@@ -559,7 +559,7 @@ async function start(id: string, server: string | null, world: string | null, ma
   }
 }
 
-/** Stops a start that is still downloading; the Play button comes back as it was. */
+/** Cancel the download during launch and restore the Play button. */
 export async function cancelStart(id: string) {
   const launch = library.launches.get(id);
   if (launch?.status !== "preparing" || launch.cancelling) return;
@@ -580,7 +580,7 @@ export function instanceName(id: string) {
   return library.byId.get(id)?.name ?? id;
 }
 
-/** Asks the game to save and quit; the button says so until it has. */
+/** Ask the game to save and quit. Keep that status on the button until it exits. */
 export async function stop(id: string) {
   const launch = library.launches.get(id);
   if (launch?.status !== "running" || launch.stopping) return;
@@ -599,7 +599,7 @@ export async function stop(id: string) {
   }
 }
 
-/** What Discord shows under the launcher's name: the running instance, or nothing much. */
+/** Discord shows the running instance or an idle message below the launcher's name. */
 export function discordPresence(): DiscordPresence {
   for (const [id, launch] of library.launches) {
     if (launch.status !== "running") continue;

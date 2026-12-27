@@ -1,9 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-/// Mojang's rule lists decide which libraries and arguments apply on this machine.
+/// Mojang's rules select the libraries and launch arguments for this machine.
 ///
-/// With no rules everything applies. Otherwise nothing applies until a matching rule allows it,
-/// and the last matching rule wins.
+/// No rules means allow. With rules, start by denying access and use the last matching rule.
 pub fn allowed(rules: &[Rule], env: &Environment) -> bool {
     if rules.is_empty() {
         return true;
@@ -47,7 +46,7 @@ pub struct Features {
     pub is_quick_play_realms: Option<bool>,
 }
 
-/// The machine and launch options rules are checked against.
+/// System and launch options used to evaluate the rules.
 #[derive(Debug, Clone, Copy)]
 pub struct Environment {
     pub os: &'static str,
@@ -88,8 +87,7 @@ impl Rule {
 }
 
 impl Features {
-    /// Every feature the rule names must have the same value in the launch options; a feature
-    /// the launch options leave unset counts as `false`.
+    /// Every named feature must match the launch options. Missing features count as `false`.
     fn satisfied_by(self, enabled: Features) -> bool {
         let pairs = [
             (self.is_demo_user, enabled.is_demo_user),

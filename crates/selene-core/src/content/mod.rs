@@ -32,7 +32,7 @@ pub use labels::ContentLabel;
 pub use modpacks::{PackDownload, PackVersion};
 pub use packs::{ImportResult, Pack, PackFormat};
 
-/// Borrow the same clients, files and caches for each operation on a profile.
+/// Each operation borrows the same clients, files and caches for this profile.
 pub struct Content<'a> {
     pub client: &'a Client,
     pub curseforge: Option<&'a CurseForge>,
@@ -78,7 +78,7 @@ pub struct CategoryTag {
     name: String,
 }
 
-/// Where an installed file came from, when either site recognises it.
+/// Source of an installed file, if either catalog recognizes it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ProjectRef {
     pub source: Source,
@@ -88,13 +88,13 @@ pub struct ProjectRef {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Issue {
-    /// A required mod is not installed; `project` is where to get it.
+    /// A required mod is missing. `project` points to its download.
     Requires { title: String, project: ProjectRef },
-    /// A matching file already exists. Offer to enable it instead of downloading again.
+    /// The file is already here. Offer to enable it without downloading a second copy.
     DisabledDependency { title: String },
-    /// An installed mod is marked as incompatible with this one.
+    /// An installed mod conflicts with this one.
     ConflictsWith { title: String },
-    /// Another enabled file, named by `title`, is the same mod: often an older copy added
+    /// Another enabled file named `title` provides the same mod. It's often an older copy installed
     /// by hand.
     Duplicate { title: String },
 }
@@ -109,7 +109,7 @@ pub struct InstalledFile {
     version_number: Option<String>,
     project: Option<ProjectRef>,
     issues: Vec<Issue>,
-    /// `None` when neither site knows the file.
+    /// `None` if neither catalog recognizes the file.
     fits_version: Option<bool>,
 }
 
@@ -117,7 +117,7 @@ pub struct InstalledFile {
 #[serde(rename_all = "camelCase")]
 pub struct InstallResult {
     installed: usize,
-    /// Files whose authors only allow downloads from the CurseForge website.
+    /// Files the author only allows players to download from the CurseForge website.
     manual: Vec<ManualDownload>,
 }
 
@@ -213,7 +213,7 @@ pub struct PlannedFile {
     pub(crate) kind: ContentKind,
     pub(crate) sha1: String,
     pub(crate) title: String,
-    /// `false` for dependencies that come along with the picked projects.
+    /// `false` for dependencies pulled in by the selected projects.
     pub(crate) requested: bool,
 }
 
@@ -222,7 +222,7 @@ pub struct PlannedFile {
 pub struct InstallPreview {
     /// Only a plan prepared for the next write has a single-use ticket.
     pub(crate) ticket: Option<u32>,
-    /// May populate temporary storage only, never authorizes an installation.
+    /// Can fill temporary storage. It never grants permission to install.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) prefetch: Option<u32>,
     pub(crate) mods: Vec<PlannedFile>,
@@ -238,7 +238,7 @@ pub struct ProjectVersion {
     published: Option<String>,
     /// `release`, `beta` or `alpha`.
     channel: &'static str,
-    /// Markdown for Modrinth, HTML for CurseForge; CurseForge sends it separately.
+    /// Modrinth returns Markdown. CurseForge sends HTML in a separate request.
     changelog: Option<String>,
 }
 
@@ -259,11 +259,11 @@ pub struct ProjectPage {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VersionChange {
-    /// Mods that have a build for the new version and will be swapped for it.
+    /// Mods we'll replace with builds for the new game version.
     updated: Vec<ContentUpdate>,
-    /// Mods with no build for the new version; they get disabled, not deleted.
+    /// Mods without a build for the new game version. Disable them and keep the files.
     incompatible: Vec<String>,
-    /// Mods neither site could check; they stay as they are.
+    /// Leave mods alone if neither catalog could check them.
     unknown: Vec<String>,
 }
 
@@ -272,7 +272,7 @@ impl Content<'_> {
         self.curseforge.ok_or(Error::CurseForgeUnavailable)
     }
 
-    /// Data packs live under a selected world. Other add-ons belong to the instance.
+    /// Data packs belong to the selected world. Other add-ons belong to the instance.
     pub fn content_dir(
         &self,
         instance_id: &str,
@@ -286,7 +286,7 @@ impl Content<'_> {
         Ok(game_dir)
     }
 
-    /// CurseForge mod ids of the files it recognises, keyed by the file's SHA-1.
+    /// CurseForge mod IDs for recognized files, keyed by SHA-1.
     async fn curseforge_matches(
         &self,
         curseforge: &CurseForge,
@@ -322,7 +322,7 @@ fn curseforge_id(id: &str) -> Result<u32> {
     id.parse().map_err(|_| Error::NoCompatibleVersion)
 }
 
-/// The instance's loader, which mods and shaders need. Resource packs run anywhere.
+/// Mods and shaders need the instance's loader. Resource packs work across loaders.
 fn loader_for(instance: &Instance, kind: ContentKind) -> Result<Option<Loader>> {
     let loader = instance.loader.as_ref().map(|loader| loader.loader);
     match (kind, loader) {
@@ -331,7 +331,7 @@ fn loader_for(instance: &Instance, kind: ContentKind) -> Result<Option<Loader>> 
     }
 }
 
-/// CurseForge only tags mod files with a loader.
+/// CurseForge only adds loader tags to mod files.
 fn curseforge_loader(kind: ContentKind, loader: Option<Loader>) -> Option<Loader> {
     loader.filter(|_| kind == ContentKind::Mod)
 }

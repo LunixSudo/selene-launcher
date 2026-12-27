@@ -6,7 +6,7 @@
   let text = $state<string | null>(null);
   let failed = $state(false);
 
-  // Going back, not forward to the settings, keeps their own Back button from returning here.
+  // Use the history entry so Back in Settings won't reopen the licenses page.
   function back(event: MouseEvent) {
     if (goBack()) {
       event.preventDefault();

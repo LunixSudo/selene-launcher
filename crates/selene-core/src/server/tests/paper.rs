@@ -27,7 +27,7 @@ pub(super) async fn check_suggestions(listener: completions::Listener) {
         .expect("Plugin did not connect")
         .flatten()
         .expect("Plugin disconnected");
-    // A supplementary character must not close the channel for subsequent requests.
+    // A character outside the BMP takes two UTF-16 code units. The next request should still work.
     let matches = client
         .suggest(format!("say {DRAFT}\u{1f319}"))
         .await

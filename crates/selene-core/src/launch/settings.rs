@@ -36,7 +36,7 @@ pub fn set_option(game_dir: &Path, key: &str, value: &str) -> Result<()> {
     editor::write_bytes(&path, &updated, original.as_deref()).map_err(edit_error)
 }
 
-// Older versions can write settings in the system encoding.
+// Older versions may save settings in the system encoding.
 fn replace_option(bytes: &[u8], key: &[u8], value: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len() + key.len() + value.len() + 3);
     let mut found = false;

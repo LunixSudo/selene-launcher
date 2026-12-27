@@ -35,7 +35,7 @@ static HOME: LazyLock<Option<Regex>> = LazyLock::new(|| {
     home_pattern(home.to_str()?)
 });
 
-// Mods may print a credential in a header, a URL or a list of launch arguments.
+// Mods can log credentials in headers, URLs or launch arguments.
 static CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?ix)

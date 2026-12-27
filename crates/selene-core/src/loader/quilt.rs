@@ -80,7 +80,7 @@ impl Artifact {
     }
 }
 
-/// The generated profile omits hashes present in the official version record.
+/// The official version record includes hashes the generated profile leaves out.
 pub(crate) async fn fill_quilt_hashes(
     client: &Client,
     url: &str,
@@ -162,7 +162,7 @@ pub(super) async fn prefer_meta<T>(
     match response {
         Err(Error::NoLoader) => alternate.await,
         Err(err) if http::can_try_alternate_metadata(&err) => match alternate.await {
-            // A missing alternate alone cannot rule out a supported version.
+            // A missing alternate alone doesn't tell us whether the version is supported.
             Err(Error::NoLoader) => Err(err),
             result => result,
         },
@@ -222,8 +222,8 @@ impl Metadata {
         self.components(Side::Server)
     }
 
-    /// Quilt Meta v3 sometimes publishes the coordinates before profile/json.
-    /// Keep the library order and JVM flags from its `LauncherProfileCollectorV3`.
+    /// Quilt Meta v3 may list coordinates before profile/json is ready. Match the library order and
+    /// JVM flags from `LauncherProfileCollectorV3`.
     pub(super) fn client_profile(self, game: &str, java: u32) -> VersionPatch {
         let (main_class, libraries) = self.components(Side::Client);
         let jvm = if java >= 17 {

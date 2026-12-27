@@ -16,7 +16,8 @@ export function fold(node: HTMLElement, { edge = 0 } = {}): TransitionConfig {
     duration: height < 100 ? 175 : 280,
     easing: sineInOut,
     css: (progress, remaining) => {
-      // Reserve most of the motion for the first screen, even in a library of hundreds.
+      // Keep most of the animation on the first screen even when the library has hundreds of
+      // entries.
       const tail = Math.max(0, 4 * progress - 3);
       const size = responsive
         ? `calc-size(auto, min(size, 100vh) * ${progress - tail} + size * ${tail})`
@@ -30,7 +31,7 @@ export function fold(node: HTMLElement, { edge = 0 } = {}): TransitionConfig {
   };
 }
 
-// The backdrop follows short results without resizing the scrollable list itself.
+// Fit the backdrop to short results without resizing the scrollable list.
 export function fitCatalog(panel: HTMLElement) {
   const viewport = panel.closest<HTMLElement>('[role="tabpanel"], .scroll');
   if (!viewport) return;
@@ -66,10 +67,10 @@ export function fitCatalog(panel: HTMLElement) {
 
 const painted = new WeakSet<Element>();
 
-// A cache hit can replace the placeholder before the browser paints the first frame.
+// A cached result can replace the placeholder before the first paint.
 export function trackPlaceholder(node: HTMLElement) {
   const viewport = node.closest<HTMLElement>('[role="tabpanel"], .scroll');
-  // Only actual rows should make the panel scroll.
+  // Only the rows should make the panel scroll.
   const size = new ResizeObserver(([entry]) => {
     if (!viewport || !entry) return;
     const top = node.getBoundingClientRect().top - viewport.getBoundingClientRect().top;

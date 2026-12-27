@@ -12,7 +12,7 @@ const JAR: Option<&[u8]> = Some(include_bytes!(
 #[cfg(not(feature = "bundled-paper"))]
 const JAR: Option<&[u8]> = None;
 
-// Exact builds exercised with the companion. Do not extrapolate to new releases or forks.
+// Only these builds passed the plugin tests. New versions and forks need their own checks.
 const TESTED: &[(Engine, &str, &str)] = &[
     (Engine::Paper, "1.7.10", "2025"),
     (Engine::Paper, "1.8.8", "445"),
@@ -107,7 +107,7 @@ const TESTED: &[(Engine, &str, &str)] = &[
     (Engine::Purpur, "26.3", "2662"),
 ];
 
-// Tested builds that upstream explicitly labels experimental. Never install by default.
+// Upstream marks these tested builds as experimental. Never install on them by default.
 const MANUAL_ONLY: &[(Engine, &str, &str)] = &[
     (Engine::Purpur, "26.4", "2667"),
     (Engine::Purpur, "26.4.1", "2668"),
@@ -133,8 +133,8 @@ fn supported(server: &Server, manual: bool) -> bool {
     TESTED.contains(&target) || (manual && MANUAL_ONLY.contains(&target))
 }
 
-// Only called in the private staging directory of a fresh installation. An existing
-// plugins directory (including a link or disabled / renamed copy) belongs to its owner.
+// Only run in the staging folder of a new server. Leave an existing plugins folder alone, even if
+// it's a link or contains a disabled or renamed copy.
 fn install(dir: &Path, jar: &[u8]) -> io::Result<()> {
     std::fs::create_dir(dir.join("plugins"))?;
     write_new(dir, jar)
@@ -194,7 +194,7 @@ fn requested(dir: &Path, jar: &[u8], action: Setup) -> Result<()> {
     match action {
         Setup::Install => write_new(dir, jar).map_err(|e| Error::io(plugins, e)),
         Setup::Enable => {
-            // Other versions and third-party files can only be enabled in the addon manager.
+            // Use the add-on manager to enable other versions or third-party files.
             crate::fs::check_unlinked(dir, Path::new(DISABLED))?;
             let metadata = disabled
                 .symlink_metadata()

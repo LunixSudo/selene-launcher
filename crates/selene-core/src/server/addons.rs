@@ -93,8 +93,8 @@ async fn read_addons(path: &Path) -> Result<Vec<Addon>> {
     Ok(found)
 }
 
-// tempfile uses the platform's no-replace operation. On failure the source must survive,
-// including when the source is an owner's manually installed plugin.
+// tempfile can move a file without overwriting the destination. Turn off cleanup so a failed move
+// keeps the original, which might be a plugin the owner installed by hand.
 pub(super) fn move_new(from: &Path, to: &Path) -> Result<()> {
     let mut path = tempfile::TempPath::try_from_path(from).map_err(|e| Error::io(from, e))?;
     path.disable_cleanup(true);
@@ -457,7 +457,7 @@ async fn install_files(
     }
     let staged: Vec<_> = downloads.iter().map(|d| d.path.clone()).collect();
     download::catalog::download(client, transfers, downloads, |_| {}).await?;
-    // Validate the entire plan before the first file becomes visible to the server.
+    // Check the whole plan before the server can see any of the files.
     let engine = server.engine;
     let version = server.version.clone();
     let mut staged = tokio::task::spawn_blocking(move || {
@@ -469,7 +469,8 @@ async fn install_files(
     .await
     .map_err(|_| invalid("invalidAddon"))??;
     if replacing.is_none() {
-        // A restored queue can skip an installed parent only if it went in last.
+        // Install the parent last. If it's already there when the queue resumes, its dependencies
+        // are there too.
         staged.rotate_left(1);
     }
     publish(path, &staged, replacing).await?;
@@ -490,7 +491,7 @@ async fn publish(path: &Path, staged: &[PathBuf], replacing: Option<&Addon>) -> 
     } else {
         None
     };
-    // No await points from the first rename through commit or rollback.
+    // Don't await anything between the first rename and the end of the commit or rollback.
     for (index, (file, dest)) in staged.iter().zip(&destinations).enumerate() {
         if let Err(err) = move_new(file, dest) {
             let mut rollback_error = None;

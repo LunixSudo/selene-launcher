@@ -87,8 +87,8 @@ impl Listener {
         server_ready: impl Future<Output = ()>,
         notify: impl Fn(Option<Client>),
     ) {
-        // A first start can spend several minutes fetching libraries before enabling plugins.
-        // The caller drops this future on process exit, even if the server never reports ready.
+        // The first start can take minutes to download libraries before plugins load. The caller
+        // drops this future when the server exits, even if it never reported ready.
         let deadline = async {
             server_ready.await;
             tokio::time::sleep(Duration::from_secs(30)).await;
@@ -112,7 +112,7 @@ impl Listener {
             if request.reply.is_closed() {
                 continue;
             }
-            // Abandon an incomplete frame with its socket so it can never satisfy a later request.
+            // Close the socket with the incomplete frame so the next request can't pick it up.
             let Ok(Ok(labels)) =
                 timeout(RESPONSE_TIMEOUT, exchange(&mut stream, &request.prefix)).await
             else {

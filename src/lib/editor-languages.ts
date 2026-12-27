@@ -1,8 +1,8 @@
 import type { StreamParser } from "@codemirror/language";
 import type { Extension } from "@codemirror/state";
 
-// Keep the filename index independent of the editor and its parsers. Opening a
-// folder should not download CodeMirror, even when it contains source files.
+// Keep the file name index separate from the editor and its parsers. Opening a folder with source
+// files shouldn't download CodeMirror.
 function language(extensions: string, load: () => Promise<Extension>) {
   return { extensions: extensions.split(" "), load };
 }

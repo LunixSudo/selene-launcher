@@ -1,7 +1,7 @@
 <script lang="ts">
   import { watchTexture } from "#lib/skin-texture.ts";
 
-  /** Draws one rectangle of a texture, plus an optional overlay from elsewhere in it. */
+  /** Crop a rectangle from the texture and optionally overlay another part of it. */
   let {
     src,
     x,

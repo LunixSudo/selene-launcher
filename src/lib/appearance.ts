@@ -1,4 +1,4 @@
-// Built-in icons and covers for instance cards. Icons are 24×24 stroke paths.
+// Built-in covers and icons for instance cards. Each icon uses a 24×24 stroke path.
 
 export const ICONS = {
   cube: "M12 2 21 7v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10M3 11l3 1.7v2.6l3 1.6v-2.6l3 1.7 4-2.2V11l2.5-1.4",
@@ -26,7 +26,7 @@ export const ICONS = {
 type InstanceIcon = keyof typeof ICONS;
 export const ICON_KEYS = Object.keys(ICONS) as InstanceIcon[];
 
-/** Small tiles crop around the focus. The sky extends the scene above the horizon. */
+/** Crop small tiles around the focus point. Extend the sky above the horizon. */
 const SCENES: Record<string, { focus: [number, number]; sky: string }> = {
   moonlit: { focus: [50, 78], sky: "#7761d4" },
   plains: { focus: [30, 60], sky: "#5397ed" },
@@ -48,7 +48,7 @@ const GRADIENTS = {
   stone: "linear-gradient(135deg, #b8bcc8, #7d8394 55%, #4b505e)",
 };
 
-/** Every cover as a CSS `background` value. */
+/** CSS `background` values for all covers. */
 export const COVERS: Record<string, string> = {
   ...Object.fromEntries(
     Object.entries(SCENES).map(
@@ -65,7 +65,7 @@ export const COVERS: Record<string, string> = {
 
 export const DEFAULT_ICON = "cube";
 
-// Instances without a chosen cover still get a stable scene, picked from the id.
+// If the player hasn't picked a cover, use the instance ID to pick the same scene every time.
 function coverKey(id: string, cover: string | null): string {
   if (cover && Object.hasOwn(COVERS, cover)) return cover;
   return SCENE_KEYS[hash(id) % SCENE_KEYS.length] ?? "moonlit";

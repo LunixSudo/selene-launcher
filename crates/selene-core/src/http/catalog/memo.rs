@@ -1,5 +1,5 @@
-//! Share short-lived remote lookups across a burst of catalog clicks. Disk
-//! inventories, write tickets, confirmations and errors are never memoized.
+//! Reuse remote lookups across quick catalog clicks. Never cache disk scans, write tickets,
+//! confirmations or errors.
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};

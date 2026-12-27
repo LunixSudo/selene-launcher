@@ -167,7 +167,7 @@ pub(crate) async fn update_all(
     kind: ContentKind,
     world: Option<&str>,
 ) -> CommandResult<u32> {
-    // Checking for updates should not flash a progress bar when everything is current.
+    // Skip the progress bar if the update check finds nothing to install.
     let task = std::sync::OnceLock::new();
     Ok(launcher
         .content()

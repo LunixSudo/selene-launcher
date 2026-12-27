@@ -30,8 +30,8 @@ export const catalogStore = {
   save: (queues: SavedQueue[]) => invoke<void>("save_catalog_queue", { queues }),
 };
 
-// Keep only the newest waiting snapshot, but never let a slow earlier write
-// overwrite it. Writers and window shutdown wait for a durable checkpoint.
+// Keep only the newest pending snapshot. Finish older writes first so they can't overwrite it. Wait
+// for the save to reach disk before confirming the write or closing the window.
 export class CatalogJournal {
   private latest = "[]";
   private written = "[]";

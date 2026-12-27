@@ -1,5 +1,5 @@
-//! The queue belongs to the launcher, outside imported instances and servers.
-//! It records intent, never an executable install plan or a download URL.
+//! Keep the queue outside imported instances and servers. Save what the player chose. Never save an
+//! executable install plan or a download URL.
 use crate::error::CommandResult;
 use crate::state::Launcher;
 use selene_core::content::Source;
@@ -29,8 +29,8 @@ pub fn foreground() {
     BACKGROUND.store(false, Ordering::Release);
 }
 
-/// Keep the queue's `WebView` alive on close. A second launcher invocation
-/// brings it back, revoking the original request to close when idle.
+/// Keep the queue's `WebView` alive when the window closes. Opening Selene again cancels the
+/// request to quit once the queue finishes.
 #[tauri::command]
 #[expect(
     clippy::needless_pass_by_value,
@@ -196,8 +196,8 @@ fn save(dir: &Path, queues: &[Queue]) -> io::Result<()> {
         return Err(invalid());
     }
     fs::create_dir_all(dir)?;
-    // Flush the new contents before the atomic rename. A crash while writing
-    // must leave the previous queue readable. An empty array records completion.
+    // Flush the new queue before the atomic rename so the old one survives a crash during the
+    // write. An empty array means the queue finished.
     let mut next = tempfile::Builder::new()
         .prefix(".catalog-")
         .tempfile_in(dir)?;
@@ -216,8 +216,8 @@ async fn access<T: Send + 'static>(
         let _access = ACCESS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // Keep the journal serialized while a reader briefly prevents the
-        // atomic rename. Never acknowledge a snapshot before it is durable.
+        // Keep writes in order while a reader blocks the rename. Only confirm a snapshot once it's
+        // safely on disk.
         retry_locked_blocking(operation)
     })
     .await
@@ -270,7 +270,7 @@ mod tests {
         let count = attempts.clone();
         access(move || {
             if count.fetch_add(1, Ordering::Relaxed) == 0 {
-                // Allow reads and writes but not replacement during the first attempt.
+                // Allow reads and writes but block replacement on the first attempt.
                 let reader = File::options()
                     .read(true)
                     .share_mode(3)

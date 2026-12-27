@@ -19,7 +19,7 @@ function departure(action: Action) {
   };
 }
 
-// A backgrounded WebView can pause the compositor before the animation finishes.
+// The WebView can pause the compositor mid-animation when the window loses focus.
 async function play(action: Action) {
   const root = document.documentElement;
   if (document.hidden || root.dataset.motion !== "on" || !document.hasFocus()) return;
@@ -81,7 +81,7 @@ export function listenForClose(window: Window, canClose?: () => Promise<boolean>
       restore();
       return;
     }
-    // If the OS vetoes the close, make the window usable again.
+    // Make the window usable again if the OS cancels the close.
     setTimeout(() => {
       animation.cancel();
       restore();

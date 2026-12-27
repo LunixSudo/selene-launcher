@@ -63,14 +63,14 @@ async fn read_status(stream: &mut (impl AsyncRead + Unpin)) -> io::Result<Status
 }
 
 async fn request(port: u16) -> (TcpStream, Status) {
-    // Minecraft 1.21.4 status handshake (protocol 769) and status request.
+    // Minecraft 1.21.4 status handshake and request (protocol 769).
     let mut packet = vec![16, 0, 0x81, 6, 9];
     packet.extend_from_slice(b"127.0.0.1");
     packet.extend_from_slice(&port.to_be_bytes());
     packet.extend_from_slice(&[1, 1, 0]);
 
-    // Vanilla and Fabric can close the socket after "Done" until the first status
-    // is ready. Once the server sends any data, a truncated reply must fail.
+    // Vanilla and Fabric can close the socket after "Done" while the first status is still loading.
+    // Once we get any bytes, reject a truncated reply.
     let mut delay = Duration::from_millis(100);
     let mut stream = loop {
         let mut socket = TcpStream::connect((Ipv4Addr::LOCALHOST, port))

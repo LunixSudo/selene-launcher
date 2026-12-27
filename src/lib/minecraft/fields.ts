@@ -81,7 +81,7 @@ interface Members {
   nested: boolean;
 }
 
-// A comma only separates fields at the current depth, outside quoted values.
+// Split on commas only at this depth and outside quoted values.
 function members(text: string, from: number, alternatives = false): Members | undefined {
   const used = new Map<string, string>();
   let start = from;

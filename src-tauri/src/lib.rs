@@ -29,7 +29,7 @@ use crate::state::{Launcher, OnClose};
 pub(crate) const MAIN_WINDOW: &str = "main";
 
 const WEBVIEW2_URL: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
-/// What the uninstaller starts the launcher with when the player deletes everything.
+/// The uninstaller passes this flag when the player chooses to remove all data.
 const FORGET_ACCOUNTS_ARG: &str = "--forget-accounts";
 #[cfg(windows)]
 const REMOVE_SHORTCUTS_ARG: &str = "--remove-instance-shortcuts";
@@ -71,7 +71,7 @@ pub fn run() {
         return;
     }
     let app = tauri::Builder::default()
-        // A second start, say from a desktop shortcut, hands its request to the open window.
+        // Forward a second launch request, including one from a shortcut, to the open window.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if let Some(id) = launch_arg(&args) {
                 let _ = app.emit("launch-request", id);
@@ -243,7 +243,7 @@ pub fn run() {
     }
 }
 
-/// Where `setup` puts the data without a window to ask: the same folder Tauri names.
+/// Find the same data folder `setup` uses when there's no Tauri window to ask.
 fn installed_data_dir() -> Option<PathBuf> {
     dirs::data_dir().map(|dir| dir.join("SeleneLauncher"))
 }
@@ -254,7 +254,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         None => app.path().data_dir()?.join("SeleneLauncher"),
     };
     app.handle().plugin(diagnostics::plugin(&data_dir))?;
-    // Reading the hardware can take a moment on some PCs, and the window need not wait for it.
+    // Reading hardware details takes time on some PCs. Let the window open first.
     let version = app.package_info().version.to_string();
     let portable = INSTALLATION.data_dir.is_some();
     let log_dir = data_dir.clone();
@@ -289,8 +289,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// The page shows the window once it has drawn; this covers a page that never loads, so the
-/// launcher does not run without a window.
+/// The page shows the window after it renders. Show it here as a fallback so Selene won't stay
+/// invisible if the page fails to load.
 fn show_if_still_hidden(app: &AppHandle) {
     const WAIT: std::time::Duration = std::time::Duration::from_secs(5);
     let app = app.clone();
@@ -305,9 +305,8 @@ fn show_if_still_hidden(app: &AppHandle) {
     });
 }
 
-/// Without a window there is nowhere else to say why the launcher did not open. The usual
-/// cause is a PC without the `WebView2` runtime, which the installer adds but the portable zip
-/// cannot.
+/// There's no window to explain why startup failed. A common cause is a missing `WebView2` runtime.
+/// The installer adds it, but the portable ZIP can't.
 fn report_startup_error(err: &tauri::Error) -> ! {
     let message = format!(
         "Selene Launcher could not start. It needs the Microsoft Edge WebView2 Runtime: \
@@ -373,10 +372,10 @@ pub(crate) fn exit_if_unattended(app: &AppHandle) {
     }
 }
 
-/// Brings the main window to the front, opening it again if it was closed.
+/// Brings the main window to the front and reopens it if needed.
 pub(crate) fn show_main_window(app: &AppHandle) {
-    // A game ending and a second start can both ask for the window at the same moment; without
-    // the lock both would see it missing and each would open one.
+    // A game can exit just as a shortcut starts Selene again. Hold the lock so both requests don't
+    // open a new window.
     static OPENING: Mutex<()> = Mutex::new(());
     let _opening = OPENING.lock().unwrap_or_else(PoisonError::into_inner);
     catalog_queue::foreground();

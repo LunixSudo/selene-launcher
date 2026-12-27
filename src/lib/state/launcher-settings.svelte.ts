@@ -86,8 +86,8 @@ export class LauncherSettings {
     return this.failed ? this.save(this.failed) : undefined;
   }
 
-  // While a write is in flight, further edits replace the queued snapshot.
-  // Never send a later snapshot until the previous write has settled.
+  // Each edit replaces the queued snapshot while a write is in progress.
+  // Send the latest snapshot only after the previous write settles.
   private async flush() {
     this.saving = true;
     try {

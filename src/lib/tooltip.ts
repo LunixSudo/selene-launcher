@@ -13,7 +13,7 @@ function clipped(element: Element): boolean {
   );
 }
 
-/** Check the current layout only when a label is about to be shown. */
+/** Check the layout only when a label is about to appear. */
 export function overflowTooltip(text: string, caption?: string): Attachment<HTMLElement> {
   return tooltip(text, (node) => {
     if (caption && !node.querySelector(caption)?.getClientRects().length) {
@@ -51,7 +51,7 @@ export function tooltip(
       tip.className = "tooltip";
       tip.setAttribute("role", "tooltip");
       tip.textContent = text;
-      // Inside a modal dialog only the top layer is visible.
+      // Put the tooltip in the dialog so it stays in the top layer.
       (node.closest("dialog") ?? document.body).append(tip);
       window.addEventListener("resize", hide);
       window.addEventListener("scroll", hide, true);

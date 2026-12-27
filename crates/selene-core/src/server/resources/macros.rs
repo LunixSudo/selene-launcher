@@ -1,4 +1,4 @@
-//! Collect argument names from macro lines. No commands or argument values leave the reader.
+//! Keep only argument names from macro lines. Commands and values stay in the reader.
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::Read;

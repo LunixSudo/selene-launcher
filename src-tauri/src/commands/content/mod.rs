@@ -14,7 +14,7 @@ pub(crate) use installed::update_all;
 
 const PROGRESS_EVENT: &str = "content-progress";
 
-/// What an instance's add-on download is doing, for its card and page.
+/// Download progress for the instance card and add-ons page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Stage {
@@ -34,7 +34,7 @@ struct ContentProgress<'a> {
     percent: u8,
 }
 
-/// Reports an add-on download to the UI while it lives, and that it ended once dropped.
+/// Reports the download to the UI and marks it finished on drop.
 pub(crate) struct ContentTask<'a> {
     app: &'a AppHandle,
     instance_id: &'a str,

@@ -1,5 +1,5 @@
-//! Resume a broken GET only when the file can be checked as a whole or the server
-//! identifies the same representation on both responses.
+//! Resume an interrupted GET only if we can verify the whole file or the server identifies the same
+//! representation in both responses.
 
 use std::time::Duration;
 
@@ -21,7 +21,7 @@ const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
 const BLOCK_RETRIES: u8 = 3;
 const BLOCKS_PER_RETRY: u8 = 8;
 
-/// Metadata may lack a published checksum. A validator is required to resume it.
+/// Metadata can lack a checksum. Require a validator before resuming it.
 pub(crate) async fn read_metadata(client: &Client, response: Response) -> Result<Vec<u8>> {
     read_body(
         client,
@@ -46,7 +46,7 @@ pub(super) async fn read_catalog(
     response: Response,
     idle: Option<Duration>,
 ) -> Result<Vec<u8>> {
-    // A range request would lose the method and headers of the catalog query.
+    // A range request would drop the catalog query's method and headers.
     let mut body = Body::new(client, response, false);
     body.remaining = 0;
     collect(
@@ -94,8 +94,8 @@ async fn collect(
 
 enum Validator {
     IfRange(HeaderValue),
-    // Some object stores return an unquoted revision and omit Last-Modified
-    // on range responses. Such a value cannot be sent as an HTTP If-Range tag.
+    // Some object stores send an unquoted revision and omit Last-Modified for ranges. We can't use
+    // that revision as an HTTP If-Range tag.
     Revision(HeaderValue),
 }
 
@@ -148,7 +148,8 @@ impl Recovery {
         }
     }
 
-    // Only completed ranges replenish the budget. A stalled offset cannot earn retries.
+    // Only finished ranges restore the retry budget. Repeated stalls at the same offset must use it
+    // up.
     fn completed_block(&mut self, remaining: &mut u8) {
         self.completed += 1;
         if self.completed == BLOCKS_PER_RETRY {
@@ -262,7 +263,7 @@ impl<'a> Body<'a> {
             && url.password().is_none()
     }
 
-    // Only split a verified file after an ordinary range resume also failed.
+    // Only split a file we can verify once a regular range resume has also failed.
     fn recovery_block(&self, total: u64) -> Option<u64> {
         if !self.checked || self.recovery.is_some() || self.offset == 0 || self.received < BLOCK {
             return None;

@@ -28,7 +28,7 @@ impl Installation {
             };
         };
 
-        // A shortcut belongs to this copy even when another Selene window is open.
+        // Tie each shortcut to its install folder, even if a different copy of Selene is running.
         let location = dir.canonicalize().unwrap_or_else(|_| dir.to_owned());
         let id = download::sha1_bytes(location.as_os_str().as_encoded_bytes());
         Self {

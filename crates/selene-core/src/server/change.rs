@@ -95,7 +95,7 @@ pub async fn change(
         return Err(invalid("unknownVersion"));
     }
 
-    // Installers only see a new directory. No world or custom script is exposed to them.
+    // Run installers in an empty folder so they can't overwrite worlds or custom scripts.
     let work = tempfile::Builder::new()
         .prefix(".install-")
         .tempdir_in(root)
@@ -183,15 +183,15 @@ fn move_unique(source: &Path, dest: &Path) -> Result<()> {
 }
 
 fn to_vanilla(dir: &Path, world: &str) -> Result<()> {
-    // Paper used separate dimension directories before 26.1. Newer worlds keep
-    // the same layout but store a few global settings under the overworld.
+    // Before 26.1, Paper kept each dimension in a separate folder. Newer worlds use the vanilla
+    // layout with a few global settings under the overworld.
     let main = dir.join(world);
     for (suffix, dim) in [("nether", "DIM-1"), ("the_end", "DIM1")] {
         let separate = dir.join(format!("{world}_{suffix}"));
         let legacy = separate.join(dim);
         if legacy.try_exists().map_err(|e| Error::io(&legacy, e))? {
             move_unique(&legacy, &main.join(dim))?;
-            // Keep auxiliary Paper metadata out of the way if the server changes back.
+            // Set the remaining Paper metadata aside in case the owner switches back.
             move_unique(
                 &separate,
                 &dir.join(".paper-worlds").join(format!("{world}_{suffix}")),

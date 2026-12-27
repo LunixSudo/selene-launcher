@@ -39,7 +39,7 @@ export class DeferredRows {
     };
   }
 
-  // Tab can reach a neighbour before the next intersection callback.
+  // Tab can focus an adjacent row before the next intersection callback.
   prepareNeighbours = (event: FocusEvent) => {
     const row = event.target instanceof Element && event.target.closest(this.item);
     if (!row) return;

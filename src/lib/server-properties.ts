@@ -61,7 +61,7 @@ export function packProperties(properties: string, pack: ResourcePack): string {
     }
     href = parsed.href;
   }
-  // Java takes the last value. Preserve hand-edited settings, including continued lines.
+  // Java uses the last value. Keep manual edits, including lines that continue onto the next one.
   const current = properties.replace(
     /\r?\n\r?\n# Selene resource pack\r?\nresource-pack=[^\r\n]*\r?\nresource-pack-sha1=[^\r\n]*\r?\nrequire-resource-pack=(?:true|false)\r?\n$/,
     "",

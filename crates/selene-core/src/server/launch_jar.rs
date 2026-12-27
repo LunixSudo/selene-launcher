@@ -100,7 +100,7 @@ impl Launcher {
             "Manifest-Version: 1.0\r\nMain-Class: {}\r\n",
             self.main_class
         )?;
-        // The JAR manifest folds long header lines with a leading space.
+        // In a JAR manifest, each continuation line starts with a space.
         let class_path = format!("Class-Path: libraries/{}", paths.join(" libraries/"));
         for (index, line) in class_path.as_bytes().chunks(69).enumerate() {
             if index != 0 {

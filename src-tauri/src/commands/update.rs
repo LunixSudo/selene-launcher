@@ -92,14 +92,13 @@ pub async fn install_update(
     Ok(None)
 }
 
-/// Whether this copy was installed and can be removed with its uninstaller. The portable
-/// version has none: deleting its folder is enough.
+/// Whether this copy has an uninstaller. A portable copy only needs its folder removed.
 #[tauri::command]
 pub fn can_uninstall() -> bool {
     uninstaller().is_some()
 }
 
-/// Starts the Windows uninstaller and closes the launcher so its files can be removed.
+/// Starts the Windows uninstaller and exits so it can remove the launcher files.
 #[tauri::command]
 pub fn uninstall_launcher(app: AppHandle) -> CommandResult<()> {
     let _installer = INSTALLER

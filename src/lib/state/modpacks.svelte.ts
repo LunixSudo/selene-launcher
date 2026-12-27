@@ -18,7 +18,7 @@ function preferredVersion(versions: PackVersion[]) {
   return versions.find((version) => version.release) ?? versions[0];
 }
 
-/** One dialog opening. Selections are valid only in the current project's results. */
+/** Each dialog session accepts selections only from the current project's results. */
 export class ModpackVersions {
   items = $state.raw<PackVersion[] | null>(null);
   value = $state("");

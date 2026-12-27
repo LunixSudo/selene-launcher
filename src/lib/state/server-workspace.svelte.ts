@@ -192,7 +192,7 @@ export class ServerWorkspace {
 
   tabView(path: string) {
     const tab = this.tabViews.get(path) ?? {};
-    // Keep only recent undo stacks. Draft text lives in the shared session.
+    // Keep only recent undo stacks here. The shared session stores the drafts.
     this.tabViews.delete(path);
     this.tabViews.set(path, tab);
     if (this.tabViews.size > 8) {
@@ -443,7 +443,7 @@ export class ServerWorkspace {
       t("workbench.discard"),
       t("workbench.discardAsk", { path: current.path }),
       async () => {
-        // Keep the draft until its replacement has been read successfully.
+        // Keep the draft until its replacement loads successfully.
         this.writable();
         if (this.drafts.get(current.path) !== current) return;
         const loaded = current.original === null ? null : await this.read(current.path);

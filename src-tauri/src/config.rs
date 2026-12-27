@@ -3,22 +3,21 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-/// Launcher settings that the backend acts on. Look-and-feel settings stay in the UI.
+/// Settings the backend uses. The UI handles appearance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
-    /// Update mods from Modrinth right before the game starts.
+    /// Update Modrinth mods just before launch.
     pub auto_update_mods: bool,
-    /// Move the Java the launcher installed to Mojang's newer builds.
+    /// Update Java runtimes installed by Selene to newer builds from Mojang.
     pub auto_update_java: bool,
-    /// Ask Windows to run the game on the faster of two graphics cards.
+    /// Ask Windows to use the faster GPU for Minecraft.
     pub high_performance_gpu: bool,
-    /// Files downloaded at once; `None` lets each task pick.
+    /// Number of parallel downloads. With `None` each task picks its own limit.
     pub max_downloads: Option<usize>,
     /// Download speed cap in KiB/s.
     pub speed_limit_kib: Option<u64>,
-    /// The game's language code, like `ru_ru`, for an instance's first start; `None`
-    /// follows the system.
+    /// Language for the first launch, like `ru_ru`. Use `None` to follow the system.
     pub game_language: Option<String>,
     /// How the game's window opens.
     pub game_window: GameWindow,
@@ -39,7 +38,7 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Drops values the launcher would not have saved itself, for settings read from a file.
+    /// Discards imported values the launcher couldn't have saved.
     pub fn cleaned(mut self) -> Self {
         self.game_language = self.game_language.filter(|code| {
             (2..=16).contains(&code.len())
@@ -63,7 +62,7 @@ impl Config {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "mode")]
 pub enum GameWindow {
-    /// Opens in a window while loading, then fills the screen.
+    /// Loads in a window, then switches to fullscreen.
     #[default]
     Fullscreen,
     /// The game's own window size.
@@ -97,7 +96,7 @@ impl ConfigFile {
         self.lock().clone()
     }
 
-    /// The lock stays held while the file is written, so two quick changes land in order.
+    /// Hold the lock through the write so two quick changes reach the file in order.
     pub fn set(&self, config: Config) -> selene_core::Result<()> {
         let config = config.cleaned();
         let mut current = self.lock();

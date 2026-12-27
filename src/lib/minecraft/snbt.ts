@@ -24,7 +24,7 @@ function unquote(value: string) {
   return value.trim().replace(/^["']|["']$/g, "");
 }
 
-// Only the unfinished path matters. Everything inside a quoted string is data.
+// Only check the unfinished path. Treat everything inside quotes as data.
 export function currentTag(prefix: string, start: number, root: string) {
   const stack: Container[] = [];
   let quote = "";

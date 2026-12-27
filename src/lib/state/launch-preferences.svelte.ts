@@ -105,8 +105,8 @@ class LaunchPreferences {
       ? this.loadMemory()
       : this.saveMemory(this.failedMemory);
 
-  // A blur and a checkbox change can happen on the same click. Save the newest
-  // combined values after the outstanding write instead of racing it.
+  // One click can blur a field and toggle a checkbox. Wait for the current write,
+  // then save the latest values together.
   save = async () => {
     if (this.saving) {
       this.again = true;

@@ -112,10 +112,10 @@ pub struct File {
     pub file_name: String,
     #[serde(default)]
     pub file_date: Option<String>,
-    /// 1 is a release, 2 a beta, 3 an alpha.
+    /// 1 means release, 2 means beta and 3 means alpha.
     #[serde(default)]
     pub release_type: u8,
-    /// Missing when the author does not allow other apps to download the file.
+    /// Missing if the author disabled downloads through other apps.
     pub download_url: Option<String>,
     pub file_length: u64,
     #[serde(default)]
@@ -124,7 +124,7 @@ pub struct File {
     pub hashes: Vec<FileHash>,
     #[serde(default)]
     pub dependencies: Vec<FileDependency>,
-    /// Game versions mixed with loader names, as in `["1.20.1", "Forge"]`.
+    /// Game versions and loader names share a list, e.g. `["1.20.1", "Forge"]`.
     #[serde(default)]
     pub game_versions: Vec<String>,
 }
@@ -161,7 +161,7 @@ struct FingerprintFile {
     file_fingerprint: u32,
 }
 
-/// A CurseForge file recognised by its fingerprint.
+/// A CurseForge file matched by its fingerprint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KnownFile {
     pub mod_id: u32,
@@ -204,8 +204,8 @@ struct FileIndex {
     release_type: u8,
 }
 
-/// What resolving an install produced: files to download, and mods whose authors only allow
-/// downloads from the CurseForge website.
+/// Resolved downloads and the mods their authors require players to get from the CurseForge
+/// website.
 #[derive(Debug, Clone, Default)]
 pub struct InstallPlan {
     pub files: Vec<(u32, ContentKind, RemoteFile)>,
@@ -233,8 +233,8 @@ pub(crate) fn class_id(kind: ContentKind) -> u32 {
     }
 }
 
-/// The kind of content a project of `class_id` is. Data packs need a world, so a pack's data
-/// packs are not told apart from mods.
+/// Maps `class_id` to a content type. Data packs need a world, so inside modpacks we group them
+/// with mods.
 pub fn kind_of_class(class_id: u32) -> ContentKind {
     match class_id {
         12 => ContentKind::ResourcePack,
@@ -347,7 +347,8 @@ impl CurseForge {
             }
             mods.push(item.project);
         }
-        // Only file metadata distinguishes client-only Fabric mods. One lookup covers the page.
+        // Only the file metadata tells us which Fabric mods are client-only. Fetch it once per
+        // page.
         if loader.is_some() {
             let excluded: HashSet<_> = self
                 .files(&ids)
@@ -388,7 +389,8 @@ impl CurseForge {
         http::catalog_json(&self.client, self.get("/mods/search").query(&params)).await
     }
 
-    /// Modpacks for any loader, since a pack brings its own, and for one game version if given.
+    /// Searches modpacks across loaders. Packs specify their own loader. An optional game version
+    /// narrows the search.
     pub async fn search_modpacks(
         &self,
         text: &str,
@@ -419,7 +421,7 @@ impl CurseForge {
         })
     }
 
-    /// The newest file of a project for players, for any game version.
+    /// Finds the newest player-facing file across all game versions.
     pub async fn latest_file(&self, mod_id: u32) -> Result<Option<File>> {
         let response: Response<Vec<File>> = http::catalog_json(
             &self.client,
@@ -434,7 +436,7 @@ impl CurseForge {
             .max_by(|a, b| a.file_date.cmp(&b.file_date)))
     }
 
-    /// Every file of a modpack players can install, newest first.
+    /// Lists installable modpack files, newest first.
     pub async fn pack_files(&self, mod_id: u32) -> Result<Vec<File>> {
         let response: Response<Vec<File>> = http::catalog_json(
             &self.client,
@@ -451,7 +453,7 @@ impl CurseForge {
         Ok(files)
     }
 
-    /// Files of a project for this game version and, for mods, this loader. Newest first.
+    /// Lists files for this game version, newest first. Mods also have to match the loader.
     pub async fn compatible_files(
         &self,
         mod_id: u32,
@@ -468,7 +470,7 @@ impl CurseForge {
         )
         .await?;
         let mut files = response.data;
-        // The API lists newest first, but its mirror may not.
+        // The API returns the newest files first. A mirror may use a different order.
         files.sort_by(|a, b| b.file_date.cmp(&a.file_date));
         Ok(files)
     }
@@ -503,7 +505,7 @@ impl CurseForge {
         Ok(response
             .data
             .into_iter()
-            // Sub-categories such as add-ons for one mod make the list too long to scan.
+            // Skip subcategories like add-ons for a single mod to keep the list manageable.
             .filter(|category| category.parent_category_id == Some(class_id(kind)))
             .collect())
     }
@@ -528,7 +530,7 @@ impl CurseForge {
         Ok(response.data)
     }
 
-    /// Mods by id, in no particular order. Unknown ids are left out.
+    /// Looks up mods by ID. Order can change and unknown IDs are omitted.
     pub async fn mods(&self, mod_ids: &[u32]) -> Result<Vec<Mod>> {
         if mod_ids.is_empty() {
             return Ok(Vec::new());
@@ -542,7 +544,7 @@ impl CurseForge {
         Ok(response.data)
     }
 
-    /// Files by id, in no particular order. Unknown ids are left out.
+    /// Looks up files by ID. Order can change and unknown IDs are omitted.
     pub async fn files(&self, file_ids: &[u32]) -> Result<Vec<File>> {
         if file_ids.is_empty() {
             return Ok(Vec::new());
@@ -595,7 +597,7 @@ impl CurseForge {
         Ok(print)
     }
 
-    /// Cache both matches and misses, but leave failed requests available for retry.
+    /// Cache hits and misses. Leave failed requests uncached so the next lookup can retry.
     pub async fn files_by_fingerprint(
         &self,
         fingerprints: &[u32],
@@ -668,7 +670,7 @@ impl CurseForge {
             .await
     }
 
-    /// Only resolve other folders if a required dependency actually uses them.
+    /// Only check another folder if a required dependency uses it.
     pub async fn resolve_install(
         &self,
         mod_ids: &[u32],
@@ -684,7 +686,7 @@ impl CurseForge {
         let mut level: Vec<u32> = mod_ids.to_vec();
         let mut plan = InstallPlan::default();
 
-        // Each depth of the dependency tree is looked up at once.
+        // Look up one level of the dependency tree per batch.
         while !level.is_empty() {
             level.retain(|id| seen.insert(*id));
             if level.is_empty() {
@@ -770,8 +772,7 @@ impl CurseForge {
     }
 }
 
-/// CurseForge's file fingerprint: 32-bit `MurmurHash2` with seed 1 over the file with all
-/// whitespace bytes removed.
+/// CurseForge fingerprints use 32-bit `MurmurHash2` with seed 1 after stripping whitespace bytes.
 pub fn fingerprint(bytes: &[u8]) -> u32 {
     fingerprint_owned(bytes.to_vec())
 }

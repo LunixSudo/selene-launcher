@@ -21,7 +21,7 @@ export function compoundEdit(
   const pair = insertBracket(word.state, "{");
   if (!pair) return insertCompletionText(state, `${name}{`, from, to);
 
-  // Compose once so that the closing-bracket marker uses the final document positions.
+  // Compose the edits once so the closing bracket marker gets its final position.
   return {
     ...insert,
     changes: word.changes.compose(pair.changes),

@@ -1,5 +1,4 @@
-//! Skins and capes: changing them on the Minecraft profile, and a local library of skin
-//! files to switch between.
+//! Changes the skin and cape on a Minecraft profile and keeps saved skins on this computer.
 
 mod library;
 
@@ -16,7 +15,7 @@ use crate::{Error, Result, http};
 const SERVICE: &str = "Minecraft Services";
 const MAX_SKIN_BYTES: usize = 1024 * 1024;
 
-/// The arm model a skin is drawn for.
+/// Which arm model the skin fits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Variant {
@@ -33,7 +32,7 @@ impl Variant {
         }
     }
 
-    /// Minecraft Services writes these in upper case, the request takes lower case.
+    /// Minecraft Services returns uppercase names and expects lowercase names on upload.
     pub fn from_api(name: &str) -> Self {
         if name.eq_ignore_ascii_case("slim") {
             Self::Slim
@@ -43,17 +42,17 @@ impl Variant {
     }
 }
 
-/// A skin file the user added to the launcher.
+/// A skin saved in the launcher.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedSkin {
-    /// SHA-1 of the file, so the same skin is never stored twice.
+    /// The file's SHA-1 keeps us from saving the same skin twice.
     pub id: String,
     pub name: String,
     pub variant: Variant,
 }
 
-/// Makes `png` the profile's skin and returns the updated profile.
+/// Sets `png` as the skin and returns the updated profile.
 pub async fn upload_skin(
     client: &Client,
     token: &str,
@@ -61,7 +60,7 @@ pub async fn upload_skin(
     png: Vec<u8>,
 ) -> Result<Profile> {
     check_skin(&png)?;
-    // A multipart body can only be sent once, so every attempt builds its own.
+    // We can send a multipart body only once. Build a new one for each retry.
     let response = auth::send_to_services(|| {
         let file = Part::bytes(png.clone())
             .file_name("skin.png")
@@ -78,7 +77,7 @@ pub async fn upload_skin(
     auth::parse_response(response, SERVICE).await
 }
 
-/// Goes back to the default skin the game picks for the account.
+/// Restores the default skin Minecraft picked for this account.
 pub async fn reset_skin(client: &Client, token: &str) -> Result<Profile> {
     let response = auth::send_to_services(|| {
         Ok(client
@@ -89,7 +88,7 @@ pub async fn reset_skin(client: &Client, token: &str) -> Result<Profile> {
     auth::parse_response(response, SERVICE).await
 }
 
-/// Shows one of the capes the account owns, or hides the cape with `None`.
+/// Shows a cape the account owns. Pass `None` to hide it.
 pub async fn set_cape(client: &Client, token: &str, cape_id: Option<&str>) -> Result<Profile> {
     let url = format!("{MINECRAFT_PROFILE_URL}/capes/active");
     let response = auth::send_to_services(|| {

@@ -47,17 +47,17 @@ use crate::process_output::{self, LogSnapshot};
 use crate::state::{Launcher, Operation, RunningGame};
 use crate::{game_window, gpu};
 
-/// Between them they run on Java 8, 16, 17 and 21.
+/// Together these versions cover Java 8, 16, 17 and 21.
 const POPULAR_VERSIONS: [&str; 5] = ["1.8.9", "1.12.2", "1.16.5", "1.20.1", "1.21.1"];
-/// How long a game gets to save and quit after Stop before it is killed.
+/// How long to wait after Stop for the game to save and exit before killing it.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(20);
 const CLOSE_POLL_INTERVAL: Duration = Duration::from_millis(300);
 const HUNG_AFTER_QUIET: Duration = Duration::from_secs(5);
 const CLOSE_LOG_LINES: usize = 30;
-/// A game still in its menus has nothing to save, but gets a moment to quit on its own.
+/// There's no world to save in the menus. Still give the game a moment to close.
 const MENU_CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 const UNFIT_LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
-/// How much of the game's output goes into the launcher log when it crashes.
+/// How much game output to keep in the launcher log after a crash.
 const CRASH_LOG_LINES: usize = 40;
 
 #[derive(Debug, Clone, Serialize)]
@@ -68,7 +68,7 @@ pub struct VersionSummary {
     release_time: Timestamp,
 }
 
-/// Amounts in megabytes.
+/// Sizes in megabytes.
 #[derive(Debug, Clone, Serialize)]
 pub struct MemoryInfo {
     total: u64,
@@ -146,7 +146,7 @@ impl LaunchUpdates {
 struct GameExited {
     instance_id: String,
     code: Option<i32>,
-    /// Set when the game closed with an error.
+    /// Set when the game exits with an error.
     crash: Option<CrashReport>,
 }
 
@@ -290,7 +290,7 @@ pub async fn memory_info(
     })
 }
 
-/// `None` goes back to the automatic amount.
+/// Pass `None` to let Selene choose the amount again.
 #[tauri::command]
 pub async fn set_instance_memory(
     launcher: State<'_, Launcher>,
@@ -309,7 +309,7 @@ pub async fn set_instance_memory(
         .await?)
 }
 
-/// Renames the instance and changes how its card looks.
+/// Renames the instance and updates its card.
 #[tauri::command]
 pub async fn update_instance(
     launcher: State<'_, Launcher>,
@@ -375,19 +375,19 @@ pub fn set_discord_presence(launcher: State<'_, Launcher>, presence: Option<Pres
     launcher.discord.set(presence);
 }
 
-/// Crashes of games that ended while the launcher window was closed, handed out once.
+/// Reports crashes that happened while the launcher window was closed. Each crash is reported once.
 #[tauri::command]
 pub fn take_missed_crashes(launcher: State<'_, Launcher>) -> HashMap<String, CrashReport> {
     launcher.take_missed_crashes()
 }
 
-/// Games started before the launcher window was opened again.
+/// Games that started before the launcher window reopened.
 #[tauri::command]
 pub fn running_games(launcher: State<'_, Launcher>) -> Vec<RunningGame> {
     launcher.running_games()
 }
 
-/// The instance a desktop shortcut asked to start, handed out once.
+/// Returns the instance a shortcut asked to launch. Each request is read once.
 #[tauri::command]
 pub fn take_startup_launch(launcher: State<'_, Launcher>) -> Option<String> {
     launcher.take_startup_launch()
@@ -431,9 +431,9 @@ pub async fn delete_instance(
     Ok(())
 }
 
-/// Downloads whatever the instance is missing and starts the game.
+/// Downloads missing files and starts the game.
 ///
-/// Resolves once the game process has started; `game-exited` is emitted when it closes.
+/// Returns when the game process starts. Selene emits `game-exited` when it closes.
 #[tauri::command]
 pub async fn launch_instance(
     app: AppHandle,
@@ -442,8 +442,8 @@ pub async fn launch_instance(
     server: Option<String>,
     world: Option<String>,
 ) -> CommandResult<()> {
-    // A background download of this instance gives way; the start fetches what is left at
-    // full speed.
+    // Stop this instance's background download. The launch will fetch the remaining files at full
+    // speed.
     launcher.cancel_background(&id).await?;
     let Some(cancelled) = launcher.start_running(&id, Operation::Launch) else {
         return Err(CommandError::AlreadyRunning(id));
@@ -452,14 +452,14 @@ pub async fn launch_instance(
     let result = start_game(&app, &launcher, &id, server, world, cancelled).await;
     if result.is_err() {
         launcher.stop_running(&id);
-        // The window may have been closed while the game was being prepared.
+        // The player may have closed the window while the game was getting ready.
         crate::exit_if_unattended(&app);
     }
     result
 }
 
-/// Downloads a new instance's game right away, so the first start is quick. Skipped without
-/// an account, since the game cannot be played then anyway.
+/// Download the game when the player creates an instance so it's ready for the first launch. Skip
+/// this until there's an account to play with.
 #[tauri::command]
 pub async fn prepare_instance(
     app: AppHandle,
@@ -472,7 +472,7 @@ pub async fn prepare_instance(
     let result = tokio::select! {
         biased;
         _ = cancelled => Err(CommandError::Cancelled),
-        // Other instances keep downloading meanwhile; only idle work makes way.
+        // Keep downloading other instances. Pause only the work scheduled for idle time.
         result = download::alongside(async {
             let instance = launcher.instances.require(&id).await?;
             instance.ensure_pack_ready()?;
@@ -486,8 +486,8 @@ pub async fn prepare_instance(
     result
 }
 
-/// Brings the Java the launcher installed up to date, then fetches the Java that the newest
-/// release and the most played older versions run on, so their first start does not wait.
+/// Updates installed Java runtimes, then preloads Java for the latest release and the older
+/// versions played most often.
 #[tauri::command]
 pub async fn prefetch_java(launcher: State<'_, Launcher>) -> CommandResult<()> {
     static RUNNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -498,7 +498,7 @@ pub async fn prefetch_java(launcher: State<'_, Launcher>) -> CommandResult<()> {
     match download::in_background(java::update_installed(&launcher.client, &runtimes)).await {
         Ok(updated) if !updated.is_empty() => log::info!("updated Java {}", updated.join(", ")),
         Ok(_) => {}
-        // A runtime a running game holds open cannot be replaced; the next start tries again.
+        // A running game can keep its runtime in use. Try again on the next launch.
         Err(err) => log::warn!("could not update Java: {err}"),
     }
     let manifest = launcher.manifest().await?;
@@ -507,20 +507,20 @@ pub async fn prefetch_java(launcher: State<'_, Launcher>) -> CommandResult<()> {
         let Some(entry) = manifest.get(id) else {
             continue;
         };
-        // Versions that share a Java find it installed and move on at once.
+        // Versions that share a runtime can skip the download once it's installed.
         download::in_background(game::install_java(&launcher.client, &launcher.dirs, entry))
             .await?;
     }
     Ok(())
 }
 
-/// Closes the game as its window would, so it saves the world, and kills it if it hangs.
+/// Asks the game to close normally so it can save the world. Kills the process if it hangs.
 #[tauri::command]
 pub fn stop_instance(launcher: State<'_, Launcher>, id: String) -> bool {
     launcher.stop_game(&id)
 }
 
-/// Stops a start that is still downloading. The start then fails as cancelled.
+/// Cancels a launch during the download. The launch reports it was canceled.
 #[tauri::command]
 pub async fn cancel_launch(launcher: State<'_, Launcher>, id: String) -> CommandResult<()> {
     launcher.cancel_preparing(&id).await
@@ -534,7 +534,7 @@ async fn start_game(
     world: Option<String>,
     mut cancelled: oneshot::Receiver<()>,
 ) -> CommandResult<()> {
-    // Read after reserving the instance: a pack update may have started while waiting.
+    // Read this after reserving the instance. A pack update could have started while we waited.
     let instance = launcher.instances.require(id).await?;
     instance.ensure_pack_ready()?;
     let prepare = async {
@@ -550,7 +550,7 @@ async fn start_game(
     run_game(app, launcher, instance, account, server, world, installed).await
 }
 
-/// Brings the mods up to date if the player wants that, then installs whatever is missing.
+/// Updates mods if the player opted in, then installs missing files.
 async fn prepare_game(
     app: &AppHandle,
     launcher: &Launcher,
@@ -566,7 +566,7 @@ async fn prepare_game(
                 transfer: None,
             },
         );
-        // Being offline should not stop the game from starting with the mods it has.
+        // Let the game start offline with the mods already on disk.
         let _ = content::update_all(app, launcher, &instance.id, ContentKind::Mod, None).await;
     }
     install_game(app, launcher, instance).await
@@ -630,7 +630,7 @@ async fn run_game(
     let language = config
         .game_language
         .or_else(|| sys_locale::get_locale().and_then(|locale| launch::game_language(&locale)));
-    // On Windows switch to fullscreen only after the loading screen stops blocking input.
+    // On Windows, wait until the loading screen accepts input before switching to fullscreen.
     let fullscreen_on_start = (game_window == GameWindow::Fullscreen).then_some(!cfg!(windows));
     let command =
         options.prepare_command(&installed.version, language.as_deref(), fullscreen_on_start)?;
@@ -650,7 +650,7 @@ async fn run_game(
     {
         Ok(latest) => latest,
         Err(err) => {
-            // The process is already alive and still needs its log reader and stop handler.
+            // The game is already running. It still needs a log reader and a way to stop it.
             log::warn!("could not save the game start: {err}");
             instance
         }
@@ -680,7 +680,7 @@ async fn run_game(
     Ok(())
 }
 
-/// Downloads the game, Java and mod loader for an instance, reporting progress on its card.
+/// Downloads Minecraft, Java and the loader. The instance card shows the progress.
 async fn install_game(
     app: &AppHandle,
     launcher: &Launcher,
@@ -711,7 +711,7 @@ async fn install_game(
     )
     .await
     .inspect_err(|err| {
-        // The console tab is the only place the installer's own explanation can be read.
+        // The installer's own error message only appears in the console tab.
         if let selene_core::Error::LoaderInstaller(output) = err {
             launcher.clear_log(&instance.id);
             for line in output.lines() {
@@ -723,8 +723,8 @@ async fn install_game(
     .map_err(Into::into)
 }
 
-/// Waits for the game to finish loading, then presses F11 for it. Gives up if it never says
-/// so, leaving it in a window rather than switching in the middle of something.
+/// Press F11 once the game finishes loading. If the ready message never arrives, leave the game in
+/// a window.
 async fn fullscreen_when_loaded(app: AppHandle, instance_id: String, pid: u32) {
     const POLL: Duration = Duration::from_millis(500);
     const QUIET: Duration = Duration::from_secs(2);
@@ -749,8 +749,8 @@ async fn fullscreen_when_loaded(app: AppHandle, instance_id: String, pid: u32) {
         if loaded_at.is_none() && launcher.has_loaded(&instance_id) {
             loaded_at = Some(Instant::now());
         }
-        // The menu still builds its textures after the marker; the log goes quiet once done.
-        // A window that is not shown yet is tried again on the next round.
+        // The menu still loads textures after the marker. Wait for the log to go quiet. If the
+        // window isn't visible yet, check again on the next pass.
         if let Some(at) = loaded_at
             && (quiet_since.elapsed() >= QUIET || at.elapsed() >= SETTLE_LIMIT)
             && game_window::press_fullscreen_key(pid)
@@ -760,7 +760,7 @@ async fn fullscreen_when_loaded(app: AppHandle, instance_id: String, pid: u32) {
     }
 }
 
-/// Streams the game's output until it exits or the player stops it, then reports how it went.
+/// Streams game output until the game exits or the player stops it, then reports the result.
 async fn watch_game(
     app: AppHandle,
     instance_id: String,
@@ -842,7 +842,8 @@ async fn watch_game(
     if let Some(crash) = &mut crash
         && instance_has_mods(&launcher, &instance_id).await
     {
-        // Looking them up may need the network, which must not hold back the report for long.
+        // Checking for incompatible mods can take a network request. Don't keep the crash report
+        // waiting.
         crash.unfit = tokio::time::timeout(
             UNFIT_LOOKUP_TIMEOUT,
             launcher.content().unfit_mods(&instance_id),
@@ -852,7 +853,7 @@ async fn watch_game(
     }
     launcher.stop_running(&instance_id);
     if app.get_webview_window(crate::MAIN_WINDOW).is_none() {
-        // The player closed the launcher for the game; it opens again now.
+        // The player closed Selene while the game was running. Reopen it now.
         if let Some(crash) = crash {
             launcher.miss_crash(&instance_id, crash);
         }
@@ -877,10 +878,9 @@ async fn instance_has_mods(launcher: &Launcher, id: &str) -> bool {
         .is_some_and(|instance| instance.loader.is_some())
 }
 
-/// Waits for the game to quit after it was asked to. A game that has begun stopping and then
-/// prints nothing for a while is hung, which some mods' threads cause; saving a world logs as
-/// it goes. One that ignores the request is killed after a longer wait, or a short one if it
-/// never left the menus.
+/// Give the game time to save after asking it to close. Saving a world keeps writing to the log. If
+/// shutdown starts and the log goes quiet, a mod thread may be stuck. Wait longer before killing a
+/// game that ignored the request, unless it stayed in the menus.
 async fn close_or_kill(
     app: &AppHandle,
     instance_id: &str,
@@ -913,7 +913,7 @@ async fn close_or_kill(
     }
 }
 
-/// Asks the game to quit as if its window were closed, so it saves the world first.
+/// Ask the game to close its window so it saves the world before exiting.
 async fn ask_to_close(pid: u32) {
     #[cfg(windows)]
     let mut command = {

@@ -1,4 +1,4 @@
-//! Signs in with a device code and prints the Minecraft profile.
+//! Signs in with a device code and prints the player's Minecraft profile.
 //!
 //! ```sh
 //! cargo run -p selene-core --example login

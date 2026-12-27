@@ -99,7 +99,7 @@ class EditorSession {
 
   flush(): Promise<void> {
     clearTimeout(this.timer);
-    // Keep an edit made during a transaction queued for the following write.
+    // Queue edits made during the transaction for the next write.
     this.writes = this.writes
       .catch(() => {})
       .then(async () => {
@@ -136,8 +136,8 @@ class EditorSession {
     return task;
   }
 
-  // Only the foreground window may change a draft. The next owner reads committed
-  // drafts after the previous window has finished saving and released its lock.
+  // Only the foreground window can edit drafts. It reads the saved drafts
+  // once the previous window finishes saving and releases its lock.
   attach(onAcquire: () => void) {
     const lockName = `selene-editor:${this.id}`;
     const handoff = new BroadcastChannel(lockName);
@@ -189,8 +189,8 @@ class EditorSession {
       this.writable = false;
       controller?.abort();
       release?.();
-      // WebView can report focus before Windows switches foreground windows.
-      // Ask the other editor to check again. The lock still guards the pending write.
+      // WebView can report focus before Windows brings the window to the front.
+      // Ask the other editor to recheck. The lock still protects the pending write.
       if (focused) handoff.postMessage("recheck");
       focused = false;
     };
@@ -200,8 +200,8 @@ class EditorSession {
       focused = true;
       acquire();
     };
-    // Both events can arrive during an editor handoff. The foreground window
-    // owns the draft even when Windows keeps painting both backdrops as active.
+    // Both events can fire as editors switch. Only the foreground window owns
+    // the draft, even when Windows draws both backdrops as active.
     let focusCheck = 0;
     const refreshFocus = () => {
       if (!attached) return;

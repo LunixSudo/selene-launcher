@@ -12,8 +12,8 @@
   let closedBy: { target: Node; at: number } | null = null;
 
   /**
-   * Whether the menu was just closed by pressing `trigger`. The press closes the menu before the
-   * click arrives, so the trigger checks this to close it instead of opening it again.
+   * Pressing `trigger` closes the menu before the click reaches it.
+   * Check which trigger closed the menu so the same click can't reopen it.
    */
   export function closedJustNowBy(trigger: Element): boolean {
     const last = closedBy;

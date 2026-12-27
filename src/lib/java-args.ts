@@ -1,4 +1,6 @@
-/** Flags the player can switch on one by one. All of them work on Java 8 and later unless noted. */
+/**
+ * Players can turn these flags on individually. Each one works on Java 8 and newer unless noted.
+ */
 export const JAVA_FLAGS = {
   g1: ["-XX:+UseG1GC", "-XX:MaxGCPauseMillis=50"],
   zgc: ["-XX:+UseZGC"],
@@ -20,7 +22,7 @@ export const JAVA_FLAGS = {
 
 export type JavaFlag = keyof typeof JAVA_FLAGS;
 
-/** Flags that pick a garbage collector; Java refuses to start with two. */
+/** Java won't start with two garbage collectors selected. Only allow one of these flags. */
 export const COLLECTORS: JavaFlag[] = ["g1", "zgc"];
 
 function tokens(args: string): string[] {
@@ -32,7 +34,7 @@ export function hasFlag(args: string, flag: JavaFlag): boolean {
   return JAVA_FLAGS[flag].every((token) => present.includes(token));
 }
 
-/** Adds or removes the flag's arguments, one space between each and none at the ends. */
+/** Adds or removes the flag's arguments. Keep one space between arguments and trim both ends. */
 export function toggleFlag(args: string, flag: JavaFlag, on: boolean): string {
   const removed: string[] = [...JAVA_FLAGS[flag]];
   if (on && COLLECTORS.includes(flag)) {

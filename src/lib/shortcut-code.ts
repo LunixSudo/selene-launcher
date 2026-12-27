@@ -1,8 +1,8 @@
 export function shortcutCode(event: Pick<KeyboardEvent, "code" | "key" | "keyCode">) {
   if (event.code && event.code !== "Unidentified") return event.code;
 
-  // WebView2 can omit the scan code for virtual keystrokes. The virtual key
-  // still identifies Ctrl+P when the active layout reports «з».
+  // WebView2 can omit the scan code for virtual keystrokes. The virtual key still tells us it's
+  // Ctrl+P when the layout reports «з».
   const vk = event.keyCode;
   if (vk >= 65 && vk <= 90) return `Key${String.fromCharCode(vk)}`;
   if (/^[a-z]$/i.test(event.key)) return `Key${event.key.toUpperCase()}`;

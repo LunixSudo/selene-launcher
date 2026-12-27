@@ -26,7 +26,7 @@ export function serverFolder(getWorkspace: () => ServerWorkspace, getPath: () =>
   let retry = $state(0);
   const items = $derived.by(() => {
     const path = getPath();
-    // Повторное чтение той же папки сохраняет раскрытые ветки до ответа.
+    // Keep expanded branches open while the same folder reloads.
     const entries = loaded?.path === path ? loaded.entries : [];
     return withDrafts(entries, path, getWorkspace().session.drafts.keys());
   });

@@ -20,7 +20,7 @@
 
   function show(dialog: HTMLDialogElement) {
     if (!preview.active || dialog.open) return;
-    // Escape preserves the previous submit value when a native dialog is reused.
+    // Escape leaves the last submitted value in a reused native dialog.
     dialog.returnValue = "";
     openModal(dialog);
   }

@@ -18,7 +18,7 @@
   );
   const choices = $derived([...options, ...designs.keys()]);
 
-  /** Shader backgrounds show a real frame of themselves; it follows the accent and theme. */
+  /** Shader previews use a real frame rendered with the current accent and theme. */
   function picture(kind: string): string | undefined {
     if (kind === "cover") {
       return cover ?? undefined;

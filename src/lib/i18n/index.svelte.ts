@@ -4,7 +4,7 @@ import { ru } from "./ru";
 export type Messages = typeof ru;
 export type Locale = "ru" | "en" | "uk" | "de" | "es" | "pt-BR" | "pl" | "tr" | "zh-CN";
 
-/** Each language under its own name, the way the language list shows it. */
+/** The language picker uses each language's native name. */
 export const LANGUAGES: { value: Locale; label: string }[] = [
   { value: "ru", label: "Русский" },
   { value: "en", label: "English" },
@@ -17,7 +17,7 @@ export const LANGUAGES: { value: Locale; label: string }[] = [
   { value: "zh-CN", label: "简体中文" },
 ];
 
-/** Languages the team writes itself; the others are machine translations. */
+/** The team writes these translations. The rest are machine translated. */
 export const CHECKED_LOCALES: Locale[] = ["ru", "en"];
 
 type Leaves<T, Prefix extends string = ""> = {
@@ -53,7 +53,7 @@ function initialLocale(): Locale {
     const choice = LANGUAGES.find((option) => option.value === saved);
     if (choice) return choice.value;
   } catch {
-    // Storage can be unavailable; fall back to the system language.
+    // Use the system language if storage is unavailable.
   }
   for (const wanted of globalThis.navigator?.languages ?? []) {
     const match = matchLocale(wanted);
@@ -64,7 +64,7 @@ function initialLocale(): Locale {
   return "en";
 }
 
-/** `pt-PT` still gets Brazilian Portuguese and `zh-TW` simplified Chinese: close beats English. */
+/** Prefer Brazilian Portuguese for `pt-PT` and Simplified Chinese for `zh-TW` over English. */
 function matchLocale(tag: string): Locale | null {
   const normalized = tag.toLowerCase();
   const exact = LANGUAGES.find(({ value }) => value.toLowerCase() === normalized);
@@ -93,7 +93,7 @@ export async function setLocale(next: Locale) {
   try {
     globalThis.window?.localStorage.setItem(STORAGE_KEY, next);
   } catch {
-    // Not remembering the choice is fine.
+    // The selected language still applies to this session.
   }
 }
 

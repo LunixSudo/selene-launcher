@@ -9,7 +9,7 @@
 
 <span class={["head", { letter: !skin || failed }]} style:--size="{size}px" aria-hidden="true">
   {#if skin}
-    <!-- The face, with the hat layer over it. -->
+    <!-- Draw the hat layer over the face. -->
     <TextureCrop
       src={skin}
       x={8}

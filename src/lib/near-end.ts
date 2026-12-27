@@ -1,6 +1,6 @@
 import type { Attachment } from "svelte/attachments";
 
-/** How far ahead of the end the next page starts loading. */
+/** How close to the bottom to start loading the next page. */
 const AHEAD_PX = 800;
 
 export function scrollParent(node: HTMLElement): HTMLElement | null {
@@ -14,9 +14,9 @@ export function scrollParent(node: HTMLElement): HTMLElement | null {
 }
 
 /**
- * Calls `reached` once the element scrolls within reach, so a list loads its next page
- * before the player gets to the bottom. Recreate it after each page, as with `{#key}`, to
- * keep loading while the list is still too short to scroll.
+ * Calls `reached` as the element approaches the viewport so the next page loads before the player
+ * reaches the bottom. Recreate it after each page with `{#key}` to keep loading if the list still
+ * doesn't fill the screen.
  */
 export function nearEnd(reached: () => void): Attachment<HTMLElement> {
   return (node) => {

@@ -63,7 +63,7 @@ fn read_only(root: &Path) -> rusqlite::Result<Connection> {
     let mut url = Url::from_file_path(&path).map_err(|()| rusqlite::Error::InvalidPath(path))?;
     let wal = root.join("app.db-wal");
     let shm = root.join("app.db-shm");
-    // A read-only WAL connection can still create sidecars. Only use an existing pair.
+    // Even a read-only WAL connection can create sidecar files. Require both files to exist first.
     if local_file(&wal) && local_file(&shm) {
         url.set_query(Some("mode=ro"));
     } else if wal.symlink_metadata().is_ok() || shm.symlink_metadata().is_ok() {

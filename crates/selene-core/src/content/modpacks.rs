@@ -1,4 +1,4 @@
-//! Pack release selection, installation and migration of a player's own add-ons.
+//! Selects a pack release, installs it and migrates the player's own add-ons.
 use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
@@ -22,8 +22,7 @@ pub struct PackVersion {
     release: bool,
 }
 
-/// The pack file of one version, with what it is needed to start an instance before the
-/// file is downloaded.
+/// One pack version and the information needed to set up its instance before downloading the file.
 pub struct PackDownload {
     download: Download,
     version: PackVersion,
@@ -143,7 +142,7 @@ impl Content<'_> {
         Ok(packs.swap_remove(index))
     }
 
-    /// Persist the exact download before the instance is visible to background preparation.
+    /// Save the exact download before background preparation can see this instance.
     pub async fn create_pack_instance(
         &self,
         title: &str,
@@ -197,8 +196,8 @@ impl Content<'_> {
         Ok(())
     }
 
-    /// Keep the old version recorded until the files have arrived. An interrupted update
-    /// resumes on the next launch using the separate installing marker.
+    /// Keep the old version on record until all files arrive. The separate installing marker lets
+    /// the next launch resume an interrupted update.
     pub async fn install_pack(
         &self,
         instance: Instance,
@@ -221,7 +220,8 @@ impl Content<'_> {
             .require_created(&instance.id, instance.created_at)
             .await?;
 
-        // Isolate concurrent downloads and remove the archive even on parse errors or cancellation.
+        // Give each download its own archive and remove it even if parsing fails or the user
+        // cancels.
         tokio::fs::create_dir_all(&self.dirs.root)
             .await
             .map_err(|err| Error::io(&self.dirs.root, err))?;
@@ -278,7 +278,7 @@ impl Content<'_> {
                 },
             )
             .await?;
-        // A failure migrating player additions must not undo the already installed pack.
+        // Keep the installed pack even if the player's extra add-ons fail to migrate.
         let mods_left_behind = if migrate && let Some(pack) = &instance.pack {
             self.move_mods(
                 &instance.id,
@@ -300,9 +300,9 @@ impl Content<'_> {
         })
     }
 
-    /// Keeps the pack's list of its add-ons right when the player updates one of them, so the next
-    /// pack update replaces that file instead of leaving it next to the pack's own copy. Only for
-    /// files in the instance's own folders, which is where a pack puts its add-ons.
+    /// Track the new file when a player updates a bundled add-on. The next pack update can then
+    /// replace that file without leaving a duplicate. Only track the instance folders where packs
+    /// install their add-ons.
     pub(super) async fn follow_renames(
         &self,
         instance_id: &str,
@@ -335,7 +335,7 @@ impl Content<'_> {
     }
 }
 
-// Resolve names against the original list. A -> B and B -> A must remain a swap.
+// Look up both names in the original list so A -> B and B -> A still swap the files.
 fn rename_addons(addons: &mut Vec<String>, replacements: &HashMap<String, String>) -> bool {
     let mut changed = false;
     for name in addons.iter_mut() {

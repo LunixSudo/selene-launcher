@@ -30,7 +30,7 @@
   type Pick = "vanilla" | "fps" | "pack" | "file";
 
   const STEPS: Step[] = ["look", "account", "pack"];
-  /** Versions people play the most, offered next to the newest one. */
+  /** Show the most popular versions alongside the latest release. */
   const POPULAR = ["1.21.1", "1.20.1", "1.16.5", "1.12.2"];
   const VERSION_HINTS: Record<string, "hint121" | "hint120" | "hint116" | "hint112"> = {
     "1.21.1": "hint121",
@@ -38,9 +38,9 @@
     "1.16.5": "hint116",
     "1.12.2": "hint112",
   };
-  /** A release this young has few mods yet. */
+  /** Few mods are available for releases this new. */
   const FRESH_DAYS = 60;
-  /** Modrinth projects that make the game run faster, by loader. Missing ones are skipped. */
+  /** Modrinth performance mods by loader. Skip missing projects. */
   const FPS_MODS: Record<Loader, string[]> = {
     fabric: ["sodium", "lithium", "iris", "ferrite-core"],
     quilt: ["sodium", "lithium", "iris", "ferrite-core"],
@@ -549,7 +549,7 @@
     backdrop-filter: var(--glass);
   }
 
-  /* Reserve the space for the loader row so that the cards stay under the pointer. */
+  /* Reserve space for the loader row so the cards stay under the pointer. */
   .pack-step[open] {
     display: flex;
     flex-direction: column;

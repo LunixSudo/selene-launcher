@@ -1,10 +1,10 @@
 import type { Instance } from "#lib/api.ts";
 import { coverOf, iconOf, sceneOf } from "#lib/appearance.ts";
 
-/** Sizes Explorer shows, so it never has to scale an image down itself. */
+/** Use Explorer's icon sizes so it doesn't have to scale the image down. */
 const SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 256];
 
-/** Draws the instance's cover and icon the way its card shows them, as PNGs of every size. */
+/** Draws a PNG at each size using the same cover and icon as the instance card. */
 export async function shortcutIcon(instance: Instance): Promise<number[][]> {
   const scene = await loadScene(instance);
   const images = await Promise.all(SIZES.map((size) => draw(instance, scene, size)));
@@ -13,7 +13,7 @@ export async function shortcutIcon(instance: Instance): Promise<number[][]> {
 
 interface Scene {
   image: HTMLImageElement;
-  /** Where the square is cut from, 0 to 1 across and down. */
+  /** Crop position from 0 to 1 along each axis. */
   focus: [number, number];
 }
 
@@ -65,7 +65,7 @@ async function draw(instance: Instance, scene: Scene | null, size: number): Prom
   context.translate(offset, offset);
   context.scale(iconScale, iconScale);
   context.strokeStyle = "#ffffff";
-  // Thin strokes vanish at small sizes, so they get relatively thicker there.
+  // Make strokes proportionally thicker on small icons so they stay visible.
   context.lineWidth = Math.max(1.7, 1.2 / iconScale);
   context.lineCap = "round";
   context.lineJoin = "round";

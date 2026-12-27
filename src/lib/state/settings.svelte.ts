@@ -11,7 +11,7 @@ export type AfterLaunch = "keep" | "minimize" | "close";
 export type SortOrder = "lastPlayed" | "name" | "playTime" | "created";
 export type InstanceView = "grid" | "list";
 export type Backdrop = "none" | LiveBackdrop;
-/** An instance's own background: the launcher's, its cover, or any of the animated ones. */
+/** Use the launcher background, the instance cover or an animated background. */
 export type InstanceBackdrop = "app" | "cover" | Exclude<Backdrop, "none">;
 export type SkinAnimation = "idle" | "walk" | "run" | "fly" | "wave";
 
@@ -37,35 +37,35 @@ interface Settings {
   afterLaunch: AfterLaunch;
   restoreAfterGame: boolean;
   sort: SortOrder;
-  /** Instances as tiles or as a compact list. */
+  /** Show instances as tiles or a compact list. */
   instanceView: InstanceView;
   collapsedGroups: string[];
   notifications: boolean;
   checkUpdates: boolean;
   installPaperCompletions: boolean;
   discordStatus: boolean;
-  /** An animated background behind the whole window. */
+  /** Animated background for the entire window. */
   backdrop: Backdrop;
   customBackdrops: BackdropDesign[];
-  /** Page transitions, hover lifts and the glowing play button. */
+  /** Page transitions, hover lifts and the glow on the Play button. */
   motion: boolean;
   instanceBackdrops: Record<string, InstanceBackdrop>;
-  /** A soft click when a button is pressed. */
+  /** Play a soft click on button presses. */
   clickSound: boolean;
   skinAnimation: SkinAnimation;
-  /** Whether the first-start question about looks or speed was answered. */
+  /** Whether the player chose between appearance and speed on first launch. */
   setupDone: boolean;
-  /** Looks the user saved to switch between quickly. */
+  /** Saved looks the player can switch between quickly. */
   presets: StylePreset[];
-  /** Lists fade out at the edges where they scroll on. */
+  /** Fade list edges where more content is hidden. */
   scrollFade: boolean;
-  /** The side menu stays open next to the page instead of sliding over it. */
+  /** Keep the side menu open beside the page without covering it. */
   menuPinned: boolean;
-  /** Instances shown in the side menu, in the order they were pinned. */
+  /** Keep side menu instances in the order they were pinned. */
   pinned: string[];
 }
 
-/** Everything that makes up how the launcher looks. */
+/** Settings saved together as a look. */
 export type Look = Pick<
   Settings,
   "theme" | "style" | "accent" | "font" | "backdrop" | "motion" | "clickSound"
@@ -103,7 +103,7 @@ const DEFAULTS: Settings = {
   pinned: [],
 };
 
-/** The two looks offered on the first start and kept in the settings. Colours stay as set. */
+/** Both first-launch presets stay available in Settings and keep the current colors. */
 export const FAST: Partial<Look> = {
   style: "solid",
   backdrop: "none",
@@ -129,12 +129,12 @@ function load(): Settings {
   }
 }
 
-/** Takes settings saved elsewhere, such as in a settings file, keeping only valid values. */
+/** Keep only valid settings when importing them from a file or another source. */
 export function replaceSettings(saved: unknown) {
   Object.assign(settings, checked(saved));
 }
 
-/** Every value checked against what it may be, with the default in place of anything else. */
+/** Validate each setting and use its default if the value is invalid. */
 function checked(value: unknown): Settings {
   const saved: Partial<Settings> =
     typeof value === "object" && value !== null ? (value as Partial<Settings>) : {};
@@ -196,7 +196,7 @@ export function currentLook(from: Look = settings): Look {
   return { theme, style, accent, font, backdrop, motion, clickSound };
 }
 
-/** Whether the settings already look the way `look` describes. */
+/** Whether the current settings match every field specified in `look`. */
 export function matchesLook(look: Partial<Look>): boolean {
   return Object.entries(look).every(([key, value]) => settings[key as keyof Look] === value);
 }
@@ -213,7 +213,7 @@ export async function listenToWindowTheme() {
       windowTheme = payload;
     })
     .catch(() => undefined);
-  // WebView2 can report a light CSS scheme while the native window follows dark Windows.
+  // WebView2 can report a light scheme while the native window follows Windows dark mode.
   const initialTheme = await appWindow.theme().catch(() => null);
   if (!changed) windowTheme = initialTheme;
   return unlisten;
@@ -227,7 +227,7 @@ export function currentTheme(): Theme {
   return settings.theme === "system" ? (windowTheme ?? "system") : settings.theme;
 }
 
-// Call from an effect so it reruns whenever a setting changes.
+// Call this from an effect so it runs again when a setting changes.
 export function applySettings(appearanceOnly = false) {
   const root = document.documentElement;
   const theme = currentTheme();
@@ -242,11 +242,11 @@ export function applySettings(appearanceOnly = false) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
   } catch {
-    // Not remembering the choice is fine.
+    // The settings still apply to this session if storage is unavailable.
   }
 
-  // Windows redraws the whole window for each of these calls, and a burst of them leaves the
-  // page drawn small in a corner, so they go out only when the value changed.
+  // Each call redraws the entire window. A burst of redraws can shrink the page
+  // into a corner on Windows, so only call these when the values change.
   const appWindow = getCurrentWindow();
   if (applied.theme !== settings.theme) {
     applied.theme = settings.theme;

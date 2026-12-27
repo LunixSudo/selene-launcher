@@ -1,6 +1,6 @@
 const SOFTWARE = /swiftshader|basic render|llvmpipe|software/i;
 
-/** Graphics that struggle with live backgrounds and blur. */
+/** GPUs that struggle with live backgrounds and blur. */
 const WEAK = [
   /\bGMA\b|Mobile Intel/i,
   /(?:^|[^U])HD Graphics\b/i,
@@ -17,7 +17,7 @@ export interface Gpu {
 
 let cached: Gpu | null | undefined;
 
-/** The renderer stays the same for the lifetime of this webview. */
+/** The renderer doesn't change while this webview is open. */
 export function detectGpu(): Gpu | null {
   if (cached === undefined) {
     cached = readGpu();

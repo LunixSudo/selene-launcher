@@ -7,19 +7,19 @@ use discord_rich_presence::activity::{Activity, Assets, Timestamps};
 use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
 use serde::Deserialize;
 
-/// The "Selene Launcher" application in the Discord developer portal; its name is what the
-/// status shows. The id is public.
+/// Discord shows the name of the "Selene Launcher" app from its developer portal. The app ID is
+/// public.
 const CLIENT_ID: &str = "1564950619213799584";
-/// How often to try again while Discord is closed.
+/// How often to retry while Discord is closed.
 const RETRY_EVERY: Duration = Duration::from_secs(20);
 
-/// What the status should say. The UI sends the text, already translated.
+/// The UI sends the status text in the player's language.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Presence {
     pub details: String,
     pub state: Option<String>,
-    /// Unix seconds; Discord counts the time played from it.
+    /// Discord counts playtime from this Unix timestamp in seconds.
     pub started_at: Option<i64>,
 }
 
@@ -47,7 +47,7 @@ impl Discord {
                     continue;
                 }
                 let Some(presence) = &wanted else {
-                    // With nothing to show, Discord is let go instead of kept connected.
+                    // Disconnect from Discord when there's no status to show.
                     if let Some(mut connected) = client.take() {
                         let _ = connected.clear_activity();
                         let _ = connected.close();
@@ -65,7 +65,7 @@ impl Discord {
                 let Some(connected) = client.as_mut() else {
                     continue;
                 };
-                // Discord was closed in between; reconnect on the next round.
+                // Discord closed since the last update. Reconnect on the next pass.
                 shown = connected.set_activity(activity(presence)).is_ok();
                 if !shown {
                     client = None;

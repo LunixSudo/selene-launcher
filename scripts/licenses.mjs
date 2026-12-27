@@ -1,5 +1,5 @@
-// Collects the licenses of everything shipped inside the launcher into
-// static/third-party-licenses.txt, which the settings page shows.
+// Write the licenses for everything we ship to static/third-party-licenses.txt. Settings reads that
+// file.
 
 import { execFileSync, execSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -54,7 +54,7 @@ function rustPackages() {
 }
 
 function jsPackages() {
-  // Windows may expose pnpm as a .cmd shim. Keep the shell command entirely static.
+  // Windows can run pnpm through a .cmd shim. Don't pass any input to the shell command.
   const byLicense = JSON.parse(execSync("pnpm licenses list --prod --json", { encoding: "utf8" }));
   return Object.values(byLicense)
     .flat()

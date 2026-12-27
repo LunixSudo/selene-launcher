@@ -12,7 +12,7 @@ use tokio::fs;
 use crate::download::{self, Download, Progress};
 use crate::{Error, Result, cache, http};
 
-/// Index of every Java runtime Mojang ships, the same one the official launcher reads.
+/// The official launcher's index of Java runtimes supplied by Mojang.
 pub const RUNTIME_INDEX_URL: &str = "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
 
 const ZULU_API: &str = "https://api.azul.com/metadata/v1/zulu/packages/";
@@ -25,7 +25,7 @@ mod temurin;
 
 const VENDORS: [Vendor; 2] = [Vendor::Temurin, Vendor::Zulu];
 
-/// Runtime releases keyed by platform, then by component (`java-runtime-delta`, `jre-legacy`, ...).
+/// Runtime releases by platform and then component (`java-runtime-delta`, `jre-legacy`, etc.).
 pub type RuntimeIndex = HashMap<String, HashMap<String, Vec<RuntimeRelease>>>;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -97,7 +97,7 @@ pub struct JavaRuntime {
 }
 
 impl JavaRuntime {
-    /// `javaw` on Windows so the game starts without a console window.
+    /// Uses `javaw` on Windows to start the game without a console window.
     pub fn executable(&self) -> PathBuf {
         if cfg!(windows) {
             self.home.join("bin").join("javaw.exe")
@@ -108,7 +108,7 @@ impl JavaRuntime {
         }
     }
 
-    /// `java` with console output, for tools whose output the launcher reads.
+    /// Uses `java` when the launcher needs to read a tool's console output.
     pub fn console_executable(&self) -> PathBuf {
         if cfg!(windows) {
             self.home.join("bin").join("java.exe")
@@ -153,8 +153,8 @@ fn platform_key(os: &str, arch: &str) -> Option<&'static str> {
     Some(key)
 }
 
-/// The list of Java runtimes, from the copy in `runtimes_dir` when offline. It is fetched once
-/// per session, so launching an installed game does not wait on the network for it.
+/// Fetches the runtime list once per session so installed games don't wait on it at every launch.
+/// Uses the copy in `runtimes_dir` offline.
 pub async fn fetch_index(client: &Client, runtimes_dir: &Path) -> Result<RuntimeIndex> {
     static INDEX: tokio::sync::OnceCell<RuntimeIndex> = tokio::sync::OnceCell::const_new();
     let path = runtimes_dir.join("index.json");
@@ -166,14 +166,14 @@ pub async fn fetch_index(client: &Client, runtimes_dir: &Path) -> Result<Runtime
 
 static AUTO_UPDATE: AtomicBool = AtomicBool::new(true);
 
-/// Whether a runtime the launcher installed moves to Mojang's newer build of it. Off, the
-/// installed build stays until the player turns this back on.
+/// Controls automatic updates for launcher-installed Mojang runtimes. Turning this off keeps the
+/// installed build until the player turns it back on.
 pub fn set_auto_update(enabled: bool) {
     AUTO_UPDATE.store(enabled, Ordering::Relaxed);
 }
 
-/// Moves every Mojang runtime in `runtimes_dir` to its current build. Returns the components
-/// that were updated. Other vendors' builds and Java the player picked are left alone.
+/// Updates Mojang runtimes in `runtimes_dir` and returns the components that changed. Leaves other
+/// vendors' builds and the player's own Java installation alone.
 pub async fn update_installed(client: &Client, runtimes_dir: &Path) -> Result<Vec<String>> {
     if !AUTO_UPDATE.load(Ordering::Relaxed) {
         return Ok(Vec::new());
@@ -209,8 +209,8 @@ pub async fn update_installed(client: &Client, runtimes_dir: &Path) -> Result<Ve
     Ok(updated)
 }
 
-// Mojang uses 8u51, Temurin jdk8u512-b09 or jdk-21.0.7+6, and Zulu dotted versions.
-// Compare numeric fields so 21.0.10 follows 21.0.9. Ignore certificate suffixes.
+// Mojang uses 8u51, Temurin uses jdk8u512-b09 or jdk-21.0.7+6, and Zulu uses dotted versions.
+// Compare numbers so 21.0.10 follows 21.0.9. Ignore certificate suffixes.
 fn version_key(name: &str) -> Option<[u32; 6]> {
     let name = name
         .strip_prefix("jdk-")
@@ -285,10 +285,10 @@ fn keep_installed(
             || version_key(&marker.version) > version_key(&release.version.name))
 }
 
-/// Installs a runtime component into `runtimes_dir/<component>` and returns it.
+/// Installs a runtime in `runtimes_dir/<component>` and returns it.
 ///
-/// A runtime that is already installed from the same manifest is returned without touching the
-/// network beyond the index, so this is cheap to call before every launch.
+/// If the installed runtime matches the manifest, only the index needs a network request. This
+/// keeps the check cheap enough to run before each launch.
 async fn install<F>(
     client: &Client,
     index: &RuntimeIndex,
@@ -341,7 +341,8 @@ where
         install_files(client, &manifest, &ready, Some(&runtime.home), on_progress).await?;
         staging::publish(stage, &runtime, &marker, guard).await?;
     } else {
-        // A first install has no working runtime to replace. Keep verified files for retries.
+        // On a first install there's no working runtime to replace. Keep verified files for the
+        // next attempt.
         install_files(client, &manifest, &runtime.home, None, on_progress).await?;
         runtime.check_binaries().await?;
         write_marker(&runtime.home, &marker).await?;
@@ -350,8 +351,8 @@ where
     Ok(runtime)
 }
 
-/// Mojang's runtime from the official hosts, then Temurin and Zulu, then Mojang's runtime from
-/// BMCLAPI.
+/// Try Mojang's official hosts first, then Temurin and Zulu, then BMCLAPI's copy of the Mojang
+/// runtime.
 pub async fn install_any<F>(
     client: &Client,
     component: &str,
@@ -388,7 +389,7 @@ where
     if official.is_ok() {
         return official;
     }
-    // A failed update must not prevent a launch with a compatible installation.
+    // Keep launching with the installed runtime if it's compatible and the update fails.
     if let Some(runtime) = installed_runtime(component, major, runtimes_dir).await {
         return Ok(runtime);
     }
@@ -412,7 +413,7 @@ where
     .await
 }
 
-/// Other vendors' Java, used when Mojang's runtimes cannot be downloaded.
+/// Alternative Java builds for when Mojang's runtimes are unreachable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Vendor {
     Temurin,
@@ -435,7 +436,7 @@ impl Vendor {
     }
 }
 
-/// A JRE zip and where to get it.
+/// JRE archive and its download location.
 struct Archive {
     version: String,
     sha256: String,
@@ -458,8 +459,8 @@ fn valid_package(name: &str, size: u64, sha256: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-_.+".contains(&b))
 }
 
-// Azul's API rounds some Windows JRE sizes to the nearest hundred bytes.
-// The package digest always covers the exact archive from the CDN.
+// Azul's API rounds some Windows JRE sizes to the nearest hundred bytes. The checksum covers the
+// exact archive from the CDN.
 fn zulu_size(bytes: u64) -> RangeInclusive<u64> {
     if bytes >= 100 && bytes.is_multiple_of(100) {
         bytes - 50..=bytes.saturating_add(50).min(MAX_ARCHIVE_SIZE)
@@ -509,7 +510,7 @@ async fn latest_zulu(client: &Client, major: u32, arch: &str) -> Result<Option<A
     }))
 }
 
-/// Installs the latest JRE of `major` from `vendor` into `runtimes_dir/<vendor>-<major>`.
+/// Installs the latest JRE for `major` from `vendor` in `runtimes_dir/<vendor>-<major>`.
 pub async fn install_vendor<F>(
     client: &Client,
     vendor: Vendor,
@@ -584,8 +585,8 @@ async fn installed_runtime(
     Some(runtime)
 }
 
-/// The vendors' name for the architecture. Only Windows builds are used, since the other
-/// platforms ship as tarballs or app bundles.
+/// Architecture name used by the vendor. Only Windows builds use this path. Other platforms ship
+/// tarballs or app bundles.
 fn vendor_arch(os: &str, arch: &str) -> Option<&'static str> {
     match (os, arch) {
         ("windows", "x86_64") => Some("x64"),
@@ -603,14 +604,14 @@ async fn fetch_archive<F>(
 where
     F: Fn(Progress),
 {
-    // A vendor can send a short prefix and then stall on every range request.
+    // A vendor can send the first few bytes and stall on every range request.
     download::Artifact::within(path, archive.size.clone(), &archive.sha256)
         .with_start_idle_limit(Duration::from_secs(8))
         .fetch::<Sha256>(client, &archive.urls, on_progress)
         .await
 }
 
-/// Unpacks the JRE zip into `home`, dropping the archive's top folder.
+/// Extracts the JRE ZIP into `home` and strips its top-level folder.
 fn extract_archive(archive: &Path, home: &Path) -> Result<()> {
     let file = std::fs::File::open(archive).map_err(|err| Error::io(archive, err))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|err| Error::io(archive, err.into()))?;
@@ -715,8 +716,8 @@ where
     Ok(())
 }
 
-/// The usual checksum pass verifies every reused file. A cache miss or a failed copy
-/// simply leaves the file for the downloader.
+/// Reused files still go through the normal checksum check. If a file is missing or the copy fails,
+/// the downloader fetches it.
 fn reuse_cached_files(previous: &Path, ready: &Path, downloads: &[Download]) {
     for entry in downloads {
         let Ok(relative) = entry.path.strip_prefix(ready) else {
@@ -739,7 +740,7 @@ fn reuse_cached_files(previous: &Path, ready: &Path, downloads: &[Download]) {
     }
 }
 
-/// Windows runtimes need neither: files are executable by extension and the manifest has no links.
+/// On Windows the extension makes a file executable and the runtime manifest has no links.
 #[cfg(unix)]
 fn set_executable(paths: &[PathBuf]) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;

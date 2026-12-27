@@ -45,7 +45,7 @@ export class InstanceList {
   searching = $derived(this.needle !== "");
   private ungroupedCollapsed = $state(false);
 
-  // The search changes much more often than the order of the library.
+  // The query changes more often than the library order.
   private ordered = $derived(sortInstances(library.instances, settings.sort));
   featured = $derived(
     settings.instanceView === "grid" &&

@@ -49,7 +49,7 @@ export function jsonValue({ state, pos, explicit }: CompletionContext) {
   }
   if (!container) return;
 
-  // A partially typed ID can still be an error node in the JSON grammar.
+  // The JSON parser can treat an unfinished ID as an error node.
   const before = state.sliceDoc(Math.max(container.from, pos - 512), pos);
   const match = /([[:,])\s*("?)([#\w./:-]*)$/.exec(before);
   if (!match || (match[1] === ":") !== (container.name === "Property")) return;

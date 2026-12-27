@@ -71,7 +71,7 @@ class Selection implements CatalogItem {
   }
 }
 
-/** Each target can inspect several clicks at once, but only the first entry can write. */
+/** Each target can check several selections at once. Only the first can write. */
 export class CatalogQueue {
   private readonly items = new SvelteMap<string, Selection>();
   private disposed = false;
@@ -133,7 +133,7 @@ export class CatalogQueue {
     return this.current?.stage === "paused";
   }
 
-  // A decision further down the queue does not stop the head from downloading.
+  // Keep the first item downloading while a later one waits for a decision.
   get progressing() {
     return this.active && !this.paused && this.current !== this.decision;
   }
@@ -164,8 +164,8 @@ export class CatalogQueue {
       this.items.set(projectKey(item), selection);
     }
     this.observer?.changed();
-    // Only the ordered selections and exact approvals survive. Obtain fresh
-    // tickets and recompute dependencies against the current files.
+    // Keep only the selection order and exact approvals. Get new tickets and
+    // resolve dependencies again against the files now on disk.
     for (let i = 0; i < MAX_CHECKS; i++) void this.checkNext();
   }
 
@@ -204,8 +204,8 @@ export class CatalogQueue {
     this.resetQueue();
   }
 
-  // A different data pack destination invalidates only the old world's choices.
-  // Keep the writer until its promise settles, so two writes can never overlap.
+  // Changing the data pack destination clears only the previous world's choices.
+  // Keep the writer until its promise settles so two writes can't overlap.
   withdraw(kind: ContentKind) {
     for (const selection of this.items.values()) {
       if (selection.kind !== kind) continue;
@@ -264,8 +264,8 @@ export class CatalogQueue {
     return undefined;
   }
 
-  // Read ahead independently of the writer. A plan for a later selection is
-  // advisory until all earlier changes have been reflected on disk.
+  // Check later selections while the writer runs. Treat their plans as provisional
+  // until all earlier changes are on disk.
   private async check(selection: Selection): Promise<void> {
     const { kind, project } = selection;
     selection.stage = "checking";
@@ -326,12 +326,12 @@ export class CatalogQueue {
     });
   }
 
-  // Keep decisions in click order even when metadata arrives in reverse order.
-  // An open prompt for a later selection must not pause an earlier transfer.
+  // Show prompts in click order even when metadata arrives in reverse.
+  // A prompt for a later selection must let the earlier transfer continue.
   private advance(): Promise<void> | undefined {
     if (this.disposed) return;
-    // A failed post-install refresh can block new writes, but it must never
-    // prevent the last completed entry from releasing the destination.
+    // A failed refresh after installation can block further writes. The last
+    // completed item still needs to release the destination.
     if (this.active && !this.target.writable()) {
       if (this.observer && this.current) {
         if (this.current.stage !== "writing") {
@@ -377,7 +377,7 @@ export class CatalogQueue {
       return;
     }
     this.lookAhead(first);
-    // Withdrawing a paused head may reveal an item that never got a check.
+    // Removing the paused first item can leave an unchecked item at the front.
     if (first.stage === "waiting") return this.checkNext();
     if (first.stage !== "ready" || !first.plan) return;
     if (first.plan.ticket === null)
@@ -387,7 +387,7 @@ export class CatalogQueue {
   }
 
   private release(handle: number) {
-    // Cleanup is idempotent and offers also expire in the native cache.
+    // Releasing an offer repeatedly is safe. Offers also expire in the native cache.
     void api.releaseCatalogPrefetch(!!this.target.server, handle).catch(() => {});
   }
 
@@ -397,9 +397,9 @@ export class CatalogQueue {
     if (!this.disposed && !this.active) this.target.drained?.();
   }
 
-  // Reserve one slot for the writer unless it is itself awaiting a transfer.
-  // Read ahead only through consecutive, approved selections. A later selection
-  // never needs to download a dependency already covered by an earlier one.
+  // Save a slot for the writer unless it's already waiting for a transfer.
+  // Read ahead through consecutive approved selections only. Skip dependencies
+  // that an earlier selection already covers.
   private lookAhead(first: Selection) {
     const limit = MAX_TRANSFERS - (first.preparing ? 0 : 1);
     if (this.preparing >= limit) return;
@@ -432,8 +432,8 @@ export class CatalogQueue {
         return;
       await api.prefetchCatalog(!!this.target.server, handle, skip);
     } catch {
-      // Read-ahead is optional. The writer still requires a durable journal,
-      // a fresh plan, and a verified download before making any change.
+      // Read-ahead is optional. Before changing files, the writer still needs
+      // a durable journal, a fresh plan and a verified download.
     } finally {
       this.preparing--;
       selection.preparing = false;
@@ -456,7 +456,7 @@ export class CatalogQueue {
     let saving = !!this.observer;
     try {
       if (this.observer) {
-        // Never start publishing files before the approved intent is durable.
+        // Flush the approved selection to disk before publishing any files.
         await this.observer.flush();
         if (this.current !== selection) return;
         if (selection.withdrawn || !this.target.writable()) {
@@ -473,7 +473,7 @@ export class CatalogQueue {
     }
     if (this.current !== selection) return;
     if (stale && !selection.withdrawn && this.target.writable()) {
-      // A slow decision can outlive the native ticket. Never loop on a changing target.
+      // The native ticket can expire while the user decides. Limit retries if the target changes.
       if (selection.retries++ < MAX_RETRIES) {
         selection.plan = { ...plan, ticket: null };
         selection.stage = "ready";

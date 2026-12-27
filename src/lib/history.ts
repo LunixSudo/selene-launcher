@@ -4,7 +4,7 @@ export function instanceHref(id: string) {
   return `/instance/${encodeURIComponent(id)}`;
 }
 
-/** How many steps back the window's history still stays inside the launcher. */
+/** How many pages the player can go back without leaving the launcher. */
 let depth = 0;
 
 /** Call from the root layout's `afterNavigate`. */
@@ -21,9 +21,8 @@ export function trackNavigation(navigation: AfterNavigate) {
 }
 
 /**
- * Goes back one page the way the browser would, so pressing Back repeatedly walks the whole
- * way home instead of bouncing between the last two pages. Returns false when there is no
- * page to go back to.
+ * Goes back one entry in browser history. Repeated presses can take the player all the way home
+ * without bouncing between two pages. Returns false if there's no earlier page.
  */
 export function goBack(destination?: string): boolean {
   const navigation = window.navigation;

@@ -59,7 +59,7 @@ impl<const LIMIT: usize> LogBuffer<LIMIT> {
     pub(crate) fn clear(&mut self) {
         self.lines.clear();
         self.bytes = 0;
-        // A gap separates runs even when the new process hasn't printed anything.
+        // Leave a gap between runs even if the new process hasn't printed anything yet.
         self.end += 1;
     }
 
@@ -74,7 +74,8 @@ impl<const LIMIT: usize> LogBuffer<LIMIT> {
     }
 }
 
-/// Both pipes share one notification. The console reads the ordered tail only when open.
+/// Both pipes send the same notification. Read the latest lines in order only while the console is
+/// open.
 pub(crate) async fn capture<T>(
     wait: impl Future<Output = T>,
     stdout: Option<impl AsyncRead + Unpin>,
@@ -95,7 +96,7 @@ pub(crate) async fn capture<T>(
     let mut status = pin!(async {
         tokio::select! {
             result = &mut wait => {
-                // A subprocess can inherit the pipes and outlive its parent.
+                // A child can inherit the pipes and keep them open after its parent exits.
                 let _ = timeout(DRAIN_LIMIT, &mut output).await;
                 result
             }

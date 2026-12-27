@@ -28,7 +28,7 @@ function child(target: Target, part: string) {
   return readMember(target, field);
 }
 
-// A period inside a quoted key or an SNBT filter is not a path boundary.
+// Keep dots inside quoted keys and SNBT filters in the same path segment.
 function walk(target: Target, text: string, complete: boolean) {
   let start = 0,
     depth = 0,

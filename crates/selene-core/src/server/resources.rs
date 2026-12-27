@@ -1,4 +1,4 @@
-//! Index world metadata, resource names and macro parameters without extracting pack entries.
+//! Read world metadata, resource names and macro parameters without unpacking the files.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -54,7 +54,7 @@ impl Index {
             self.ids += usize::from(names.insert(name));
             return None;
         }
-        // Pack priority can change. A repeated name does not identify a unique signature.
+        // Pack priority can change. Two functions with the same name can take different arguments.
         if !names.insert(name.clone()) {
             self.data.parameters.remove(&name);
             return None;

@@ -1,4 +1,4 @@
-//! Local game profiles. The window selects an opaque id, never a filesystem path.
+//! Local game profiles. The window selects a profile by opaque ID and never supplies a path.
 
 mod copy;
 mod formats;
@@ -81,7 +81,7 @@ impl Profile {
 }
 
 impl ExternalInstance {
-    /// Some launchers record the type of loader without pinning a specific build.
+    /// Some launchers record the loader type without a specific build.
     pub fn unpinned_loader(&self) -> Option<(Loader, &str)> {
         self.loader
             .as_ref()
@@ -196,7 +196,7 @@ impl Discovery {
         });
     }
 
-    /// Count directory entries without opening any saves. Shared game folders are measured once.
+    /// Count directory entries without opening saves. Count a shared game folder only once.
     pub fn measure(
         &self,
         mut report: impl FnMut(&str, Option<Inventory>) -> bool,

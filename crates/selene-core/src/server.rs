@@ -174,7 +174,7 @@ pub async fn configure(
     Ok(server)
 }
 
-// A blank line ends any continued property. Java takes the last value for each key.
+// A blank line ends a continued property. Java uses the last value for each key.
 const LOCAL_PREFIX: &[u8] = b"\n\nserver-ip=127.0.0.1\nserver-port=";
 const LOCAL_SUFFIX: &[u8] =
     b"\nonline-mode=true\nenable-rcon=false\nenable-query=false\nmanagement-server-enabled=false\n";
@@ -368,7 +368,7 @@ mod tests {
             err.read_to_end(&mut buf).await.unwrap();
             String::from_utf8_lossy(&buf).into_owned()
         });
-        // A fresh Paper installation remaps the server before the first world can load.
+        // Paper remaps the server on the first run, before it loads a world.
         match tokio::time::timeout(Duration::from_secs(600), ready_rx).await {
             Ok(Ok(())) => {}
             result => {

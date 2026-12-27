@@ -127,7 +127,7 @@ impl Content<'_> {
         let inspection = self.inspect(instance_id, ContentKind::Mod, None).await?;
         let installed = inspection.files;
         let Some(loader) = loader else {
-            // Without a loader no mod runs at all.
+            // Mods need a loader to run.
             plan.incompatible = installed
                 .into_iter()
                 .filter(|installed| {
@@ -144,8 +144,8 @@ impl Content<'_> {
         let target = Target::new(ContentKind::Mod, version, Some(loader.loader));
         let current = inspection.versions?;
         let builds = modrinth::updates_by_hash(self.client, &current, target).await?;
-        // Switched-off mods get the new build too, so turning one on later just works; only
-        // switched-on ones are worth a warning when there is none.
+        // Update disabled mods too so they work when re-enabled. Only warn about missing builds for
+        // enabled mods.
         for installed in installed
             .into_iter()
             .filter(|installed| !skip.contains(&addon_path(&installed.file)))

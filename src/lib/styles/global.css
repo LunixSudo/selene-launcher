@@ -129,7 +129,7 @@ p {
   text-wrap: pretty;
 }
 
-/* Dragging a link or picture out of the window would drop a web shortcut on the desktop. */
+/* Dragging a link or image out of the window can leave a web shortcut on the desktop. */
 a,
 img {
   -webkit-user-drag: none;
@@ -144,7 +144,7 @@ button:enabled {
   cursor: pointer;
 }
 
-/* The browser scrolls the focused input into view. Give it the full card's bounds. */
+/* The browser scrolls the focused input into view. Give it the bounds of the whole card. */
 .radio-card {
   position: relative;
 }
@@ -310,7 +310,7 @@ button:enabled {
   }
 }
 
-/* Lists of mods, worlds, servers: rows in one panel. */
+/* Group rows in one panel for lists of mods, worlds and servers. */
 .rows {
   display: grid;
   gap: 2px;
@@ -549,7 +549,7 @@ option {
   stroke-linejoin: round;
 }
 
-/* A rounded block of settings rows, as in the Windows 11 settings app. */
+/* Group settings in a rounded panel like Windows 11 Settings. */
 .panel {
   display: grid;
   gap: 2px;
@@ -628,7 +628,7 @@ option {
   }
 }
 
-/* Thin rounded scrollbars in place of the Windows ones, with no arrow buttons. */
+/* Thin rounded scrollbars without the Windows arrow buttons. */
 ::-webkit-scrollbar {
   width: 12px;
   height: 12px;
@@ -654,7 +654,7 @@ option {
   background-color: color-mix(in srgb, var(--text-muted) 75%, transparent);
 }
 
-/* Only the mask uses these offsets. Inheriting them restyles every row on scroll. */
+/* Only the mask needs these offsets. Inheriting them would restyle every row on scroll. */
 @property --fade-top {
   syntax: "<length>";
   inherits: false;
@@ -678,7 +678,7 @@ option {
   );
 }
 
-/* Scroll masks and crossfades interrupt backdrop sampling during list changes. */
+/* Scroll masks and crossfades interrupt backdrop sampling when the list changes. */
 .catalog,
 .kit > .kinds,
 .scroll-fade > * {
@@ -686,7 +686,7 @@ option {
   --panel-bg: var(--list-bg);
 }
 
-/* Fields often sit at the edge of a scrolling area, which would cut off an outer ring. */
+/* Use an inner focus ring so the edge of a scroll area won't clip it. */
 input:not([type="checkbox"], [type="radio"]):focus-visible,
 textarea:focus-visible {
   outline-offset: -2px;
@@ -715,7 +715,7 @@ dialog.opening::backdrop {
   opacity: 0;
 }
 
-/* Let loading spinners run even when the user has turned off decorative motion. */
+/* Keep loading spinners running even when the player turns off decorative motion. */
 :root[data-motion="off"] {
   *,
   *::before,

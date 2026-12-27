@@ -29,7 +29,7 @@ export async function finishVersionChange(changed: Instance, options: VersionExt
   if (options.updatePacks) kinds.push("resourcePack");
   if (options.updateShaders && loader) kinds.push("shaderPack");
 
-  // Both edits need the same instance lock. Keep Play busy between progress events.
+  // Both changes need the same instance lock. Keep Play busy between progress events.
   if (kinds.length) {
     const failures = new Map<string, string[]>();
     library.updatingPacks.set(id, changed);

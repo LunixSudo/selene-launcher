@@ -4,7 +4,7 @@ use selene_core::editor::{self, EditError};
 use serde::Serialize;
 use tauri::{Context, State, WebviewUrl, Wry};
 
-/// Only the shell supplies a path. The webview never accepts a path in an IPC command.
+/// Only the shell can supply the path. Don't accept one from the webview over IPC.
 struct OpenFile(PathBuf);
 
 #[derive(Serialize)]
@@ -50,7 +50,7 @@ async fn save_editor_file(
     .map_err(|_| EditError::Io)?
 }
 
-/// Opening source code must not start a game, initialize accounts or join the main instance.
+/// Opening a source file must never start a game, initialize accounts or join the main instance.
 pub fn run(mut context: Context<Wry>, path: PathBuf) -> tauri::Result<()> {
     let window = &mut context.config_mut().app.windows[0];
     window.label = "file-editor".into();

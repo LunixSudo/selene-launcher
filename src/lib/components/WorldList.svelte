@@ -77,7 +77,7 @@
               onload={imageReady}
             >
           {:else}
-            <!-- The game saves a picture once the world has been played and left. -->
+            <!-- Minecraft saves the world thumbnail after the player exits the world. -->
             <span
               class="row-icon placeholder"
               style:background={coverOf(world.folder, null)}

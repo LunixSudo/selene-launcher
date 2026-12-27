@@ -84,7 +84,7 @@
     const view = kind;
     const source = search.source;
     const folder = world;
-    // Loading the world's picker again is not a request to cancel its queue.
+    // Keep the world's download queue when the world picker reloads.
     if (view === "dataPack" && current.resumeWorld) {
       if (!worlds.entries) return;
       const saved = current.resumeWorld;

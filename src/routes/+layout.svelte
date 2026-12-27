@@ -78,7 +78,7 @@
     applySettings(editorWindow);
   });
 
-  // Draw with the native theme before showing the main window.
+  // Apply the native theme before showing the main window.
   onMount(() => {
     let active = true;
     const subscription = listenToWindowTheme();
@@ -96,8 +96,8 @@
     };
   });
 
-  // Endless animations stop while the window is in the background, so they cost the game
-  // nothing while it is played.
+  // Pause looping animations while the launcher is in the background
+  // so they don't compete with the game for resources.
   $effect(() => {
     const root = document.documentElement;
     const update = () => {
@@ -129,7 +129,7 @@
     }
   });
 
-  // The webview's own menu (open link in new window, save link as) makes no sense here.
+  // Hide the WebView menu for opening links in new windows or saving them.
   function oncontextmenu(event: MouseEvent) {
     if (!(event.target as HTMLElement).closest("input, textarea, .cm-content")) {
       event.preventDefault();
@@ -151,7 +151,7 @@
     }
   }
 
-  // Ctrl, Shift or middle click on a link would open a bare webview window.
+  // Ctrl-click, Shift-click and middle-click would open the link in a bare WebView window.
   function blockNewWindow(event: MouseEvent) {
     const opensWindow = event.button === 1 || event.ctrlKey || event.shiftKey || event.metaKey;
     if (opensWindow && (event.target as HTMLElement).closest("a")) {
@@ -384,7 +384,7 @@
     display: flex;
     flex-direction: column;
     height: 100vh;
-    /* Only the page's scroll area should move when a focused control comes into view. */
+    /* When focus moves to a control, only the page's scroll area should move. */
     overflow: clip;
   }
 

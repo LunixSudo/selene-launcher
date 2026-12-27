@@ -198,7 +198,7 @@
 </button>
 
 {#if open}
-  <!-- The fade masks the scrolling part only, so the list's background stays opaque. -->
+  <!-- Fade only the scrolling content so the list background stays opaque. -->
   <div
     class={["list", { above: placement.above }]}
     transition:popup={placement.above ? 4 : -4}

@@ -19,21 +19,21 @@ use crate::installation::INSTALLATION;
 
 const SIGN_IN_TIMEOUT: Duration = Duration::from_mins(10);
 const MAX_ACCOUNT_LIST: u64 = 8 * 1024 * 1024;
-/// Sessions this close to expiring are renewed before launch so the game never gets a stale one.
+/// Renew sessions this close to expiry before starting the game.
 const EXPIRY_MARGIN: Duration = Duration::from_mins(5);
 
 fn expired() -> CommandError {
     selene_core::Error::from(AuthError::SessionExpired).into()
 }
 
-/// The account list contains display data. Renewal credentials stay in the system
-/// credential store and game sessions live in memory.
+/// Save only display details in the account list. Keep refresh credentials in the system store and
+/// game sessions in memory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Account {
     pub id: String,
     pub name: String,
-    /// Texture URL of the current skin, for the player head in the title bar.
+    /// URL of the current skin used for the player's head in the title bar.
     #[serde(default)]
     pub skin: Option<String>,
 }
@@ -51,8 +51,8 @@ pub struct Accounts {
     sessions: tokio::sync::Mutex<HashMap<String, MinecraftSession>>,
     cancel_sign_in: Mutex<Option<oneshot::Sender<()>>>,
     profile_request: tokio::sync::Mutex<()>,
-    /// A sign-in that stopped because the account owns the game but has no player yet. It
-    /// finishes once a name is picked; the tokens stay in memory only.
+    /// The account owns Minecraft but still needs a player name. Keep the tokens in memory until
+    /// the player picks one.
     unnamed: tokio::sync::Mutex<Option<(MicrosoftTokens, MinecraftToken)>>,
 }
 
@@ -142,7 +142,7 @@ impl Accounts {
         Ok(names::name_status(client, &token, name).await?)
     }
 
-    /// Gives the player of a sign-in that needed one its name and finishes signing in.
+    /// Creates the player with the chosen name and finishes signing in.
     pub async fn create_player(&self, client: &Client, name: &str) -> CommandResult<Account> {
         let mut unnamed = self.unnamed.lock().await;
         let (_, token) = unnamed.as_ref().ok_or(CommandError::NotSignedIn)?;
@@ -331,7 +331,7 @@ impl Accounts {
         Ok(session)
     }
 
-    /// Keep a slow refresh from overwriting a subsequent skin, cape or name change.
+    /// A slow refresh must leave newer changes to the skin, cape or name alone.
     pub async fn with_profile(
         &self,
         client: &Client,
@@ -354,8 +354,7 @@ impl Accounts {
         Ok(profile)
     }
 
-    /// The name and skin can change on minecraft.net too, so they are taken from every
-    /// fresh profile.
+    /// Check the name and skin on every fresh profile. Players can change both on minecraft.net.
     fn remember(&self, profile: &Profile) -> CommandResult<()> {
         self.update(|list| {
             for account in list
@@ -421,8 +420,8 @@ fn active_skin(profile: &Profile) -> Option<String> {
         .map(|skin| skin.url.clone())
 }
 
-/// Removes the saved renewal credentials from the system credential store. The
-/// uninstaller asks for it when the player deletes everything, since the store outlives it.
+/// Clears saved refresh credentials from the system store. The uninstaller calls this when the
+/// player chooses to remove all data. The store survives an uninstall.
 pub fn forget_all(path: &Path) {
     let Ok(list) = read_list(path) else {
         return;
@@ -438,8 +437,8 @@ fn credential(id: &str) -> CommandResult<Entry> {
     Ok(Entry::new(&INSTALLATION.service, id)?)
 }
 
-/// A credential that went missing, for example cleared in Windows Credential Manager, asks
-/// for a new sign-in instead of reading as a failure of the credential store itself.
+/// Ask the player to sign in again if the credential is missing. Removing it in Windows Credential
+/// Manager doesn't mean the store failed.
 fn saved_refresh_token(id: &str) -> CommandResult<String> {
     let secret = match credential(id)?.get_secret() {
         Ok(secret) => secret,
@@ -450,7 +449,7 @@ fn saved_refresh_token(id: &str) -> CommandResult<String> {
 }
 
 fn decode_refresh_token(secret: Vec<u8>) -> CommandResult<String> {
-    // A previous preview stored Windows broker references with a NUL prefix.
+    // Older previews prefixed Windows broker references with a NUL byte.
     if secret.is_empty() || secret.contains(&0) {
         return Err(expired());
     }
@@ -458,8 +457,8 @@ fn decode_refresh_token(secret: Vec<u8>) -> CommandResult<String> {
 }
 
 fn store_refresh_token(id: &str, tokens: &MicrosoftTokens) -> CommandResult<()> {
-    // Stored as UTF-8 bytes: Windows caps a credential at 2560 bytes, and a UTF-16 password
-    // would only leave room for half as many characters.
+    // Windows allows 2560 bytes per credential. Store UTF-8 so an ASCII token doesn't take twice
+    // the space in UTF-16.
     credential(id)?.set_secret(tokens.refresh_token.as_bytes())?;
     Ok(())
 }
@@ -470,8 +469,8 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Debug builds can start singleplayer without signing in while the app waits for Mojang's
-/// approval: set `SELENE_DEV_PLAYER` to a player name. Release builds never include this.
+/// While we wait for Mojang's approval, debug builds can start singleplayer without signing in. Set
+/// `SELENE_DEV_PLAYER` to a player name. Release builds exclude this code.
 #[cfg(debug_assertions)]
 fn dev_account() -> Option<LaunchAccount> {
     let name = std::env::var("SELENE_DEV_PLAYER").ok()?;

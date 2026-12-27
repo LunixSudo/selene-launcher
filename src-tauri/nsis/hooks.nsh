@@ -1,8 +1,8 @@
-; Tauri copies the language files before building, so they cannot find the privacy
-; policy texts on their own. This file is included from where it lies.
+; Tauri copies the language files before the build, so relative paths to the privacy policy
+; break there. This hook stays in its original folder.
 !define PRIVACY_DIR "${__FILEDIR__}\privacy"
 
-; Must match PRIVACY_VERSION in src/commands/privacy.rs.
+; Keep this in sync with PRIVACY_VERSION in src/commands/privacy.rs.
 !define PRIVACY_VERSION "2026-12-24"
 
 !define EDITOR_KEY "Software\Classes\*\shell\Selene.Edit"
@@ -12,8 +12,8 @@
   WriteRegStr HKCU "${EDITOR_KEY}" "Icon" '"$INSTDIR\${MAINBINARYNAME}.exe",0'
   WriteRegStr HKCU "${EDITOR_KEY}" "MultiSelectModel" "Single"
   WriteRegStr HKCU "${EDITOR_KEY}\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" --edit "%1"'
-  ; The user agreed to the policy on the license page, so the launcher does not ask again.
-  ; Updates run with /P and skip that page; then the launcher asks itself if the policy changed.
+  ; Save acceptance from the license page so Selene won't ask twice. Updates run with /P and
+  ; skip that page. Selene will ask on launch if the policy changed.
   ${If} $PassiveMode != 1
   ${AndIfNot} ${Silent}
     CreateDirectory "$APPDATA\SeleneLauncher"

@@ -67,7 +67,7 @@ pub fn world_backups(game_dir: &Path) -> Result<Vec<WorldBackup>> {
     Ok(backups)
 }
 
-/// Packs a world into `backups/<folder>-<time>.zip` and returns the archive's path.
+/// Backs up a world to `backups/<folder>-<time>.zip` and returns the archive path.
 pub fn back_up_world(game_dir: &Path, world: &World) -> Result<PathBuf> {
     let source = world.current_dir(game_dir)?;
     let folder = world_stem(&world.folder);
@@ -95,7 +95,7 @@ pub fn back_up_world(game_dir: &Path, world: &World) -> Result<PathBuf> {
                 stack.push(path);
                 continue;
             }
-            // The game holds this lock while the world is open; it is never needed in a backup.
+            // Minecraft holds this lock while the world is open. Leave it out of backups.
             if path
                 .file_name()
                 .is_some_and(|name| name.eq_ignore_ascii_case("session.lock"))
@@ -134,8 +134,8 @@ pub fn back_up_world(game_dir: &Path, world: &World) -> Result<PathBuf> {
     Ok(out)
 }
 
-/// Both the game and the launcher wrap the world in a folder. A ZIP made by hand
-/// may instead contain level.dat directly at the root.
+/// Minecraft and Selene put the world in a folder. A ZIP made by hand can have level.dat at the
+/// root.
 pub(crate) fn unpack_world(path: &Path, stage: &Path) -> Result<PathBuf> {
     let mut zip = archive::open(path)?;
     let root = stage.join("World");
@@ -176,7 +176,7 @@ pub fn restore_world(game_dir: &Path, backup: &WorldBackup) -> Result<String> {
     let archive = world_backup_path(game_dir, backup)?;
     check_unlinked(game_dir, Path::new(SAVES_DIR))?;
 
-    // Keep partial worlds outside saves, even if the launcher exits mid-copy.
+    // Keep the copy outside saves until it's complete, even if Selene closes halfway through.
     let stage = tempfile::tempdir_in(game_dir).map_err(|err| Error::io(game_dir, err))?;
     let world = unpack_world(&archive, stage.path())?;
     world_backup_path(game_dir, backup)?;

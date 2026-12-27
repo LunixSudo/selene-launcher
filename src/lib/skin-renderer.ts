@@ -15,7 +15,7 @@ const DEFAULT_ZOOM = 0.8;
 
 function hasBinaryAlpha(canvas: HTMLCanvasElement): boolean {
   const { width, height } = canvas;
-  // Avoid reading large HD textures back from the GPU. They keep the normal blending path.
+  // Leave HD textures on the normal blending path to avoid reading large images back from the GPU.
   if (width * height > 128 * 128) return false;
   const context = canvas.getContext("2d");
   if (!context) return false;
@@ -23,7 +23,7 @@ function hasBinaryAlpha(canvas: HTMLCanvasElement): boolean {
   try {
     pixels = context.getImageData(0, 0, width, height);
   } catch {
-    // The preview can still use the standard blending path when pixel reads are blocked.
+    // Fall back to normal blending if the browser blocks pixel reads.
     return false;
   }
   const { data } = pixels;
@@ -74,8 +74,8 @@ export class SkinRenderer {
     this.cloak = new EquipmentLayer(viewer.playerObject.cape);
     this.wings = new EquipmentLayer(viewer.playerObject.elytra);
     this.framing = new SkinFraming(viewer, this.wings);
-    // Downsample the small canvas instead of running a separate FXAA shader.
-    // Match the linear colour output of the original intermediate render target.
+    // Downsample the small canvas to skip a separate FXAA pass. Keep the original render target's
+    // linear color output.
     viewer.fxaaPass.enabled = false;
     viewer.renderer.outputColorSpace = "srgb-linear";
     viewer.controls.enableZoom = false;
@@ -145,7 +145,7 @@ export class SkinRenderer {
   }
 
   private updateBlending() {
-    // Cutout textures need only one pass. Translucent pixels need the back faces drawn first.
+    // Draw cutouts in one pass. For translucent pixels, draw the back faces first.
     const single = this.solidSkin && this.solidCape;
     this.viewer.playerObject.traverse((part) => {
       if (!("material" in part)) return;
@@ -157,7 +157,8 @@ export class SkinRenderer {
   }
 
   private fitPose() {
-    // skinview3d frames by height. Leave room for the widest side view on tall canvases.
+    // skinview3d frames the player by height. On tall canvases, leave enough room for the widest
+    // side view.
     const aspect = this.width / this.height;
     this.motion.fitFlight(aspect);
     let target = DEFAULT_ZOOM;
@@ -225,7 +226,7 @@ export class SkinRenderer {
     this.turning = false;
   }
 
-  // Skin, pose, cape and size often arrive together. Paint them in a single frame.
+  // Skin, pose, cape and size often change together. Draw them in one frame.
   private request() {
     if (this.prepared && !this.lost && this.frame === null) {
       this.frame = requestAnimationFrame(this.draw);
@@ -239,7 +240,7 @@ export class SkinRenderer {
     let elapsed = null;
     if (this.playing) {
       this.request();
-      // Dragging and the short settling motion shouldn't wait for the next idle pose.
+      // Draw the drag and its short settling motion without waiting for the next idle pose.
       const next = nextFrameTime(now, this.next, INTERACTIVE_MS);
       if (next === null) return;
       const idle = nextFrameTime(now, this.nextIdle, IDLE_MS);
@@ -294,7 +295,7 @@ export class SkinRenderer {
     this.canvas.removeEventListener("webglcontextrestored", this.restore);
     this.viewer.controls.removeEventListener("change", this.rotate);
     this.viewer.dispose();
-    // Otherwise repeated visits can evict the live background's WebGL context.
+    // Repeated visits can otherwise evict the live background's WebGL context.
     this.viewer.renderer.forceContextLoss();
   }
 }

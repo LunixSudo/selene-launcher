@@ -35,20 +35,20 @@ pub struct Launcher {
     pub instances: Instances,
     pub total_memory_mb: u64,
     manifest: OnceCell<VersionManifest>,
-    /// Instances being prepared or played.
+    /// Instances being prepared or running.
     running: Arc<Mutex<HashMap<String, Run>>>,
     logs: Mutex<HashMap<String, Log>>,
     startup_launch: Mutex<Option<String>>,
-    /// Crashes of games that ended while the window was closed, shown once it opens again.
+    /// Crashes to show when the launcher window reopens.
     missed_crashes: Mutex<HashMap<String, CrashReport>>,
 }
 
 #[derive(Default)]
 struct Log {
     output: LogBuffer<5000>,
-    /// The running game has opened a world or joined a server, so it has something to save.
+    /// The game opened a world or joined a server. Give it time to save on exit.
     in_world: bool,
-    /// The game has finished its loading screen.
+    /// The loading screen has finished.
     loaded: bool,
 }
 
@@ -87,7 +87,7 @@ fn finish_run(runs: &Mutex<HashMap<String, Run>>, id: &str) {
     download::set_in_game(running.values().any(|run| run.playing));
 }
 
-/// A blocking write can outlive the command that started it.
+/// A blocking write can keep running after its command ends.
 pub(crate) async fn write_files<T: Send + 'static>(
     guard: impl Send + 'static,
     write: impl FnOnce() -> CommandResult<T> + Send + 'static,
@@ -101,7 +101,7 @@ pub(crate) async fn write_files<T: Send + 'static>(
 }
 
 struct Run {
-    /// Cancels the download, or stops the game once it has started.
+    /// Cancels the download or stops a game that's already running.
     stop: Option<oneshot::Sender<()>>,
     operation: Operation,
     finished: Arc<Notify>,
@@ -114,10 +114,10 @@ pub struct RunningGame {
     stopping: bool,
 }
 
-/// How long a deletion waits for a cancelled download to let go of the files.
+/// How long to wait for a canceled download to release the files before deleting them.
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// What the game prints when it opens a world or connects to a server, in every version.
+/// Log messages Minecraft prints when it opens a world or joins a server across versions.
 const WORLD_MARKERS: [&str; 2] = ["Starting integrated minecraft server", "Connecting to "];
 
 impl Launcher {
@@ -148,7 +148,7 @@ impl Launcher {
         self.manifest.get()
     }
 
-    /// The version list is fetched once per session; Mojang updates it a few times a week.
+    /// Fetch the version list once per session. Mojang updates it a few times a week.
     pub async fn manifest(&self) -> CommandResult<&VersionManifest> {
         let cache = self.dirs.versions().join("manifest.json");
         let manifest = self
@@ -158,7 +158,7 @@ impl Launcher {
         Ok(manifest)
     }
 
-    /// The game folder of an existing instance. Ids come from the UI, so they are checked here.
+    /// Finds an existing instance's game folder. Check the ID here because it comes from the UI.
     pub fn game_dir(&self, id: &str) -> CommandResult<PathBuf> {
         Ok(self.instances.checked_game_dir(id)?)
     }
@@ -173,8 +173,8 @@ impl Launcher {
         }
     }
 
-    /// Marks an instance as being prepared. Returns `None` if it already was busy, otherwise
-    /// a receiver that fires when the download is cancelled.
+    /// Reserves the instance for launch. Returns `None` if it's busy or a receiver that signals
+    /// when the download is canceled.
     pub fn start_running(&self, id: &str, operation: Operation) -> Option<oneshot::Receiver<()>> {
         let mut running = self.running_map();
         if running.contains_key(id) {
@@ -232,7 +232,7 @@ impl Launcher {
             .await
     }
 
-    /// Hand off cancellation to the process stopper just before spawning Java.
+    /// Hand cancellation over to the process stop handler just before starting Java.
     pub fn begin_playing(&self, id: &str) -> CommandResult<oneshot::Receiver<()>> {
         let mut running = self.running_map();
         let run = running
@@ -294,7 +294,7 @@ impl Launcher {
         self.running_map().contains_key(id)
     }
 
-    /// Instances whose game process is up, not just being prepared.
+    /// Instances whose game process has already started.
     pub fn running_games(&self) -> Vec<RunningGame> {
         self.running_map()
             .iter()
@@ -326,7 +326,8 @@ impl Launcher {
         }
     }
 
-    /// A launcher update closes the app, including work that normally yields to a launch.
+    /// Updating Selene closes the app. Check even the background tasks that normally pause for a
+    /// game launch.
     pub fn check_idle(&self) -> CommandResult<()> {
         if !self.running_map().is_empty()
             || self.servers.any_running()
@@ -355,7 +356,7 @@ impl Launcher {
         lock(&self.missed_crashes).remove(id);
     }
 
-    /// Advance the cursor even when the next run produces no output.
+    /// Advance the cursor even if the next run stays silent.
     pub fn clear_log(&self, id: &str) {
         let mut logs = self.log_map();
         let log = logs.entry(id.to_owned()).or_default();
@@ -376,7 +377,7 @@ impl Launcher {
         log.output.push(line);
     }
 
-    /// Whether one of the last `count` lines the game printed contains `text`.
+    /// Whether `text` appears in the last `count` lines of game output.
     pub fn log_tail_contains(&self, id: &str, text: &str, count: usize) -> bool {
         self.log_map()
             .get(id)
@@ -391,7 +392,7 @@ impl Launcher {
         self.log_map().get(id).is_some_and(|log| log.in_world)
     }
 
-    /// How many lines the game has printed so far.
+    /// Lines the game has printed so far.
     pub fn log_end(&self, id: &str) -> u64 {
         self.log_map().get(id).map_or(0, |log| log.output.end())
     }
@@ -424,7 +425,7 @@ pub(crate) fn total_memory_mb() -> u64 {
     system.total_memory() / 1024 / 1024
 }
 
-/// Local Windows previews can use a developer credential without embedding it in the binary.
+/// Local Windows previews can read a developer credential without baking it into the executable.
 #[cfg(all(windows, any(debug_assertions, feature = "local-preview"), not(test)))]
 fn development_key() -> Option<String> {
     let result = keyring::Entry::new("io.github.lunixsudo.selene.dev", "curseforge")
@@ -449,7 +450,7 @@ fn curseforge(client: &Client) -> Option<CurseForge> {
     #[cfg(all(windows, any(debug_assertions, feature = "local-preview"), not(test)))]
     let key = key.or_else(development_key);
 
-    // Debug builds also work behind a proxy that adds the key itself.
+    // Debug builds can also use a proxy that adds the key.
     if key.is_none() && !cfg!(debug_assertions) {
         return None;
     }

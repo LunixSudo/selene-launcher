@@ -29,7 +29,7 @@ function legacyRange(state: EditorState, node: SyntaxNode, threshold: number) {
 }
 
 function legacyOverlay(state: EditorState, object: SyntaxNode, threshold: number) {
-  // A single old range requires the legacy field in every overlay.
+  // Even one older range requires the legacy field in every overlay.
   let left = 4096;
   for (let node = object.parent?.firstChild; node && left-- > 0; node = node.nextSibling) {
     if (node.name === "Object" && legacyRange(state, node, threshold)) return true;

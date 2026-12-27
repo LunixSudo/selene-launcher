@@ -112,8 +112,8 @@ function permissions({ readonly, label }: EditorOptions) {
   ];
 }
 
-// Changing phrases rebuilds the view. Keep the search panel and its inputs
-// mounted while a save or a window handoff temporarily makes the file read-only.
+// Changing phrases rebuilds the view. Keep the search panel and its inputs mounted while saving or
+// handing the file over to another window makes it read-only.
 function phrases({ words, close }: EditorOptions) {
   return EditorState.phrases.of({
     "Go to line": words.jump,
@@ -125,8 +125,8 @@ function phrases({ words, close }: EditorOptions) {
   });
 }
 
-// Reuse undo history only for an identical document. The disk or the other
-// window may have changed a file while its tab was in the background.
+// Only reuse undo history if the document still matches. Another window or an edit on disk can
+// change an inactive tab.
 export function documentState(
   value: string,
   extensions: Extension,

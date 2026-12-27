@@ -15,13 +15,13 @@ float forest(vec2 p, float u, bool foreground) {
   float cell = floor(p.x / spacing + seed);
   vec2 tree = field(vec2(cell, seed)).rg;
   float h = spacing * (0.54 + 2.54 * tree.r * tree.r);
-  // Keep the widest branches inside the cell at every render resolution.
+  // Keep even the widest branches inside the cell at every resolution.
   float room = spacing - 0.31 * h;
   float center = (cell + 0.5 - seed) * spacing + (0.5 - tree.g) * min(0.21 * spacing, room);
   float x = abs(p.x - center);
   if (x > 0.15 * h + pixel) return edge(ground);
 
-  // Sample the slope once at the trunk so both sides of each branch stay level.
+  // Sample the slope once at the trunk so each branch stays level on both sides.
   float base = p.y - ridge(0.5 + center * u_resolution.y / u_resolution.x, foreground);
   float trunk = max(x - 0.034 * spacing, base - 0.25 * h);
   float low = max(x - (0.64 * h - base) * 0.31, 0.16 * h - base);

@@ -4,12 +4,15 @@ const LIMIT = 24;
 const textures = new Map<string, Promise<HTMLImageElement>>();
 const awaitingRetry = new Map<string, Set<Paint>>();
 
-/** Load the local 3D module on intent. Only the skins page creates a WebGL context. */
+/**
+ * Preload the local 3D module when the player is about to open Skins. Only the page itself creates
+ * a WebGL context.
+ */
 export function preloadSkinViewer() {
   void import("./skin-renderer.ts").catch(() => {});
 }
 
-/** Portraits, cape swatches and the 3D preview use the same Minecraft textures. */
+/** Share Minecraft textures between portraits, cape swatches and the 3D preview. */
 function loadTexture(url: string): Promise<HTMLImageElement> {
   const cached = textures.get(url);
   if (cached) {
@@ -40,7 +43,7 @@ function loadTexture(url: string): Promise<HTMLImageElement> {
   return loading;
 }
 
-/** A successful retry in one view also repairs the other views of the same texture. */
+/** A successful retry updates every view that uses this texture. */
 export function watchTexture(url: string, draw: Paint, failed?: () => void) {
   let active = true;
   const paint: Paint = (image) => {

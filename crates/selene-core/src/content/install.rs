@@ -45,8 +45,8 @@ impl Previewed {
 }
 
 impl Content<'_> {
-    /// A later selection may overlap a download. It can inform the user now, but
-    /// must neither replace the active plan nor authorize a write to a stale folder.
+    /// Preview the next selection while a download runs. This must leave the active plan intact and
+    /// can't authorize writes to an outdated folder.
     pub async fn inspect_install(&self, request: &InstallRequest) -> Result<InstallPreview> {
         let instance = self.instances.require(&request.instance_id).await?;
         let mut plan = self.plan(&instance, request).await?;
@@ -84,8 +84,8 @@ impl Content<'_> {
             .map(|entry| entry.plan)
     }
 
-    /// A catalog confirmation only covers its exact plan. If it expired, ask
-    /// the UI to check the new files before starting any downloads.
+    /// Confirmation applies only to this plan. If it expired, have the UI check the new files
+    /// before downloading anything.
     pub async fn install_content(
         &self,
         request: &InstallRequest,
@@ -122,7 +122,7 @@ impl Content<'_> {
             report,
         )
         .await?;
-        // install_batch has now verified every published (or reused) file by hash.
+        // install_batch checked the hash of each new or reused file.
         modrinth::remember_installed(plan.versions);
         if let Some(api) = self.curseforge {
             for file in &plan.preview.mods {
@@ -216,8 +216,8 @@ impl Content<'_> {
                 .collect();
         }
 
-        // Publish dependencies before their parent. After an interrupted commit,
-        // seeing the requested project on disk means its dependencies are there too.
+        // Write dependencies first. If the launcher stops mid-install, the requested project can
+        // only be on disk once its dependencies are there.
         let requested: HashSet<_> = plan
             .preview
             .mods
@@ -227,12 +227,12 @@ impl Content<'_> {
             .collect();
         plan.files
             .sort_by_key(|(_, file)| requested.contains(file.sha1.as_str()));
-        // The confirmation dialog still shows the requested projects first.
+        // Still show the projects the user picked first in the confirmation dialog.
         plan.preview.mods.sort_by_key(|planned| !planned.requested);
         Ok(plan)
     }
 
-    /// Adds the picked Modrinth projects and their dependencies to `plan`.
+    /// Adds the selected Modrinth projects and their dependencies to `plan`.
     async fn plan_modrinth(
         &self,
         instance: &Instance,
@@ -261,7 +261,7 @@ impl Content<'_> {
         let target_for = |dependency_kind: ContentKind| match dependency_kind {
             _ if dependency_kind == kind => Some(Target::new(kind, &instance.version, loader)),
             ContentKind::Mod if instance_loader.is_none() => None,
-            // Data packs need a world, which only the requested project names.
+            // Only the requested project specifies which world a data pack belongs to.
             ContentKind::DataPack => None,
             _ => Some(Target::new(
                 dependency_kind,
@@ -578,7 +578,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        // The rejected ticket didn't consume the newer plan.
+        // Rejecting the old ticket leaves the newer plan available.
         assert!(matches!(
             content
                 .install_content(&request(), current, |_| panic!())

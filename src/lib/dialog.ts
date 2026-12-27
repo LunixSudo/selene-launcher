@@ -1,8 +1,8 @@
 const OPEN_MS = 220;
 
 /**
- * Webviews with top-layer transitions reverse a closing dialog in CSS. On older
- * webviews, let the first expensive frame of backdrop blur finish before fading in.
+ * Newer webviews can reverse a closing dialog with a CSS top-layer transition. On older ones, wait
+ * for the first expensive frame of backdrop blur before fading in.
  */
 export function openModal(dialog: HTMLDialogElement) {
   if (

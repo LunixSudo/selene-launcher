@@ -110,7 +110,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          # A push can span several commits. Only a manual run or a new ref lacks a previous tip.
+          # Compare the full push. Only a manual run or a new ref has no previous tip.
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || "$BASE_SHA" =~ ^0+$ ]]; then
             parents=$(git log -1 --format=%P HEAD)
             BASE_SHA=${parents%% *}
@@ -142,7 +142,7 @@ jobs:
         with:
           advanced-security: false
 
-  # The one check branch rules need to require: it passes only when every job above did.
+  # Require this check in the branch rules. It passes only if every job above passed.
   ok:
     if: always()
     needs: [frontend, rust, rust-linux, dependencies, dependency-review, workflows]

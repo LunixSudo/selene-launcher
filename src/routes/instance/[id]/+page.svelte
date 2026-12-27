@@ -408,7 +408,7 @@
     height: 18px;
   }
 
-  /* The kinds, the list's own buttons and Add share one line above the list. */
+  /* Keep content types, list controls and Add on one line above the list. */
   .kit {
     display: flex;
     flex-wrap: wrap;

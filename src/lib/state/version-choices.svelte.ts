@@ -12,7 +12,7 @@ import { preferredRelease } from "#lib/loaders.ts";
 
 type Target = Pick<Instance, "version" | "loader">;
 
-/** One session of the create or change-version dialog. */
+/** One session for creating an instance or changing its game version. */
 export class VersionChoices {
   games = $state.raw<VersionSummary[] | null>(null);
   game = $state("");
@@ -36,7 +36,7 @@ export class VersionChoices {
     const ids = (this.games ?? [])
       .filter(({ kind }) => kind === "release" || (kind === "snapshot" ? this.snapshots : this.old))
       .map(({ id }) => id);
-    // A snapshot already in use may no longer be in today's manifest.
+    // The current snapshot may have disappeared from today's manifest.
     if (this.current && !ids.includes(this.current.version)) ids.unshift(this.current.version);
     return ids.map((value) => ({ value, label: value }));
   });
@@ -109,7 +109,7 @@ export class VersionChoices {
     }
   }
 
-  // Changing the target invalidates both completed and in-flight compatibility checks.
+  // Changing the target invalidates both finished and pending compatibility checks.
   chooseBuild(version: string) {
     this.revision++;
     this.build = version;

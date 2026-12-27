@@ -28,7 +28,7 @@ export class SkinFraming {
   }
 
   readonly flightLimit = () => {
-    // Include both wings even when hovering between capes, so the camera stays put.
+    // Keep both wings in the frame while hovering between capes so the camera stays put.
     const { camera, playerObject } = this.viewer;
     camera.updateMatrixWorld();
     playerObject.elytra.updateWorldMatrix(true, true);

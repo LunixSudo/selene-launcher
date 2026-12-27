@@ -1,10 +1,10 @@
 <script lang="ts">
-  /** A moon that waxes from new to full as `percent` goes from 0 to 100. */
+  /** The moon waxes from new to full as `percent` goes from 0 to 100. */
   let { percent }: { percent: number } = $props();
 
   const lit = $derived(Math.min(Math.max(percent, 0), 100) / 100);
-  // The lit right half, closed by the terminator: an ellipse that bulges right while the moon
-  // is a crescent and left once it is past half.
+  // The terminator closes the moon's lit right half. The ellipse curves right
+  // for a crescent and left once the moon is more than half full.
   const path = $derived(
     `M12 4a8 8 0 0 1 0 16a${(Math.abs(1 - 2 * lit) * 8).toFixed(2)} 8 0 0 ${lit < 0.5 ? 0 : 1} 0-16z`,
   );

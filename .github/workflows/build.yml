@@ -49,8 +49,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev libssl-dev patchelf
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      # Release builds start clean, so nothing a cache holds can end up in published files.
-      # Caches are used for test builds only, which is why the two warnings are silenced.
+      # Leave both caches off for version tags so a release only includes files from a clean
+      # build. Both zizmor exceptions apply to test builds.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
@@ -95,8 +95,8 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  # Lists what the build depends on. It runs apart from the release job, so the only code
-  # that ever holds permission to publish is GitHub's own.
+  # Generate the dependency list in a separate job. Only GitHub's own actions need permission
+  # to publish.
   sbom:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -123,8 +123,7 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  # Runs for version tags only. The release is left as a draft: publishing it is a decision
-  # for a person, made on the releases page once the files have been looked at.
+  # Only version tags get a draft. Check the files on the releases page before publishing.
   release:
     if: github.ref_type == 'tag'
     needs: [build, sbom]
@@ -132,9 +131,9 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write # create the draft release
-      id-token: write # get the short-lived certificate the statement is signed with
-      attestations: write # store the signed statement
-      artifact-metadata: write # record which files the statement covers
+      id-token: write # request a short-lived certificate to sign the attestation
+      attestations: write # save the signed attestation
+      artifact-metadata: write # record which files the attestation covers
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

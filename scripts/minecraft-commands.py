@@ -56,7 +56,7 @@ def bare(name: str) -> str:
 
 
 def argument(node: dict) -> dict:
-    # Newer reports group the parser and its properties under "argument".
+    # Newer reports put the parser and its properties under "argument".
     props = node.get("argument", node.get("properties", {}))
     parser = bare(node.get("parser") or props["type"])
     if parser == "entity":
@@ -100,7 +100,7 @@ class Grammar:
             if "redirect" in node:
                 [step["redirect"]] = node["redirect"]
             elif "children" not in step and "executable" not in step:
-                # A redirect to the root has an empty path, omitted in the report.
+                # A redirect to the root has an empty path, so the report leaves it out.
                 if name != "run":
                     raise ValueError(f"Unknown empty branch {name!r}")
                 step["redirect"] = ""
@@ -193,7 +193,8 @@ def registries(folder: Path, reports: Path, criteria: dict[str, list[str]], form
         for key in ("item", "block"):
             names[key].update(map(bare, json.loads((reports / f"{key}s.json").read_bytes())))
         names["sound_event"].update(json.loads((folder / "sounds.json").read_bytes()))
-        # 1.13 predates registries.json. Potion and fluid IDs were unchanged in 1.14.
+        # Minecraft 1.13 didn't have registries.json yet. The potion and fluid IDs stayed the
+        # same in 1.14.
         first = folder.parent / "1.14/generated/reports/registries.json"
         report = json.loads(first.read_bytes())
         particles = report["minecraft:particle_type"]["entries"]
@@ -255,7 +256,7 @@ def registries(folder: Path, reports: Path, criteria: dict[str, list[str]], form
                 names["timemarker"].update(map(bare, markers))
 
         formats[folder.name] = {**pack_formats(source), "features": sorted(flags)}
-        # In early releases some registries only expose their IDs through translation keys.
+        # For some early registries, translation keys are the only place to find the IDs.
         if not names["mob_effect"] or not (names["worldgen/biome"] or names["biome"]):
             keys = json.loads(source.read("assets/minecraft/lang/en_us.json"))
             for key, prefix in [

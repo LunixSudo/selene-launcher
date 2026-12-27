@@ -34,7 +34,7 @@ const writable = autocompletion({
   activateOnCompletion: (item: Choice) => !!item.follow,
 });
 
-// Pending queries can still read the completion field after a window loses write access.
+// Pending queries can still read the completion field after the window loses write access.
 const readOnlyMode = autocompletion({ override: [], defaultKeymap: false });
 
 export function suggestions(readOnly: boolean) {
@@ -76,7 +76,7 @@ function accept(view: EditorView, provider: Provider) {
     return true;
   }
 
-  // Fast typing can put Tab ahead of CodeMirror's scheduled query.
+  // A fast typist can press Tab before CodeMirror runs its scheduled query.
   if (completionStatus(state) !== "pending") return false;
   const pos = state.selection.main.head;
   const result = provider.complete(new CompletionContext(state, pos, false, view));

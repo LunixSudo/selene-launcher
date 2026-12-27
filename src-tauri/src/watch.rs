@@ -1,5 +1,5 @@
-//! Tells the open content tab when files appear in or leave its folder, so a mod copied in
-//! through the file manager shows up without reopening the tab.
+//! Refresh the open tab when files appear or disappear. Mods copied in with a file manager show up
+//! without reopening the tab.
 
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
@@ -11,7 +11,7 @@ use tauri::{AppHandle, Emitter};
 
 const QUIET: Duration = Duration::from_millis(400);
 
-/// Only one tab is open at a time, so one watcher is enough.
+/// One watcher is enough because only one tab can be open at a time.
 #[derive(Default)]
 pub struct FolderWatch(Mutex<Option<Debouncer<RecommendedWatcher>>>);
 
@@ -21,7 +21,7 @@ impl FolderWatch {
         let mut debouncer =
             new_debouncer(QUIET, move |result: DebounceEventResult| match result {
                 Ok(DebouncedEventBatch::Events(events)) if events.is_empty() => {}
-                // A rescan means the OS dropped events. Reload the folder in that case too.
+                // A rescan means the OS dropped events. Reload the folder then too.
                 Ok(_) => {
                     let _ = app.emit("content-changed", ());
                 }

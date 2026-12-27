@@ -23,7 +23,7 @@ function createClick() {
   return { context, buffer };
 }
 
-// Opening the output device on pointerdown can delay the first click by several frames.
+// Opening the audio device on pointerdown can delay the first click by several frames.
 export function prepareClickSound() {
   const idle = window.requestIdleCallback?.(() => {
     if (click || document.hidden) return;

@@ -33,7 +33,7 @@ interface SceneClock {
   elapsed: number;
 }
 
-/** Keep a still frame current without running an animation while the window is idle. */
+/** Keep the still frame up to date without animating an idle window. */
 export function watchBackdrop(
   canvas: HTMLCanvasElement,
   resize: (detail: number | "still") => void,
@@ -89,7 +89,8 @@ export function watchBackdrop(
     if (playing || !nextDraw) redraw();
   };
 
-  // Fade the last frame instead of running two scenes. A quick reversal reuses this canvas.
+  // Fade out the last frame so we only render one scene at a time. Reuse this canvas if the player
+  // switches back mid-fade.
   const freeze = () => {
     outgoing = true;
     cancelAnimationFrame(frame);
@@ -103,7 +104,7 @@ export function watchBackdrop(
   layer?.addEventListener("outrostart", freeze);
   layer?.addEventListener("introstart", resume);
 
-  // Resize and paint together: changing the drawing buffer clears the previous frame.
+  // Resize and draw in the same frame. Changing the buffer size clears the canvas.
   const queueResize = () => {
     resized = true;
     redraw();
@@ -199,7 +200,7 @@ function accentColor(value: string): [number, number, number] {
   return [channel(0), channel(2), channel(4)];
 }
 
-/** The solid colour behind the canvas, or all zeros when the window itself shows through. */
+/** Background color behind the canvas. Use all zeros when the window shows through. */
 function pageColor(canvas: HTMLCanvasElement): [number, number, number, number] {
   if (!canvas.isConnected) {
     return [0, 0, 0, 0];

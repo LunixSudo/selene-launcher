@@ -46,7 +46,7 @@ async fn list(
             .max_by(|a, b| compare_versions(a, b))
             .ok_or(Error::NoLoader)?;
         if !available(client, url, latest, entry).await? {
-            // A missing build alone may mean the game list is one release behind.
+            // The game list may simply be one release behind.
             if let Some(entry) = entry
                 && games::missing_mappings(entry).await
             {
@@ -56,7 +56,7 @@ async fn list(
         }
         Ok(versions.into_iter().map(profile_release).collect())
     };
-    // A large response must not share a stalled connection with the probes.
+    // Give the large response its own connection so a stalled probe can't block it.
     let full = async {
         let fresh = http::fresh_client()?;
         listed_profiles(&fresh, url).await
@@ -82,8 +82,8 @@ async fn probe(client: &Client, url: &str) -> Result<Vec<u8>> {
     http::read_body(client, response, 128 * 1024, "oversized Quilt record").await
 }
 
-// The generated profile may lag the record. A stalled HTTP/2 connection
-// should not take both checks down with it.
+// The generated profile can lag behind the version record. Keep the two requests off the same
+// HTTP/2 connection in case it stalls.
 async fn available(
     client: &Client,
     url: &str,

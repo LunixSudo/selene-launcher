@@ -112,7 +112,7 @@ pub fn snapshots(dir: &Path) -> Result<Vec<Snapshot>> {
 
 pub fn restore_snapshot(dir: &Path, current: &Server, id: &str) -> Result<Server> {
     let (source, mut saved) = read_snapshot(dir, id)?;
-    // A port freed since this backup could already belong to another local server.
+    // Another server may have taken this port since the backup.
     saved.port = current.port;
     saved.memory_mb = current.memory_mb;
     saved.name.clone_from(&current.name);

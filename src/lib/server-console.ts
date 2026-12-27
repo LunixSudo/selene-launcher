@@ -4,7 +4,7 @@ export const MAX_COMMAND_BYTES = 32 * 1024;
 const encoder = new TextEncoder();
 
 export function commandMenu(logHeight: number) {
-  // Two 12px gaps around the log, minus the 6px gap above the input.
+  // Two 12px gaps around the log minus the 6px gap above the input.
   const maxHeight = logHeight + 18;
   const frame = 10;
   const compact = maxHeight < 3 * 29 + 32 + frame;
@@ -20,7 +20,7 @@ export function commandText(input: string) {
 }
 
 export function invalidCommandCharacters(input: string) {
-  // Check before trimming. Never silently join lines or replace a partial UTF-16 pair.
+  // Check the original text before trimming. Never join lines or replace an incomplete UTF-16 pair.
   return /[\p{Cc}\p{Cs}\u2028\u2029]/u.test(input);
 }
 

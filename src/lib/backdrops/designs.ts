@@ -36,7 +36,7 @@ function inRange(value: unknown, min: number, max: number): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
 }
 
-// Keep imported designs as a list of parameters for built-in scenes only.
+// Imported designs can only set parameters for built-in scenes.
 export function readDesigns(value: unknown): BackdropDesign[] {
   if (!Array.isArray(value)) return [];
   const designs: BackdropDesign[] = [];

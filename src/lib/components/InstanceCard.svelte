@@ -25,7 +25,7 @@
     instance: Instance;
     launch: LaunchState | undefined;
     onmenu: (x: number, y: number) => void;
-    /** A tile in the grid, the wide tile of the last played one, or a line in the list. */
+    /** A grid tile, a wide tile for the last played instance, or a list row. */
     variant?: "card" | "wide" | "row";
   } = $props();
 
@@ -402,7 +402,7 @@
     flex: none;
   }
 
-  /* The last played instance takes two columns and shows its cover across the whole tile. */
+  /* The last played instance spans two columns. Its cover fills the tile. */
   @container collection (min-width: 496px) {
     .card.wide {
       grid-column: span 2;

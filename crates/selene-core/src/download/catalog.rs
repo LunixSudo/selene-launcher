@@ -1,5 +1,5 @@
-//! Approved look-ahead downloads. The webview gets an opaque handle only. It
-//! cannot supply a URL or destination, and this cache cannot publish files.
+//! Stages approved downloads ahead of time. The webview gets only a handle and can't choose a URL
+//! or destination. Only the installer can publish a file.
 use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::io::{self, Read};
@@ -46,7 +46,7 @@ fn eligible(file: &RemoteFile) -> bool {
 }
 
 impl CatalogTransfers {
-    /// An expired or oversized offer simply falls back to the ordinary writer.
+    /// If the offer expired or exceeds the size limit, let the regular writer fetch the file.
     pub(crate) fn offer<'a>(&self, files: impl Iterator<Item = &'a RemoteFile>) -> Option<u32> {
         let mut seen = HashSet::new();
         let files = files
@@ -77,14 +77,14 @@ impl CatalogTransfers {
         let mut offers = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(index) = offers.iter().position(|o| o.id == id) {
             let released = offers.remove(index);
-            // Removing staged files must not block other catalog requests.
+            // Keep other catalog requests moving while we remove staged files.
             drop(offers);
             drop(released);
         }
     }
 
-    /// The desktop runtime may exit without dropping its managed state.
-    /// Only remove this process's temporary offers, never the saved queue.
+    /// The desktop runtime can exit without dropping managed state. Remove only this process's
+    /// temporary offers and keep the saved queue.
     pub fn clear(&self) {
         let pending = std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner));
         drop(pending);
@@ -168,8 +168,8 @@ impl CatalogTransfers {
     }
 }
 
-// Never link a temporary file into an instance. Copy only to a new private
-// staging path, then let the normal writer verify the actual copy by SHA-1.
+// Never link a temporary file into an instance. Copy it to a new private staging path so the
+// regular writer checks the copy's SHA-1.
 fn copy_candidate(dir: &Path, file: &Download) -> io::Result<()> {
     let source = dir.join(file.sha1.to_ascii_lowercase());
     let meta = fs::symlink_metadata(&source)?;
@@ -193,7 +193,7 @@ pub(crate) async fn download(
         if !candidates.is_empty() {
             tokio::task::spawn_blocking(move || {
                 for (dir, file) in candidates {
-                    // A missing or damaged candidate is a cache miss.
+                    // Treat a missing or damaged file as a cache miss.
                     let _ = copy_candidate(dir.path(), &file);
                 }
             })

@@ -12,7 +12,7 @@ use crate::{Result, cache, download};
 
 const ASSETS_BASE_URL: &str = "https://resources.download.minecraft.net";
 
-/// The full description of one game version: what to download and how to start it.
+/// Which files this version needs and how to launch it.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VersionInfo {
@@ -26,7 +26,7 @@ pub struct VersionInfo {
     pub libraries: Vec<Library>,
     pub java_version: Option<JavaVersion>,
     pub arguments: Option<Arguments>,
-    /// Space-separated game arguments used by versions before 1.13.
+    /// Before 1.13, Minecraft took game arguments as a single string separated by spaces.
     pub minecraft_arguments: Option<String>,
     pub release_time: Option<Timestamp>,
 }
@@ -69,7 +69,7 @@ pub struct Library {
     pub downloads: LibraryDownloads,
     #[serde(default)]
     pub rules: Vec<Rule>,
-    /// Old-style natives: OS name to classifier, e.g. `windows` to `natives-windows`.
+    /// Older natives map each OS to a classifier, like `windows` to `natives-windows`.
     #[serde(default)]
     pub natives: HashMap<String, String>,
 }
@@ -109,10 +109,10 @@ pub enum ArgumentValue {
 #[derive(Debug, Clone, Deserialize)]
 pub struct AssetIndex {
     pub objects: HashMap<String, AssetObject>,
-    /// 1.6 reads assets by name from `assets/virtual/<index>` instead of by hash.
+    /// Minecraft 1.6 looks up assets by name under `assets/virtual/<index>`.
     #[serde(default, rename = "virtual")]
     pub is_virtual: bool,
-    /// Versions before 1.6 read them by name from `resources` in the game folder.
+    /// Before 1.6, Minecraft reads assets by name from `resources` in the game folder.
     #[serde(default)]
     pub map_to_resources: bool,
 }
@@ -124,16 +124,15 @@ pub struct AssetObject {
 }
 
 impl AssetObject {
-    /// A SHA-1 in hex, which also names the file and the folder of its first two letters.
+    /// The file name is the SHA-1 in hex. Its first two digits also name the parent folder.
     pub fn is_valid(&self) -> bool {
         self.hash.len() == 40 && self.hash.bytes().all(|byte| byte.is_ascii_hexdigit())
     }
 }
 
 impl VersionInfo {
-    /// Fetches the version JSON and checks it against the hash from the manifest.
-    /// Reads the version from `versions_dir` if its checksum still matches the manifest, and
-    /// downloads it otherwise.
+    /// Reads the version JSON from `versions_dir` if its hash matches the manifest. Otherwise
+    /// downloads it and checks the hash before use.
     pub async fn fetch(client: &Client, entry: &VersionEntry, versions_dir: &Path) -> Result<Self> {
         let path = versions_dir
             .join(&entry.id)
@@ -155,7 +154,7 @@ impl VersionInfo {
             .filter(|library| rules::allowed(&library.rules, env))
     }
 
-    /// Client jar and every library this machine needs, laid out the way the game expects.
+    /// The client JAR and libraries for this machine, where Minecraft expects them.
     pub fn downloads(
         &self,
         env: &Environment,
@@ -174,8 +173,7 @@ impl VersionInfo {
     }
 }
 
-/// Library files to fetch. Ones without a URL were made by a loader installer and are already
-/// on disk.
+/// Files without a URL come from the loader installer and should already be on disk.
 pub fn library_downloads<'a>(
     libraries: impl IntoIterator<Item = &'a Library>,
     env: &Environment,
@@ -209,7 +207,7 @@ pub fn library_downloads<'a>(
 impl Library {
     pub fn native_artifact(&self, env: &Environment) -> Option<&Artifact> {
         let classifier = self.natives.get(env.os)?;
-        // Some old classifiers carry the JVM bitness, e.g. `natives-windows-${arch}`.
+        // Some older classifiers include the JVM bitness, as in `natives-windows-${arch}`.
         let classifier = classifier.replace("${arch}", if env.arch == "x86" { "32" } else { "64" });
         self.downloads.classifiers.get(&classifier)
     }
@@ -227,7 +225,7 @@ impl AssetIndexRef {
 }
 
 impl AssetIndex {
-    /// Assets are stored by hash, so the same file is shared by every version that uses it.
+    /// Store each asset by hash so different versions can share the same file.
     pub fn downloads(&self, assets_dir: &Path) -> Vec<Download> {
         let objects_dir = assets_dir.join("objects");
         let mut seen = std::collections::HashSet::new();

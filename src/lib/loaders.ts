@@ -10,7 +10,7 @@ export const LOADER_NAMES: Record<Loader, string> = {
   neoforge: "NeoForge",
 };
 
-/** The build to pick by default: the one Forge recommends, else the newest stable one. */
+/** Use Forge's recommended build by default. Fall back to the latest stable build. */
 export function preferredRelease(releases: LoaderRelease[]): LoaderRelease | undefined {
   return (
     releases.find((release) => release.recommended) ??
@@ -19,15 +19,15 @@ export function preferredRelease(releases: LoaderRelease[]): LoaderRelease | und
   );
 }
 
-/** Whether some builds are betas that `releaseOptions` hides until asked. */
+/** Whether `releaseOptions` hides any beta builds by default. */
 export function hasHiddenBetas(releases: LoaderRelease[]): boolean {
   const preferred = preferredRelease(releases);
   return releases.some((release) => !release.stable && release !== preferred);
 }
 
 /**
- * Select options for loader builds, marking the preferred one and betas. Betas are left out
- * unless `showBetas`, except the preferred build and `keep`, the one already chosen.
+ * Mark the preferred build and the betas in the list. Hide betas unless `showBetas` is on. Always
+ * include the preferred build and `keep`, the current selection.
  */
 export function releaseOptions(
   releases: LoaderRelease[],

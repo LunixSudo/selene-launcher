@@ -91,7 +91,7 @@ impl Stage {
 impl Drop for Stage {
     fn drop(&mut self) {
         self.dir.disable_cleanup(self.keep);
-        // A cancelled file write can briefly hold a Windows handle past the last await.
+        // A canceled write can hold a Windows file handle briefly after the last await.
         #[cfg(windows)]
         if !self.keep {
             for delay in [1, 4, 16] {

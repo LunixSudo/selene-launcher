@@ -1,8 +1,8 @@
-//! Switches a running game to fullscreen once it has loaded. Starting it fullscreen makes
-//! Windows report it as not responding while the loading screen holds the window.
+//! Switch to fullscreen once the game loads. If the game starts in fullscreen, Windows can flag it
+//! as unresponsive while the loading screen blocks input.
 //!
-//! Pressing F11 is what the game itself offers for this, so the window gets that key press.
-//! Windows has no other way to send it than a plain Win32 call, hence the `unsafe`.
+//! Minecraft handles fullscreen with F11. Sending that key to the game window requires a Win32
+//! call, hence the `unsafe`.
 #![allow(unsafe_code)]
 
 #[cfg(windows)]
@@ -25,7 +25,7 @@ pub fn press_fullscreen_key(pid: u32) -> bool {
         let mut owner = 0;
         // SAFETY: Windows hands over a valid handle, and `owner` outlives the call.
         unsafe { GetWindowThreadProcessId(hwnd, &raw mut owner) };
-        // SAFETY: as above.
+        // SAFETY: EnumWindows supplied this window handle for the current callback.
         if owner == search.pid && unsafe { IsWindowVisible(hwnd) } != 0 {
             search.windows.push(hwnd);
         }
@@ -57,10 +57,10 @@ pub fn press_fullscreen_key(_pid: u32) -> bool {
     false
 }
 
-/// Whether a line from the game's log means it is about to show its menu.
+/// Whether this log line means Minecraft is about to show the main menu.
 pub fn is_loaded_marker(line: &str, legacy_forge: bool) -> bool {
     if legacy_forge {
-        // Old Forge starts the sound engine while it is still stitching textures.
+        // Older Forge versions start the sound engine before they finish stitching textures.
         line.contains("[FML]: Forge Mod Loader has successfully loaded ")
     } else {
         line.contains("Sound engine started")

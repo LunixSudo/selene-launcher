@@ -1,12 +1,11 @@
-//! On a laptop with two graphics cards Windows tends to run Java on the slower built-in one.
-//! The choice it offers in Settings › Display › Graphics is a per-program registry value,
-//! which the launcher sets for the Java it installed.
+//! Windows often puts Java on the integrated GPU. Settings › Display › Graphics stores a preference
+//! per program in the registry. Set it for the Java runtime Selene installed.
 #![allow(unsafe_code)]
 
 use std::path::Path;
 
-/// Turns the preference on or off for `exe`. A registry that refuses only costs speed, so
-/// the game starts either way.
+/// Sets or clears the GPU preference for `exe`. The game can still run if Windows rejects the
+/// registry change.
 pub fn set_high_performance(exe: &Path, enabled: bool) {
     if let Err(err) = write_preference(exe, enabled) {
         log::warn!(
@@ -47,7 +46,8 @@ fn write_preference(exe: &Path, enabled: bool) -> std::io::Result<()> {
             )
         }
     } else {
-        // SAFETY: as above.
+        // SAFETY: Both key and value names are NUL-terminated and stay alive until the call
+        // returns.
         unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr()) }
     };
     match status {

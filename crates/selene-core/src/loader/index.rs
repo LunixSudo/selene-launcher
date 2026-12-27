@@ -15,8 +15,8 @@ const MAX_INDEX_BYTES: u64 = 512 * 1024;
 
 type Releases = Vec<LoaderRelease>;
 
-/// Loader builds for one game version, newest first. Browsing a recent list
-/// does not depend on the availability of the provider.
+/// Lists loader builds for one game version, newest first. A recent list stays available when the
+/// provider is offline.
 pub async fn releases(
     client: &Client,
     loader: Loader,
@@ -37,7 +37,7 @@ pub async fn releases(
 pub struct ReleaseOptions<'a> {
     /// Reuse the current session's game list when checking Quilt support.
     pub manifest: Option<&'a VersionManifest>,
-    /// An explicit update check must go to the publisher even after browsing.
+    /// An explicit update check must contact the publisher even if we just browsed the list.
     pub refresh: bool,
 }
 

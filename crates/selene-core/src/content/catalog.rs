@@ -279,7 +279,7 @@ impl Content<'_> {
         Ok(tags)
     }
 
-    /// Versions of a project that run on this instance, newest first.
+    /// Lists compatible versions of this project, newest first.
     pub async fn project_versions(
         &self,
         instance_id: &str,
@@ -339,7 +339,8 @@ impl Content<'_> {
             .await
     }
 
-    /// Swaps an installed file for a chosen version of the same project, older or newer.
+    /// Replaces the installed file with the selected version of the same project. Downgrades work
+    /// too.
     pub async fn install_version(
         &self,
         instance_id: &str,
@@ -381,7 +382,7 @@ impl Content<'_> {
             .await
     }
 
-    /// Everything the project page shows, without leaving the launcher.
+    /// Project details for the in-app catalog.
     pub async fn project_page(
         &self,
         kind: ContentKind,

@@ -234,8 +234,8 @@ pub(super) fn subdirs(dir: &Path, skipped: &mut usize) -> Vec<PathBuf> {
     folders
 }
 
-// A launcher can specify an absolute folder. Reject remote shares, upward traversal
-// and directory junctions before probing any of its contents.
+// A launcher can specify an absolute path. Reject remote shares, parent traversal and junctions
+// before inspecting anything inside.
 fn local(path: &Path) -> Option<fs::Metadata> {
     if !path.is_absolute() || path.parent().is_none() {
         return None;

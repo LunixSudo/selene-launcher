@@ -17,7 +17,7 @@
   let status = $state<NameStatus | null>(null);
   let change = $state<NameChange | null>(null);
   let saving = $state(false);
-  /** A change waits for a second press: the next one is only allowed in 30 days. */
+  /** Confirm a rename with a second press because the next change has to wait 30 days. */
   let confirming = $state(false);
   let error = $state<string | null>(null);
 

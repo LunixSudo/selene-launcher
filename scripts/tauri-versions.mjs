@@ -18,7 +18,7 @@ const crates = new Map(
   ),
 );
 
-// Tauri's desktop build requires matching major and minor releases on both sides.
+// Tauri needs the same major and minor versions on both sides of the desktop build.
 const release = (version) => version.split(".").slice(0, 2).join(".");
 for (const name of Object.keys(dependencies)) {
   if (!name.startsWith("@tauri-apps/")) continue;

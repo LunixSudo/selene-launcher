@@ -66,7 +66,7 @@ pub(super) fn scan(root: &Path, found: &mut Discovery) {
         }
     }
 
-    // Some installs retain the game data after the launcher's profile file is removed.
+    // Game files can outlive the launcher's profile.
     if found.instances.len() == before
         && has_game_data(root)
         && let Some(game) = latest(&installed, "release")
@@ -86,7 +86,7 @@ pub(super) fn scan(root: &Path, found: &mut Discovery) {
         );
     }
 
-    // A named profile can use its version directory as gameDir. Prefer the explicit profile.
+    // A named profile can use its version folder as gameDir. Prefer the explicit profile.
     if !standalone.instances.is_empty() {
         let claimed: HashSet<_> = found.instances[before..]
             .iter()

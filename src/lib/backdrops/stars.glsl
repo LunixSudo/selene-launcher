@@ -2,7 +2,7 @@ float meteor(vec2 uv) {
   const vec2 direction = vec2(-0.8, -0.6);
   const float trailLength = 0.25;
   float travel = mod(u_time, 9.0) * 0.52;
-  // Even on an ultrawide display the whole trail has crossed the bottom by then.
+  // By then the whole trail has crossed the bottom, even on an ultrawide screen.
   if ((travel - trailLength) * -direction.y > 1.0) return 0.0;
   float entry = mix(0.43, 0.99, hash(vec2(floor(u_time / 9.0), 3.8)));
   vec2 p = at(uv, vec2(entry, 1.0));

@@ -15,7 +15,7 @@ pub(crate) mod catalog;
 mod checksum;
 pub use catalog::CatalogTransfers;
 
-// Shared by the foreground writer, read-ahead and other instance/server queues.
+// Shared by the foreground writer, read-ahead tasks, and the instance and server queues.
 static CATALOG_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
 mod limits;
 mod transfer;
@@ -28,7 +28,7 @@ pub(crate) use transfer::{Artifact, installer, verified};
 const MAX_ATTEMPTS: u32 = 3;
 const RETRY_DELAY: Duration = Duration::from_secs(1);
 const HASH_BUFFER_SIZE: usize = 256 * 1024;
-/// Checking files only reads the disk, so more of them can go at once than downloads.
+/// File checks only read from disk, so we can run more checks than downloads at once.
 const HASH_CONCURRENCY: usize = 16;
 
 #[derive(Debug, Clone)]
@@ -78,7 +78,7 @@ impl Progress {
         if total == 0 {
             return 0;
         }
-        // Some libraries have no published size. Keep the last percent for them.
+        // Reserve the last percent for libraries without a published size.
         let limit = if self.files_done < self.files_total {
             99
         } else {
@@ -90,31 +90,30 @@ impl Progress {
     }
 }
 
-/// Background downloads take few connections, so a slow line still has room for the rest.
+/// Limit background connections to leave bandwidth for other downloads on slow networks.
 const BACKGROUND_CONCURRENCY: usize = 4;
-/// Fewer still while a game is running, so they never cost the player ping or frames.
+/// Use even fewer connections during gameplay to reduce the impact on ping and frame rate.
 const IN_GAME_CONCURRENCY: usize = 2;
 static IN_GAME: AtomicBool = AtomicBool::new(false);
 
-/// Tells background downloads whether a game is running.
+/// Tells background downloads when a game is running.
 pub fn set_in_game(in_game: bool) {
     IN_GAME.store(in_game, Ordering::Relaxed);
 }
 
-/// Downloads that idle work makes way for: any instance's game or add-ons.
+/// Game and add-on downloads in any instance take priority over idle work.
 static BUSY: Activity = Activity::new();
-/// Downloads the player started and is waiting on, like a modpack, an add-on or a start.
-/// Instances getting ready in the background make way for them.
+/// The player is waiting for a launch, a pack or an add-on. Pause background instance downloads
+/// between files.
 static ASKED: Activity = Activity::new();
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Priority {
-    /// Work nobody asked for, like fetching Java ahead of time. Pauses between files while
-    /// anything else downloads.
+    /// Preloads files like Java runtimes while idle. Pauses between files while other downloads
+    /// run.
     Idle,
-    /// An instance getting ready in the background. Never waits for another instance doing the
-    /// same, pauses between files while the player waits on a download, and takes few
-    /// connections while a game runs.
+    /// Prepares an instance alongside other background jobs. Pauses between files for player
+    /// requests and uses fewer connections while a game runs.
     Alongside,
 }
 
@@ -122,12 +121,12 @@ tokio::task_local! {
     static PRIORITY: Priority;
 }
 
-/// Runs `future` with its downloads paused between files whenever an instance downloads.
+/// Runs `future` and pauses between files while any instance is downloading.
 pub async fn in_background<F: Future>(future: F) -> F::Output {
     PRIORITY.scope(Priority::Idle, future).await
 }
 
-/// Runs `future` next to other instances' downloads without waiting for them.
+/// Runs `future` alongside other instance downloads without waiting for them.
 pub async fn alongside<F: Future>(future: F) -> F::Output {
     PRIORITY.scope(Priority::Alongside, future).await
 }
@@ -175,7 +174,7 @@ impl Drop for ActivityGuard {
     }
 }
 
-/// Caps how many files download at once and how fast, for slow or metered connections.
+/// Limits concurrent downloads and transfer speed on slow or metered connections.
 pub fn set_limits(max_parallel: Option<usize>, bytes_per_second: Option<u64>) {
     CONNECTIONS.set_limit(max_parallel);
     BANDWIDTH.set_limit(bytes_per_second);
@@ -183,8 +182,8 @@ pub fn set_limits(max_parallel: Option<usize>, bytes_per_second: Option<u64>) {
 
 /// Downloads every file that is missing or fails its checksum.
 ///
-/// Files already on disk with the right SHA-1 are skipped, so calling this again after an
-/// interrupted run only fetches what is left.
+/// Skips files with a matching SHA-1. After an interruption, running this again only downloads
+/// what's left.
 pub async fn download_all<F>(
     client: &Client,
     downloads: Vec<Download>,
@@ -206,7 +205,7 @@ where
     .map(drop)
 }
 
-/// Check the installed files as usual, but write replacements away from the live game.
+/// Check the installed files as usual. Stage replacements outside the running game.
 pub(crate) async fn stage_downloads(
     client: &Client,
     downloads: Vec<Download>,
@@ -225,11 +224,11 @@ pub(crate) async fn stage_downloads(
     .await
 }
 
-/// Only reports files that need fetching. Trusts a matching size without hashing.
+/// Lists files that need downloading. Accepts matching sizes without hashing.
 ///
-/// Only for paths that change whenever their content does, like assets named by their hash
-/// and versioned libraries. Every file is written under a temporary name and renamed once
-/// its checksum passed, so a file of the right size is a whole one.
+/// Only use this for files whose paths change with their contents, like hashed assets and versioned
+/// libraries. Downloads keep a temporary name until the checksum passes, so a partial file can't
+/// look complete here.
 pub async fn download_missing<F>(
     client: &Client,
     downloads: Vec<Download>,
@@ -338,7 +337,7 @@ impl<'a, F: Fn(Progress)> Transfers<'a, F> {
     }
 }
 
-/// Each source and each retry starts at zero. Only report new bytes for a file.
+/// Each source and retry starts at zero. Only count bytes we haven't reported for this file.
 fn unique_bytes(mut report: impl FnMut(u64)) -> impl FnMut(u64) {
     let mut high_water = 0;
     move |done| {
@@ -377,14 +376,15 @@ where
     let _busy = (priority != Some(Priority::Idle)).then(|| BUSY.start());
     let _asked = priority.is_none().then(|| ASKED.start());
 
-    // Count cached files before the first progress event. Only keep missing files in memory.
+    // Count cached files before the first progress event. Keep only missing files in memory.
     let mut progress = Progress {
         files_total: downloads.len(),
         ..Progress::default()
     };
     let mut missing = Vec::new();
     let mut moves = Vec::new();
-    // Keep small sets parallel and amortize blocking-pool dispatch for large asset indexes.
+    // Keep small checks parallel. Batch large asset indexes to cut down on trips to the blocking
+    // pool.
     let batch_size = (downloads.len() / (2 * HASH_CONCURRENCY)).clamp(1, 32);
     let mut checked = stream::iter(downloads)
         .chunks(batch_size)
@@ -456,7 +456,7 @@ where
     Ok(moves)
 }
 
-// A late file worker must never recreate a staging directory after cancellation.
+// Create staging directories up front so late workers can't recreate them after cancellation.
 async fn create_directories(files: &[Download]) -> Result<()> {
     let parents: HashSet<_> = files
         .iter()
@@ -486,7 +486,7 @@ fn matches_size(metadata: &std::fs::Metadata, size: u64) -> bool {
     metadata.is_file() && metadata.len() > 0 && (size == 0 || metadata.len() == size)
 }
 
-/// When no checksum is available, only a non-empty file is usable.
+/// Without a checksum, reject empty files.
 pub async fn is_valid(path: &Path, expected_sha1: &str) -> bool {
     if expected_sha1.is_empty() {
         return fs::metadata(path)
@@ -499,8 +499,8 @@ pub async fn is_valid(path: &Path, expected_sha1: &str) -> bool {
     }
 }
 
-/// Hashes on a blocking thread with plain reads: through async file reads every chunk would
-/// be its own trip to the blocking pool, which makes checking a big folder much slower.
+/// Hash the file with synchronous reads on one blocking thread. Async reads would send each chunk
+/// through the blocking pool separately, slowing down large folder checks.
 pub async fn sha1_file(path: &Path) -> Result<String> {
     let owned = path.to_owned();
     tokio::task::spawn_blocking(move || hash_file(&owned, &mut Vec::new()))
@@ -658,7 +658,7 @@ mod tests {
         assert_eq!(excess.percent(), 100);
     }
 
-    /// Serves `response` to every connection, as a host that is blocked or broken would.
+    /// Returns `response` on every connection to simulate a blocked or broken host.
     async fn serve(response: &'static [u8]) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -963,7 +963,8 @@ mod tests {
                 .await
                 .unwrap();
             drop(backup);
-            // The original can be slow on a cold connection and still be the only working host.
+            // Give the original host time to open a cold connection. It may be the only one that
+            // works.
             tokio::time::sleep(Duration::from_millis(1_550)).await;
             original
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc")
@@ -1297,7 +1298,7 @@ mod tests {
 
     #[tokio::test]
     async fn validates_downloads_after_http_decompression() {
-        // Both HTTP bodies decode to "abc". Only the decoded size belongs to the file.
+        // Both HTTP bodies decode to "abc". File size is measured after decoding.
         let brotli = b"HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: 7\r\n\r\n\
                        \x0b\x01\x80abc\x03";
         let gzip = b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 23\r\n\r\n\

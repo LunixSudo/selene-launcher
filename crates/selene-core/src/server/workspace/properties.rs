@@ -1,4 +1,4 @@
-//! Reads the effective level-name using java.util.Properties line and escape rules.
+//! Reads the last effective level-name with the same line and escape rules as java.util.Properties.
 
 use std::borrow::Cow;
 

@@ -120,7 +120,7 @@ export class CatalogPages {
     this.loading = true;
     this.error = "";
     try {
-      // Skip gaps without looping forever on a provider that repeats a page.
+      // Skip gaps and stop if the provider keeps returning the same page.
       for (let skipped = 0; skipped < MAX_PAGES_WITHOUT_NEW_HITS; skipped++) {
         const result = await request.read(this.next);
         if (this.request !== request) return;
@@ -173,7 +173,7 @@ export class CatalogSearch extends CatalogPages {
     try {
       localStorage.setItem("catalog-source", value);
     } catch {
-      // Remembering the source is optional.
+      // The chosen source still works if we can't save the preference.
     }
   }
 

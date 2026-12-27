@@ -29,10 +29,10 @@ pub struct Instance {
     pub last_played: Option<Timestamp>,
     #[serde(default)]
     pub max_memory_mb: Option<u32>,
-    /// Name of one of the launcher's built-in icons; `None` shows the default.
+    /// Built-in icon name. `None` uses the default icon.
     #[serde(default)]
     pub icon: Option<String>,
-    /// Name of one of the launcher's built-in cover gradients; `None` picks one from the id.
+    /// Built-in cover gradient. With `None`, the instance ID determines the gradient.
     #[serde(default)]
     pub cover: Option<String>,
     /// Total time spent in the game.
@@ -41,19 +41,19 @@ pub struct Instance {
     /// Minecraft processes started on this machine, grouped by UTC month and game version.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub game_launches: BTreeMap<String, BTreeMap<String, u64>>,
-    /// Lets the launcher pick tuned JVM arguments instead of `java_args`.
+    /// Lets the launcher choose JVM flags in place of `java_args`.
     #[serde(default = "enabled")]
     pub auto_java_args: bool,
     /// Extra JVM arguments, separated by spaces.
     #[serde(default)]
     pub java_args: String,
-    /// Java to run the game with instead of the one Mojang ships for this version.
+    /// Overrides the Java runtime Mojang supplies for this version.
     #[serde(default)]
     pub java_path: Option<PathBuf>,
-    /// Group the instance is filed under on the home screen.
+    /// The instance's group on the home screen.
     #[serde(default)]
     pub group: Option<String>,
-    /// The catalog modpack the instance was made from.
+    /// Catalog modpack used to create this instance.
     #[serde(default)]
     pub pack: Option<PackOrigin>,
     /// Opaque source identifier for imports from other launchers.
@@ -106,17 +106,17 @@ pub struct PackOrigin {
     pub project_id: String,
     pub version_id: String,
     pub version_name: String,
-    /// Add-ons the pack put in, so an update removes the ones it dropped and nothing the
-    /// player added.
+    /// Track add-ons installed by the pack. Updates can then remove dropped files and leave the
+    /// player's additions alone.
     #[serde(default)]
     pub addons: Vec<String>,
-    /// The version being put in, while that is under way. Set, the launcher was closed before
-    /// it finished, and the next start carries on.
+    /// Version currently being installed. If this is still set on startup, resume the interrupted
+    /// install.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installing: Option<String>,
 }
 
-/// Instances live in `root/<id>/`, each with its config and a `minecraft` game folder.
+/// Each instance lives in `root/<id>/` with its config and a `minecraft` folder.
 #[derive(Debug, Clone)]
 pub struct Instances {
     root: PathBuf,
@@ -136,19 +136,19 @@ impl Instances {
         self.root.join(id).join(GAME_DIR)
     }
 
-    /// Where Java keeps the classes the instance's game loaded, outside the game folder so
+    /// Java caches classes loaded by this instance here. Keep the cache outside the game folder so
     /// copies and exported packs leave it behind.
     pub fn class_archive(&self, id: &str) -> PathBuf {
         self.root.join(id).join(CLASS_ARCHIVE_FILE)
     }
 
-    /// Whether `id` names an existing instance. Ids come from the UI, so anything that is not a
-    /// plain folder name is refused before it reaches a path.
+    /// Checks whether `id` names an existing instance. Reject anything from the UI that isn't a
+    /// single folder name before building a path.
     pub fn exists(&self, id: &str) -> bool {
         is_valid_id(id) && self.root.join(id).join(CONFIG_FILE).is_file()
     }
 
-    /// Every readable instance, most recently played first. Broken configs are skipped.
+    /// Lists readable instances by most recent play time. Skips broken configs.
     pub async fn list(&self) -> Result<Vec<Instance>> {
         let mut entries = match fs::read_dir(&self.root).await {
             Ok(entries) => entries,
@@ -181,7 +181,7 @@ impl Instances {
         read_config(&self.root.join(id)).await
     }
 
-    /// Resolve an id supplied by the UI before reading or writing its files.
+    /// Resolve the instance ID from the UI before accessing its files.
     pub fn checked_game_dir(&self, id: &str) -> Result<PathBuf> {
         if !self.exists(id) {
             return Err(Error::UnknownInstance(id.to_owned()));
@@ -283,8 +283,8 @@ impl Instances {
         .map_err(|err| Error::io(&self.root, std::io::Error::other(err)))?
     }
 
-    /// Read the latest settings under the same lock as the write. A snapshot from
-    /// before a download or a game session may be many edits out of date.
+    /// Read the latest settings under the write lock. The user may have made several changes during
+    /// a download or game session.
     pub(crate) async fn edit(
         &self,
         id: &str,
@@ -334,7 +334,8 @@ impl Instances {
         let root = self.root.clone();
         let path = root.join(id).join(CONFIG_FILE);
         tokio::task::spawn_blocking(move || {
-            // A cancelled command must not release the next writer halfway through a rename.
+            // If the command is canceled during a rename, keep the next writer waiting until the
+            // rename finishes.
             let _writer = writer;
             let _names = (old_name != current.name)
                 .then(|| reserve_name(&root, &mut current))
@@ -449,8 +450,8 @@ impl Instances {
         .await
     }
 
-    /// A folder can be recreated under the same id while its confirmation is open.
-    /// Keep the writer guard until the OS releases the directory.
+    /// A folder can reappear under the same ID while the confirmation is open. Hold the write guard
+    /// until the OS releases the directory.
     pub async fn recycle(
         &self,
         id: &str,
@@ -469,8 +470,8 @@ impl Instances {
         .map_err(|err| Error::io(self.root.join(id), std::io::Error::other(err)))?
     }
 
-    /// Creates an empty folder for `name` and returns its id. Creating the folder is what
-    /// claims the id, so two instances made at once never share one.
+    /// Creates an empty folder for `name` and returns its ID. Creating the folder claims the ID
+    /// even when two instances are created at once.
     async fn free_id(&self, name: &str) -> Result<String> {
         fs::create_dir_all(&self.root)
             .await
@@ -492,7 +493,7 @@ impl Instances {
     }
 }
 
-/// Instance ids are folder names made by [`slug`], so a valid one is a single plain component.
+/// Instance IDs are folder names generated by [`slug`]. Each must be a single plain path component.
 fn is_valid_id(id: &str) -> bool {
     crate::fs::is_plain_name(id)
 }
@@ -508,7 +509,7 @@ fn checked_id(id: &str) -> Result<&str> {
     }
 }
 
-// Only the final name selection and config write need to exclude other publishers.
+// Only lock out other writers while choosing the final name and writing the config.
 fn reserve_name(root: &Path, instance: &mut Instance) -> Result<OwnedMutexGuard<()>> {
     #[derive(Deserialize)]
     struct Title {
@@ -538,7 +539,7 @@ fn reserve_name(root: &Path, instance: &mut Instance) -> Result<OwnedMutexGuard<
     Ok(guard)
 }
 
-/// The folder name is the id, so a folder copied by hand is a separate instance.
+/// The folder name is the ID. A folder copied by hand counts as a separate instance.
 async fn read_config(dir: &Path) -> Option<Instance> {
     let bytes = fs::read(dir.join(CONFIG_FILE)).await.ok()?;
     let mut instance: Instance = serde_json::from_slice(&bytes).ok()?;
@@ -570,7 +571,7 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// A folder name that is safe on every file system.
+/// A folder name that works across file systems.
 fn slug(name: &str) -> String {
     let mut slug = String::new();
     for ch in name.chars().flat_map(char::to_lowercase) {

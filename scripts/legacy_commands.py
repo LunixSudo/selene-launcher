@@ -247,7 +247,7 @@ def registries(
             strength long_strength strong_strength weakness long_weakness
         """.split())
 
-    # Network data and command IDs differ for a few releases.
+    # Some releases use different network data and command IDs.
     if minor == 7:
         ids["block"].difference_update({"large_flowers", "wood_planks"})
         ids["block"].update({"double_plant", "planks"})

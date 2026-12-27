@@ -15,8 +15,8 @@ export function approvedFile({ project, kind, sha1 }: PlannedFile): ApprovedFile
   return { source: project.source, id: project.id, kind, sha1 };
 }
 
-// A project can publish another build while the queue is running. An approval
-// covers this file in this catalog, never another download with a similar name.
+// A project can publish another build while the queue runs. Approval only covers this file in this
+// catalog, even if another download has a similar name.
 function fileKey(file: ApprovedFile) {
   return JSON.stringify([file.source, file.id, file.kind, file.sha1]);
 }

@@ -18,16 +18,15 @@ pub(crate) use body::{Body, read_body, read_metadata};
 pub(crate) use catalog::{CatalogMemo, catalog_json};
 pub(crate) use mirrors::{cacheable_library, file_sources, quilt_library, with_copies};
 
-/// Modrinth asks API clients to identify themselves with a contactable user agent.
+/// Modrinth asks API clients to include contact details in the user agent.
 pub const USER_AGENT: &str = concat!(
     "SeleneLauncher/",
     env!("CARGO_PKG_VERSION"),
     " (+https://github.com/LunixSudo/selene-launcher)"
 );
 
-/// Hosts that serve the same files, first the main one. Only mirrors the projects run or list
-/// themselves: Mojang's older domains, Fabric's fallbacks from its installer and the mirrors
-/// in Forge's `mirrors-2.0.json`.
+/// Lists the primary host first, followed by mirrors the projects run or publish. These include
+/// older Mojang domains, fallbacks from the Fabric installer and Forge's `mirrors-2.0.json`.
 const MIRRORS: &[&[&str]] = &[
     &[
         "https://piston-meta.mojang.com/",
@@ -57,14 +56,13 @@ const MIRRORS: &[&[&str]] = &[
     ],
 ];
 
-/// BMCLAPI, a public copy of the official hosts. It is often reachable where
-/// they are not, so it is asked once every official host has failed. Files are checked against
-/// the checksums of the index they are listed in, which comes from the copy as well when the
-/// official one cannot be had.
+/// BMCLAPI mirrors the official hosts and may still be reachable when they're blocked. Try it only
+/// after every official host fails. Check files against the index. If the official index is also
+/// down, BMCLAPI supplies the checksums too.
 const BMCLAPI: &str = "https://bmclapi2.bangbang93.com/";
-/// MCIM, a public copy of the Modrinth and CurseForge APIs and files. Like
-/// BMCLAPI it is only asked when the official site fails. Mod files are checked against the
-/// catalog's checksums, which come from the copy too when the catalog itself is down.
+/// MCIM mirrors the Modrinth and CurseForge APIs and files. As with BMCLAPI, try it only if the
+/// official site fails. Verify downloads against catalog checksums. If the catalog is down, those
+/// checksums also come from the mirror.
 const MCIM: &str = "https://mod.mcimirror.top/";
 const FALLBACKS: &[(&str, &str)] = &[
     ("https://piston-meta.mojang.com/", BMCLAPI),
@@ -116,12 +114,11 @@ const FALLBACKS: &[(&str, &str)] = &[
     ("https://mediafilez.forgecdn.net/", MCIM),
 ];
 
-/// A host that failed is skipped for a while, so a blocked one does not cost a timeout for
-/// every file of a download.
+/// Temporarily skip a failed host so a blocked site doesn't cost us a timeout for every file.
 const HOST_RETRY_AFTER: Duration = Duration::from_mins(5);
 static DOWN_HOSTS: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 
-/// Limits the requests made inside a scope to one kind of source.
+/// Restricts requests in this scope to one type of source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Only {
     Official,
@@ -137,7 +134,7 @@ pub async fn official_only<F: Future>(future: F) -> F::Output {
     ONLY.scope(Only::Official, future).await
 }
 
-/// Uses only the copies where alternatives are available.
+/// Uses only mirrors when they exist.
 pub async fn fallbacks_only<F: Future>(future: F) -> F::Output {
     ONLY.scope(Only::Fallbacks, future).await
 }
@@ -154,8 +151,8 @@ pub(crate) fn fresh_client() -> Result<Client> {
     Ok(client_builder().http1_only().build()?)
 }
 
-// An existing connection or a compressed response may be broken. Ask for
-// the original bytes on a fresh connection, keeping normal TLS and redirects.
+// The connection or compressed body may be broken. Retry without compression on a fresh connection,
+// keeping the usual TLS and redirect checks.
 fn retry_builder() -> reqwest::ClientBuilder {
     use reqwest::header::{ACCEPT_ENCODING, HeaderMap, HeaderValue};
     let mut defaults = HeaderMap::new();
@@ -197,12 +194,12 @@ fn client_builder() -> reqwest::ClientBuilder {
         .read_timeout(Duration::from_secs(30))
 }
 
-// A custom x-api-key header must stay on the API even if it returns a redirect.
+// Keep x-api-key on the API host even if the request redirects.
 fn crosses_api_origin(from: &Url, to: &Url) -> bool {
     from.host_str() == Some("api.curseforge.com") && from.origin() != to.origin()
 }
 
-/// The same file as `url` on each official mirror of its host.
+/// Returns the equivalent of `url` on each official mirror for this host.
 pub fn mirrors_of(url: &str) -> Vec<String> {
     let Some((hosts, path)) = MIRRORS.iter().find_map(|hosts| {
         hosts
@@ -219,7 +216,7 @@ pub fn mirrors_of(url: &str) -> Vec<String> {
         .collect()
 }
 
-/// The same file as `url` on BMCLAPI or MCIM, for hosts they copy.
+/// Returns the equivalent of `url` on BMCLAPI or MCIM if they mirror this host.
 pub fn fallback_of(url: &str) -> Option<String> {
     let mirrors = mirrors_of(url);
     std::iter::once(url)
@@ -232,7 +229,7 @@ pub fn fallback_of(url: &str) -> Option<String> {
         })
 }
 
-/// `path` on BMCLAPI, for its own APIs that have no official counterpart to map from.
+/// Uses `path` on BMCLAPI for APIs that have no official equivalent.
 pub fn bmclapi(path: &str) -> Option<String> {
     (only() != Some(Only::Official)).then(|| format!("{BMCLAPI}{path}"))
 }
@@ -334,8 +331,8 @@ pub(crate) fn with_idle_timeout<T>(
         .right_future()
 }
 
-/// Validate small responses before choosing a winner. Even after HTTP 200 a
-/// source can stall or send a truncated document instead of the requested data.
+/// Validate small responses before picking a source. Even after HTTP 200, the body can stall or
+/// arrive incomplete.
 pub(crate) async fn checked_get<T, F: Future<Output = Result<T>>>(
     client: &Client,
     mut sources: Vec<String>,
@@ -366,8 +363,8 @@ pub(crate) async fn metadata<T>(
     fetch_metadata(client, sources_for(url), None, validate).await
 }
 
-/// Loader profiles and version indexes are small. A stalled connection
-/// should not hold up the whole installation for the usual file timeout.
+/// Loader profiles and version indexes are small. A stalled request shouldn't hold up installation
+/// for the full file timeout.
 pub(crate) async fn metadata_from<T>(
     client: &Client,
     sources: Vec<String>,
@@ -388,8 +385,8 @@ async fn fetch_metadata<T>(
     .await
 }
 
-/// Public GETs validate the body before considering an attempt successful.
-/// Keep the same response limits and validation for the uncompressed retry.
+/// Validate the body of a public GET before accepting it. Apply the same size limits and checks to
+/// the uncompressed retry.
 pub(crate) async fn checked_get_with_retry<T, F: Future<Output = Result<T>>>(
     client: &Client,
     sources: Vec<String>,
@@ -402,8 +399,8 @@ pub(crate) async fn checked_get_with_retry<T, F: Future<Output = Result<T>>>(
         && let Some(delay) = retry_delay(error)
         && let Some(source) = retry
     {
-        // Two profile URLs may have shared a stalled HTTP/2 connection.
-        // Retry the primary on its own connection without compression.
+        // Both profile URLs may have shared a stalled HTTP/2 connection. Retry the primary URL on a
+        // fresh connection without compression.
         tokio::time::sleep(delay).await;
         let fresh = retry_client()?;
         let response = fresh.get(source);
@@ -421,8 +418,8 @@ pub(crate) async fn checked_get_with_retry<T, F: Future<Output = Result<T>>>(
     result
 }
 
-/// Sends an API request, and the same request to the API's copy when the API cannot be
-/// reached. The copy never gets the CurseForge key or any other credential.
+/// Tries the API first. If it's unreachable, send the same request to the mirror without the
+/// CurseForge key or any other credentials.
 pub async fn send(client: &Client, request: RequestBuilder) -> Result<Response> {
     send_request(client, request.build()?).await
 }
@@ -448,7 +445,7 @@ fn api_requests(request: Request) -> Vec<(String, Request)> {
         return vec![source(copy)];
     }
     let mut requests = [request, copy];
-    // Hosts that failed lately go last, still there in case the others fail too.
+    // Try recently failed hosts last in case the other sources also fail.
     requests.sort_by_key(|request| is_down(request.url().as_str()));
 
     requests.into_iter().map(source).collect()
@@ -496,7 +493,7 @@ fn catalog_lookup(url: &Url) -> bool {
         .all(|(name, _)| allowed.contains(&name.as_ref()))
 }
 
-/// The same request to the API's copy, without the credentials meant for the API itself.
+/// Repeats the API request on its mirror without forwarding credentials.
 fn copy_of(request: &Request) -> Option<Request> {
     let original = request.url();
     let public = match *request.method() {
@@ -531,15 +528,14 @@ fn copy_of(request: &Request) -> Option<Request> {
     Some(copy)
 }
 
-/// How long a source may keep us waiting for an answer before the next one is asked too.
-/// Blocked hosts in some countries hang instead of refusing, and waiting out each of them in
-/// turn is what made lists load forever.
+/// How long to wait before trying another source in parallel. Blocked hosts in some regions can
+/// hang, so waiting for each timeout in turn used to stall the whole list.
 pub(crate) const HEDGE_AFTER: Duration = Duration::from_millis(1500);
 
-/// Sends to the sources in order, asking the next one as well whenever the ones asked so far
-/// stay silent for [`HEDGE_AFTER`] or fail. A source that failed lately is only asked once
-/// the others have failed, not just for being slow. The first good answer wins and the
-/// requests still out are dropped. If all fail, preserve any requested backoff.
+/// Tries sources in order. Start the next request after [`HEDGE_AFTER`] of silence or on failure.
+/// Only try a recently failed host once the others have failed. A slow response alone doesn't
+/// qualify. Keep the first valid response and drop the other requests. If all fail, preserve any
+/// requested backoff.
 async fn race<T, F, Fut>(sources: Vec<(String, T)>, send: F) -> Result<Response>
 where
     F: Fn(T) -> Fut,
@@ -641,7 +637,7 @@ where
     check(last.ok_or(Error::NoDownloadSources)??).await
 }
 
-/// What went wrong, down to the cause the system gave, such as a refused certificate.
+/// Includes the underlying system error, such as a rejected certificate.
 fn failure(err: &reqwest::Error) -> String {
     let kind = if err.is_timeout() {
         "timed out"
@@ -668,7 +664,7 @@ fn host_of(url: &str) -> &str {
         .map_or(authority, |(_, host)| host)
 }
 
-/// Whether the host of `url` failed in the last few minutes.
+/// Whether the host in `url` failed in the last few minutes.
 pub fn is_down(url: &str) -> bool {
     let host = host_of(url);
     let mut down = DOWN_HOSTS
@@ -678,7 +674,7 @@ pub fn is_down(url: &str) -> bool {
     down.iter().any(|(down, _)| down == host)
 }
 
-/// Has the host of `url` skipped for a few minutes, as after a failed request.
+/// Temporarily skips the host in `url` as if a request had just failed.
 pub fn mark_down(url: &str) {
     let host = host_of(url).to_owned();
     let mut down = DOWN_HOSTS
@@ -688,8 +684,8 @@ pub fn mark_down(url: &str) {
     down.push((host, Instant::now()));
 }
 
-/// A public metadata endpoint can fail while a different representation is
-/// available. Do not retry denied credentials, rate limits or invalid checksums.
+/// Public metadata may still be available in another format. Never retry rejected credentials, rate
+/// limits or invalid checksums.
 pub(crate) fn can_try_alternate_metadata(error: &Error) -> bool {
     match error {
         Error::Http(err) => err.status().is_none_or(|status| {

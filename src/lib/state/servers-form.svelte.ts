@@ -22,7 +22,7 @@ export const engineOptions = (Object.keys(engines) as Engine[]).map((value) => (
   label: engines[value],
 }));
 
-// A save can outlive its dialog. Only the latest save may update the library.
+// A save can finish after its dialog closes. Only the latest save can update the library.
 const pendingSettings = new Map<string, symbol>();
 
 export class ServerForm {
@@ -244,7 +244,7 @@ export class ServerForm {
     const name = this.resolvedName;
     if (!this.editing) {
       this.open = false;
-      // The library owns installation so it can finish after navigation.
+      // The library runs the installation so it can finish after the user leaves this page.
       await installServer({
         name,
         engine: this.engine,

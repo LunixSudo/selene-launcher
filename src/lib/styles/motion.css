@@ -1,4 +1,4 @@
-/* The marker is positioned by the selected control, so it never moves the label. */
+/* Position the marker relative to the selected control so it can't move the label. */
 .selection-mark {
   position: absolute;
   inset: 0;
@@ -56,7 +56,7 @@ img.fade-image[data-ready] {
   animation: appear 210ms var(--ease);
 }
 
-/* Keep feedback readable as soon as it arrives, even inside a form that is already open. */
+/* Show feedback right away, even if the form is already open. */
 :where(:root[data-motion="on"])
   :where(
     .reveal,
@@ -146,7 +146,7 @@ img.fade-image[data-ready] {
   }
 }
 
-/* Keep the last frame in the top layer without postponing native focus restoration. */
+/* Keep the last frame in the top layer while the browser restores focus. */
 @supports (overlay: auto) {
   :root[data-motion="on"] dialog,
   :root[data-motion="on"] dialog::backdrop {

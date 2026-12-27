@@ -29,7 +29,7 @@ const positional = new Map<string, Step[]>([
 const blocks = new Set(["block", "falling_dust", "block_marker", "dust_pillar", "block_crumble"]);
 const blockState = [{ name: "block_state", parser: "block_state" }];
 
-// The command report treats the particle name and its parameters as a single argument.
+// The command report groups the particle name and its parameters into one argument.
 export function particleInputs(grammar: Grammar, word: string): readonly Step[] {
   if (grammar.legacy || grammar.supports("1.20.5")) return [];
   const id = word.replace(/^minecraft:/, "");

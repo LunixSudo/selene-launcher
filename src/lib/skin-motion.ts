@@ -60,7 +60,7 @@ function blendFrom(player: PlayerObject) {
     const t = elapsed / BLEND_SECONDS;
     const remaining = 1 - t * t * (3 - 2 * t);
     player.position.lerp(start, remaining);
-    // The cape faces backwards. Keep its fixed half-turn when blending the pitch.
+    // The cape faces backwards. Keep the half-turn when blending the pitch.
     cape.rotation.x += (capePitch - cape.rotation.x) * remaining;
     for (const { quaternion, from } of joints) quaternion.slerp(from, remaining);
     return false;
@@ -95,7 +95,7 @@ export class SkinMotion {
   }
 
   advance(seconds: number, measureTarget?: () => number) {
-    // Each animation writes only the joints it moves.
+    // Each animation updates only the joints it moves.
     if (this.blend) this.reset();
     this.animation.update(this.player, seconds);
     const target = this.blend && measureTarget?.();

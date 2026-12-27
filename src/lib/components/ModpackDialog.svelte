@@ -19,9 +19,9 @@
     source: Source;
     projectId: string;
     title: string;
-    /** Instances of this pack to update; empty to install a new one. */
+    /** Instances of this pack to update. Leave empty to install a new instance. */
     instances?: Instance[];
-    /** The game version the catalog is filtered by, picked first for a new install. */
+    /** Use the catalog's game version filter as the first choice for a new install. */
     gameVersion?: string;
   } = $props();
 

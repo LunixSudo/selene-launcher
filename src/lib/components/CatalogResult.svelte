@@ -73,7 +73,7 @@
     padding: 14px 16px;
     overflow-wrap: anywhere;
     content-visibility: auto;
-    /* Estimate one line of description until the browser has measured this row. */
+    /* Allow one line for the description until the browser measures the row. */
     contain-intrinsic-block-size: auto 64px;
   }
 

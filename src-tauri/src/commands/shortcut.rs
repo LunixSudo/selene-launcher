@@ -9,7 +9,7 @@ use tauri::{AppHandle, Manager, State};
 use crate::error::{CommandError, CommandResult};
 use crate::state::Launcher;
 
-/// Command-line flag that starts an instance as soon as the launcher opens.
+/// Starts an instance when Selene opens.
 pub const LAUNCH_FLAG: &str = "--launch";
 const RECORD_FILE: &str = "shortcut.json";
 const ICON_PREFIX: &str = "shortcut-";
@@ -41,7 +41,7 @@ impl ShortcutRecord {
             return None;
         }
 
-        // Older records only saved a path. Check which instance the link launches.
+        // Older records only saved a path. Check which instance the shortcut actually starts.
         let id = folder.file_name()?.to_str()?;
         let arguments = format!("{LAUNCH_FLAG} {id}");
         let icon = folder.join(ICON_PREFIX);
@@ -280,8 +280,8 @@ fn remove_old_icons(folder: &Path, keep: &Path) {
     }
 }
 
-/// An `.ico` holding PNG images. Windows picks the closest size instead of scaling the
-/// largest one down, which leaves jagged rounded corners.
+/// Store several PNG sizes in the `.ico` file. Windows can pick the closest match. Scaling down the
+/// largest image leaves jagged corners.
 fn pngs_to_ico(pngs: &[Vec<u8>]) -> Vec<u8> {
     const HEADER: usize = 6;
     const ENTRY: usize = 16;
@@ -291,7 +291,7 @@ fn pngs_to_ico(pngs: &[Vec<u8>]) -> Vec<u8> {
 
     let mut offset = HEADER + ENTRY * pngs.len();
     for png in pngs {
-        // Width and height sit in the PNG header; 0 in an icon entry means 256.
+        // Read the dimensions from the PNG header. In an icon entry, 0 means 256.
         let side = png
             .get(16..20)
             .and_then(|bytes| bytes.try_into().ok())
@@ -308,7 +308,7 @@ fn pngs_to_ico(pngs: &[Vec<u8>]) -> Vec<u8> {
     ico
 }
 
-/// The instance id after `--launch`, if the launcher was started from a shortcut.
+/// The instance ID after `--launch` when a shortcut starts Selene.
 pub fn launch_arg(args: &[String]) -> Option<String> {
     let position = args.iter().position(|arg| arg == LAUNCH_FLAG)?;
     args.get(position + 1).cloned()

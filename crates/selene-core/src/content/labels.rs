@@ -1,5 +1,5 @@
-//! Display names are safe to reuse for identical files. Compatibility, project identity
-//! and dependency warnings always come from the current inspection.
+//! Reuse display names for identical files. Always check compatibility, project IDs and
+//! dependencies against the current files.
 
 use super::{Content, InstalledFile, ProjectRef, Source, display_name};
 use crate::mods::ModFile;
@@ -152,7 +152,7 @@ impl Labels {
                     *dirty = true;
                 }
             }
-            // Another tab can have completed a refresh since this list was painted.
+            // Another tab may have refreshed the list since we last drew it.
             if let Some(label) = &entry.label {
                 result.insert(hash.clone(), label.clone());
             }
@@ -192,13 +192,13 @@ async fn load(root: &Path) -> Index {
 }
 
 impl Content<'_> {
-    /// The UI starts this optional lookup after rendering the compatibility results.
+    /// The UI requests these details after showing the compatibility results.
     pub async fn refresh_installed_labels(
         &self,
         hashes: &[String],
     ) -> HashMap<String, ContentLabel> {
         let labels = &self.cache.labels;
-        // Only refreshes queue behind network I/O. Local reads never wait on a catalog.
+        // Only refreshes wait for network I/O. Local reads can run while the catalog is busy.
         let _refresh = labels.refresh.lock().await;
         let mut modrinth_ids = Vec::new();
         let mut curseforge_ids = Vec::new();

@@ -35,7 +35,7 @@ pub enum Loader {
     NeoForge,
 }
 
-/// A loader pinned to one of its versions, as stored in an instance.
+/// Loader and pinned version saved in the instance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoaderVersion {
     pub loader: Loader,
@@ -46,11 +46,11 @@ pub struct LoaderVersion {
 pub struct LoaderRelease {
     pub version: String,
     pub stable: bool,
-    /// The build Forge suggests for this game version.
+    /// Forge's recommended build for this Minecraft version.
     pub recommended: bool,
 }
 
-/// The part of a version JSON a loader adds on top of the game version it inherits from.
+/// Fields the loader adds to the version JSON it inherits from Minecraft.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VersionPatch {
@@ -61,7 +61,7 @@ pub struct VersionPatch {
     pub libraries: Vec<MavenLibrary>,
 }
 
-/// A library given by Maven coordinates and repository instead of a ready download.
+/// Library specified by Maven coordinates and a repository instead of a download URL.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct MavenLibrary {
     pub name: String,
@@ -81,7 +81,7 @@ struct LoaderInfo {
 }
 
 impl Loader {
-    /// Forge and NeoForge have to run their installer; the others only add a profile.
+    /// Forge and NeoForge need their installers. Other loaders only add a profile.
     pub fn uses_installer(self) -> bool {
         matches!(self, Self::Forge | Self::NeoForge)
     }
@@ -120,7 +120,7 @@ async fn fetch_releases(
             listed_profiles(client, &url).await?
         }
     };
-    // Quilt lists its builds in no particular order.
+    // Quilt doesn't guarantee a build order.
     releases.sort_by(|a, b| compare_versions(&b.version, &a.version));
     Ok(releases)
 }
@@ -152,8 +152,7 @@ fn profile_release(version: String) -> LoaderRelease {
     }
 }
 
-/// Orders versions like `0.30.0-beta.10` by their numbers, with a pre-release before the
-/// release it leads to.
+/// Orders versions like `0.30.0-beta.10` numerically. A prerelease sorts before its final release.
 pub(crate) fn compare_versions(a: &str, b: &str) -> Ordering {
     let (a_release, a_pre) = a.split_once('-').unwrap_or((a, ""));
     let (b_release, b_pre) = b.split_once('-').unwrap_or((b, ""));
@@ -165,7 +164,7 @@ pub(crate) fn compare_versions(a: &str, b: &str) -> Ordering {
     })
 }
 
-/// Compares dot-separated parts, numbers by value and words alphabetically.
+/// Compares dot-separated parts. Numbers sort by value and words alphabetically.
 fn compare_parts(a: &str, b: &str) -> Ordering {
     let mut a_parts = a.split(['.', '+']);
     let mut b_parts = b.split(['.', '+']);
@@ -347,8 +346,8 @@ impl VersionPatch {
             })
     }
 
-    /// Turns Maven libraries into regular ones so the game version can download and launch
-    /// them like its own.
+    /// Converts Maven coordinates to game libraries so the usual download and launch code can use
+    /// them.
     pub fn resolve(self) -> ResolvedPatch {
         ResolvedPatch {
             main_class: self.main_class,
@@ -367,7 +366,7 @@ impl VersionPatch {
 pub struct ResolvedPatch {
     pub main_class: String,
     pub arguments: Option<Arguments>,
-    /// Replaces the game's own arguments in versions before 1.13.
+    /// Replaces the game's launch arguments on versions before 1.13.
     pub minecraft_arguments: Option<String>,
     pub libraries: Vec<Library>,
 }
@@ -398,8 +397,8 @@ impl MavenLibrary {
     }
 }
 
-// Shared artifacts keep their publisher's digest between profiles. A failed
-// or cancelled lookup leaves the cell empty for the next install.
+// Profiles sharing an artifact reuse the publisher's checksum. A failed or canceled lookup leaves
+// the cell empty so the next install can retry.
 fn checksum_slot(jar: &str) -> Option<Arc<OnceCell<String>>> {
     type Digests = HashMap<String, Arc<OnceCell<String>>>;
     static DIGESTS: LazyLock<Mutex<Digests>> = LazyLock::new(Mutex::default);
@@ -420,7 +419,7 @@ fn checksum_slot(jar: &str) -> Option<Arc<OnceCell<String>>> {
     Some(slot)
 }
 
-// Exact release URLs only. A digest already present in the profile takes precedence.
+// Only look up exact release URLs. Use the profile's own checksum if it has one.
 fn pinned_checksum(jar: &str) -> Option<&'static str> {
     include_str!("loader/libraries.sha1")
         .lines()
@@ -466,8 +465,8 @@ pub fn maven_path(name: &str) -> Option<String> {
 }
 
 impl VersionInfo {
-    /// The game version with a loader on top: its main class, its extra arguments, and its
-    /// libraries in place of any the game ships in another version.
+    /// Applies the loader's main class, extra arguments and libraries to the game profile. Loader
+    /// libraries replace other versions of the same libraries bundled with the game.
     #[must_use]
     pub fn with_patch(mut self, patch: ResolvedPatch) -> Self {
         let replaced: HashSet<String> = patch
@@ -498,8 +497,8 @@ impl VersionInfo {
     }
 }
 
-/// `group:artifact[:classifier]` without the version, so two versions of one library compare
-/// equal while its natives for other platforms stay apart.
+/// `group:artifact[:classifier]` ignores the version so builds of one library match. Classifiers
+/// keep platform-specific natives separate.
 fn library_key(name: &str) -> String {
     let name = name.split('@').next().unwrap_or(name);
     let parts: Vec<&str> = name.split(':').collect();

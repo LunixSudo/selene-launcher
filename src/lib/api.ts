@@ -73,13 +73,13 @@ export interface InstanceMeasurement {
   inventory: InstanceInventory | null;
 }
 
-/** The catalog modpack an instance was made from. */
+/** The catalog modpack used to create this instance. */
 export interface PackOrigin {
   source: Source;
   projectId: string;
   versionId: string;
   versionName: string;
-  /** Set while a version of the pack is being put in; left set if that was cut short. */
+  /** Set during a pack version install. Keep it set if the install was interrupted. */
   installing?: string;
 }
 
@@ -131,7 +131,7 @@ export interface LauncherUpdate {
 export interface DiscordPresence {
   details: string;
   state: string | null;
-  /** Unix seconds; Discord counts the elapsed time from it. */
+  /** Discord counts elapsed time from this Unix timestamp in seconds. */
   startedAt: number | null;
 }
 
@@ -350,7 +350,7 @@ export type ContentStage = "importing" | "installing" | "updating";
 
 export interface ContentProgress {
   instanceId: string;
-  /** `null` once the task has ended. */
+  /** `null` after the task finishes. */
   stage: ContentStage | null;
   filesDone: number;
   filesTotal: number;
@@ -371,9 +371,9 @@ export type CrashCause =
 export interface CrashReport {
   cause: CrashCause;
   details: string[];
-  /** The mods the log blames. */
+  /** Mods named in the crash log. */
   mods: string[];
-  /** Enabled mods made for another game version. */
+  /** Enabled mods for a different version of Minecraft. */
   unfit: string[];
 }
 

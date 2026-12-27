@@ -87,7 +87,7 @@ fn stable_build(bytes: &[u8]) -> Result<(u32, Download)> {
 }
 
 async fn release(client: &Client, base: &str, version: &str) -> Result<(u32, Download, u32)> {
-    // The smaller response omits old builds, including stable ones during a preview cycle.
+    // The shorter list skips older builds. During previews it can even skip stable ones.
     let sources = vec![format!("{base}/builds/latest"), format!("{base}/builds")];
     let ((number, artifact), minimum) = tokio::try_join!(
         http::metadata_from(client, sources, |bytes| stable_build(&bytes)),

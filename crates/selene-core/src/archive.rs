@@ -1,4 +1,4 @@
-//! ZIP limits, entry options and extraction into a private staging directory.
+//! ZIP size limits, entry options and extraction into a private staging directory.
 
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -23,7 +23,7 @@ pub(crate) fn file_options(path: &Path, size: u64) -> SimpleFileOptions {
     }
     let options = options.compression_method(CompressionMethod::Deflated);
     if extension.eq_ignore_ascii_case("mca") || extension.eq_ignore_ascii_case("mcr") {
-        // Region chunks are already compressed, but their padding still packs well.
+        // Region chunks already use compression. Most of the savings here come from the padding.
         options.compression_level(Some(2))
     } else {
         options
@@ -43,7 +43,7 @@ pub(crate) fn open(path: &Path) -> Result<ZipArchive<File>> {
     Ok(zip)
 }
 
-/// The caller chooses which validated paths belong to this kind of archive.
+/// The caller decides which of the validated paths this archive format accepts.
 pub(crate) fn unpack(
     zip: &mut ZipArchive<File>,
     stage: &Path,
@@ -62,8 +62,8 @@ pub(crate) fn unpack_under(
     for index in 0..zip.len() {
         let entry = zip.by_index(index).map_err(|_| Error::InvalidArchive)?;
         let mut name = entry.name().map_err(|_| Error::InvalidArchive)?;
-        // Older Windows ZIP writers use backslashes. Validate every component
-        // after normalizing so either separator has the same meaning on every OS.
+        // Older Windows ZIP tools write backslashes. Normalize both separators before checking each
+        // path component on every OS.
         if name.contains('\\') {
             name = name.replace('\\', "/").into();
         }

@@ -15,8 +15,8 @@ function line(number: number, text: string) {
 
 type Line = ReturnType<typeof line>;
 
-// Hundreds of consecutive messages often share a colour. Keep a single text
-// node for each run so opening a full log doesn't mount 5,000 separate rows.
+// Hundreds of messages can share a color. Use one text node per run
+// so opening a full log doesn't mount 5,000 separate rows.
 function groupLines(lines: Line[]) {
   const groups: Line[] = [];
   let previous: Line | undefined;

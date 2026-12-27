@@ -20,13 +20,13 @@ pub enum PackFormat {
 #[serde(rename_all = "camelCase")]
 pub struct ImportResult {
     pub instance: Instance,
-    /// Mods from a CurseForge pack that have to be downloaded from the website.
+    /// Mods the player has to download from the CurseForge website to finish installing a pack.
     pub manual: Vec<ManualDownload>,
-    /// The player's own mods could not be moved to the pack's new game version or loader.
+    /// The player's own mods couldn't be migrated to the pack's new game version or loader.
     pub mods_left_behind: bool,
 }
 
-/// A pack file read from disk, in either format.
+/// A local pack file in either supported format.
 pub enum Pack {
     Modrinth(PackIndex),
     Curseforge(PackManifest),

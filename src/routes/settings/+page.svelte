@@ -1,7 +1,7 @@
 <script lang="ts" module>
   const SECTIONS = ["appearance", "game", "downloads", "general"] as const;
   type Section = (typeof SECTIONS)[number];
-  /** The tab stays put when the player steps away and comes back. */
+  /** Keep the selected tab when the player leaves Settings and comes back. */
   let lastSection: Section = "appearance";
 </script>
 
@@ -90,7 +90,7 @@
   const DEFAULT_SIZE = { width: 1280, height: 720 };
   const DIMENSIONS = ["width", "height"] as const;
 
-  /** Languages the game ships, by its own codes. */
+  /** Minecraft's built-in languages, listed by their in-game codes. */
   const GAME_LANGUAGES = [
     "en_us",
     "ru_ru",
@@ -744,7 +744,7 @@
     width: 120px;
   }
 
-  /* A number field is wider than its label by default and would run into the next one. */
+  /* A number input's default width can exceed its label and overlap the next field. */
   .size input {
     width: 100%;
     min-width: 0;
@@ -884,7 +884,7 @@
     transition: box-shadow 150ms var(--ease);
   }
 
-  /* The same landscape behind all three windows makes the opacity easy to compare. */
+  /* Use the same landscape behind all three windows to make opacity easy to compare. */
   .window {
     position: absolute;
     inset: 20% 9% -8px 18%;
@@ -1124,8 +1124,8 @@
     cursor: pointer;
   }
 
-  /* The hint wraps first: a long one in some languages would otherwise push the buttons
-     onto two lines while there is room for them. */
+  /* Let the hint wrap first so long translations don't push the buttons
+     onto a second line when they still fit on one. */
   .buttons {
     display: flex;
     flex: none;

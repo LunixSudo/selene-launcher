@@ -17,10 +17,10 @@ pub use natives::extract_natives;
 pub use options::LaunchRequest;
 pub use settings::{set_first_language, set_option};
 
-/// Lets the G1 tuning below, and experimental flags of the player's own, take effect.
+/// Unlock the G1 options below and any experimental flags the player added.
 const UNLOCK_EXPERIMENTAL: &str = "-XX:+UnlockExperimentalVMOptions";
 
-/// Same garbage collector tuning the official launcher passes, after the unlock above.
+/// Apply the official launcher's G1 settings after unlocking experimental options.
 const DEFAULT_JVM_ARGS: &[&str] = &[
     "-XX:+UseG1GC",
     "-XX:G1NewSizePercent=20",
@@ -34,7 +34,7 @@ pub struct LaunchOptions {
     pub java: PathBuf,
     pub game_dir: PathBuf,
     pub assets_dir: PathBuf,
-    /// Usually `assets_dir`; old versions read assets by name from another folder.
+    /// Usually `assets_dir`. Older versions read assets by name from a separate folder.
     pub game_assets_dir: PathBuf,
     pub libraries_dir: PathBuf,
     pub versions_dir: PathBuf,
@@ -43,9 +43,9 @@ pub struct LaunchOptions {
     pub max_memory_mb: u32,
     pub resolution: Option<(u32, u32)>,
     pub fullscreen: bool,
-    /// A server to join right after the game starts.
+    /// Server to join as soon as the game starts.
     pub server: Option<String>,
-    /// The save folder to open through single-player Quick Play.
+    /// Save folder to open with single-player Quick Play.
     pub world: Option<String>,
     pub extra_jvm_args: Vec<String>,
 }
@@ -114,7 +114,7 @@ impl LaunchCommand {
     }
 }
 
-/// Builds the full `java` invocation for a version that is already downloaded.
+/// Builds the full `java` command for an installed game version.
 pub fn build_command(version: &VersionInfo, options: &LaunchOptions) -> LaunchCommand {
     let env = Environment::current(options.features());
     build_command_for(version, options, &env)
@@ -189,7 +189,7 @@ fn arguments(
     args
 }
 
-/// Versions before 1.20 only know `--server` and `--port`.
+/// Versions before 1.20 only support `--server` and `--port`.
 fn legacy_server_args(address: &str) -> Vec<String> {
     let (host, port) = match address.rsplit_once(':') {
         Some((host, port))
@@ -278,7 +278,7 @@ fn variables(
     ])
 }
 
-/// Replaces every `${name}` with its value; unknown names are left as they are.
+/// Substitutes known placeholders like `${name}` and leaves unknown ones intact.
 fn substitute(template: &str, variables: &HashMap<&'static str, String>) -> String {
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
@@ -300,7 +300,7 @@ fn substitute(template: &str, variables: &HashMap<&'static str, String>) -> Stri
     out
 }
 
-/// Regions to assume for a language given without one, where the code is not doubled.
+/// Default regions for bare language codes where the language and region differ.
 const LANGUAGE_REGIONS: &[(&str, &str)] = &[
     ("en", "us"),
     ("uk", "ua"),
@@ -323,14 +323,14 @@ const LANGUAGE_REGIONS: &[(&str, &str)] = &[
     ("sr", "sp"),
 ];
 
-/// The game's name for a system locale such as `ru-RU` or `de`: `ru_ru`, `de_de`.
+/// Converts a system locale to Minecraft's format, e.g. `ru-RU` to `ru_ru` and `de` to `de_de`.
 pub fn game_language(locale: &str) -> Option<String> {
     let mut parts = locale.split(['-', '_', '.', '@']);
     let language = parts.next()?.to_ascii_lowercase();
     if language.len() != 2 || !language.bytes().all(|byte| byte.is_ascii_lowercase()) {
         return None;
     }
-    // Scripts like `Hans` come before the region in some locales.
+    // Some locales put a script such as `Hans` before the region.
     let region = parts
         .find(|part| part.len() == 2)
         .map(str::to_ascii_lowercase)
@@ -344,7 +344,7 @@ pub fn game_language(locale: &str) -> Option<String> {
     Some(format!("{language}_{region}"))
 }
 
-/// Versions before snapshot 16w32a (1.11) spell the region in capitals: `ru_RU`.
+/// Before snapshot 16w32a (1.11), Minecraft used uppercase region codes like `ru_RU`.
 fn language_for(version: &VersionInfo, language: &str) -> String {
     if version.release_time.is_some_and(|released| {
         released.to_zoned_datetime(TimeZone::UTC).date() < date(2016, 8, 10)
@@ -435,22 +435,22 @@ const SAFE_JVM_ARGS: &[&str] = &[
     "-XX:+PerfDisableSharedMem",
 ];
 
-/// Lets G1 clean up old memory in smaller steps, which only pays off with enough memory and
-/// cores to spare for it.
+/// G1 can reclaim old memory in smaller steps. Only enable this with enough spare memory and CPU
+/// cores.
 const ROOMY_JVM_ARGS: &[&str] = &[
     "-XX:G1HeapWastePercent=5",
     "-XX:G1MixedGCCountTarget=4",
     "-XX:G1MixedGCLiveThresholdPercent=90",
 ];
 
-/// Java 19 and newer can keep the classes a game loaded in a file and map them in on the next
-/// start instead of loading each one again. The file is redone whenever the game's files change.
+/// Java 19 and newer can save loaded classes to a file and map it on the next launch. Rebuild the
+/// archive when the game files change.
 const CLASS_ARCHIVE_MIN_JAVA: u32 = 19;
 
 const ROOMY_MEMORY_MB: u32 = 6144;
 const ROOMY_CORES: usize = 4;
 
-/// Arguments picked for the memory given to the game and the processor it runs on.
+/// JVM arguments based on the game's memory limit and the CPU.
 pub fn tuned_jvm_args(max_memory_mb: u32, cores: usize) -> Vec<String> {
     let mut args = SAFE_JVM_ARGS.to_vec();
     if max_memory_mb >= ROOMY_MEMORY_MB && cores >= ROOMY_CORES {
@@ -459,7 +459,7 @@ pub fn tuned_jvm_args(max_memory_mb: u32, cores: usize) -> Vec<String> {
     args.into_iter().map(str::to_owned).collect()
 }
 
-/// Arguments that keep the loaded classes in `archive`, for the Java versions that can.
+/// JVM arguments for saving loaded classes in `archive` on supported Java versions.
 pub fn class_archive_args(java_major: u32, archive: &Path) -> Vec<String> {
     if java_major < CLASS_ARCHIVE_MIN_JAVA {
         return Vec::new();

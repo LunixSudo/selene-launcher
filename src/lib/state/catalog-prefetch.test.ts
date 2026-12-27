@@ -81,7 +81,7 @@ test("one writer and two approved downloads fill all slots, replacing the first 
   expect(writes).toEqual(["1"]);
   first.resolve(true);
   await tick();
-  // Authoritative planning is allowed while the selected bytes are still in transit.
+  // We can plan the next install against the files on disk while this download is running.
   expect(writes).toEqual(["1"]);
   second.resolve();
   await tick();

@@ -7,7 +7,7 @@ import { isPreparing, library, patchInstance, prepare, updatePack } from "./inst
 
 const dismissed = $state<Record<string, boolean>>({});
 
-// A rename or cover change keeps the same builds and update choices.
+// Renaming an instance or changing its cover keeps the builds and update choices intact.
 function updateKey({ id, createdAt, version, loader, pack }: Instance) {
   return JSON.stringify([
     id,
@@ -161,7 +161,7 @@ export class InstanceUpdates {
     this.working = true;
     this.error = null;
     try {
-      // A new pack can replace the loader and mods. Recheck it before offering those again.
+      // A pack update can replace the loader and mods. Recheck the pack before offering either.
       if (this.packTarget && this.changingPack) {
         const result = await updatePack(instance, this.packTarget.id);
         if (!result || revision !== this.#revision) return;

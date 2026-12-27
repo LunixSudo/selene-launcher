@@ -32,7 +32,7 @@
     if (!open) transfer.cancelRemoval();
   }
 
-  // Select all can change hundreds of checkboxes. Animate the viewport and one adjacent row.
+  // Select all can toggle hundreds of boxes. Animate visible rows and one extra on each side.
   function limitRowMotion(list: HTMLUListElement) {
     if (!motionEnabled() || transfer.items.length <= 8) return;
     const observer = new IntersectionObserver(
@@ -50,7 +50,7 @@
     };
   }
 
-  // Keep the frame at its last measured height until the next observer delivery.
+  // Hold the frame at its last measured height until the next ResizeObserver callback.
   function fitContent(content: HTMLElement) {
     const frame = content.parentElement;
     if (!frame || !motionEnabled()) return;

@@ -119,8 +119,8 @@ impl Bandwidth {
         self.schedule().bytes_per_second != 0
     }
 
-    /// The front of the queue reserves time only when it actually proceeds. Cancelling a
-    /// waiting download therefore cannot delay the next one.
+    /// Reserve time only when the first download actually starts. Canceling a waiting download
+    /// leaves the next one free to start on time.
     pub(super) async fn throttle(&self, bytes: usize) {
         if self.schedule().bytes_per_second == 0 || bytes == 0 {
             return;

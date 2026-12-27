@@ -1,7 +1,7 @@
 import type { InstalledFile } from "#lib/api.ts";
 import { PREVIEW_ROWS } from "./installed-content.svelte.ts";
 
-export const ROW_STEP = 58; // 56px row and its 2px gap
+export const ROW_STEP = 58; // 56px row + 2px gap
 const GROUP_SIZE = 8;
 export const PREFETCH_DISTANCE = ROW_STEP * 4;
 
@@ -15,7 +15,7 @@ export function filterContent(files: InstalledFile[], query: string) {
 }
 
 export function contentGroups(files: InstalledFile[], viewportHeight = Infinity) {
-  // The full window height also leaves room for scrolling past the first screen.
+  // Use the full window height to leave room to scroll past the first screen.
   const first = Math.min(PREVIEW_ROWS, Math.max(GROUP_SIZE, Math.ceil(viewportHeight / ROW_STEP)));
   const groups: InstalledFile[][] = [];
   for (let i = 0; i < files.length; ) {

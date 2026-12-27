@@ -13,10 +13,10 @@ use crate::version::{self, AssetIndex, VersionInfo};
 use crate::{Error, Result, forge};
 
 const DOWNLOAD_CONCURRENCY: usize = 32;
-/// Versions older than the `javaVersion` field all ran on Java 8.
+/// Use Java 8 for versions that predate the `javaVersion` field.
 const LEGACY_JAVA: &str = "jre-legacy";
 
-/// Shared folders every instance reuses, so a version is only downloaded once.
+/// Instances share these folders so each version only downloads once.
 #[derive(Debug, Clone)]
 pub struct GameDirs {
     pub root: PathBuf,
@@ -26,7 +26,7 @@ pub struct GameDirs {
 pub enum Stage {
     Files,
     Java,
-    /// Forge or NeoForge running their installer.
+    /// The Forge or NeoForge installer is running.
     Loader,
 }
 
@@ -63,7 +63,7 @@ impl GameDirs {
     }
 }
 
-/// Downloads the Java a version runs on ahead of time, so its first start does not wait.
+/// Downloads the Java runtime in advance so the player doesn't wait for it on first launch.
 pub async fn install_java(client: &Client, dirs: &GameDirs, entry: &VersionEntry) -> Result<()> {
     let version = VersionInfo::fetch(client, entry, &dirs.versions()).await?;
     let (component, major) = java_of(&version);
@@ -87,8 +87,7 @@ fn java_of(version: &VersionInfo) -> (&str, u32) {
         })
 }
 
-/// Downloads everything a version needs to start: client, libraries, assets, Java and the
-/// mod loader if there is one.
+/// Downloads the client, libraries, assets, Java runtime and any loader this version needs.
 pub async fn install<F>(
     client: &Client,
     dirs: &GameDirs,

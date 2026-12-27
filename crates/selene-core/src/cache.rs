@@ -5,10 +5,8 @@ use serde::de::DeserializeOwned;
 
 use crate::{Error, Result, fs, http};
 
-/// Fetches JSON from `url` and keeps a copy at `path`. When the network is down, the copy is
-/// used instead, so the game still starts offline once it has been installed.
-/// A captive portal or a mirror's error page answers with something that is not the JSON, which
-/// counts as no network too.
+/// Caches JSON from `url` at `path` so an installed game can start offline. Falls back to that copy
+/// on network errors or invalid JSON, including captive portals and mirror error pages.
 pub async fn get_json<T: DeserializeOwned>(client: &Client, url: &str, path: &Path) -> Result<T> {
     let fetched = http::metadata(client, url, |bytes| {
         let value = serde_json::from_slice(&bytes)?;

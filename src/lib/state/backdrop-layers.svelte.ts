@@ -12,8 +12,8 @@ export interface BackdropLayer {
   scene?: ReturnType<typeof sceneOf>;
 }
 
-// Changing the key a second time mid-fade would discard the last opaque frame.
-// Keep the newest request without compiling shaders for the intervening choices.
+// Changing the key again mid-fade would drop the last opaque frame.
+// Keep the latest request and skip compiling shaders for the choices in between.
 export class BackdropLayers {
   current: BackdropLayer = $state.raw({ kind: "none" });
   key = $state(0);

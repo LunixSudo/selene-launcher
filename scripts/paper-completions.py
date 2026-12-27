@@ -56,7 +56,7 @@ def compile_plugin(paper: Path, compiler: str, temp: Path) -> Path:
     subprocess.run(
         [
             compiler, "--release", "8", "-encoding", "UTF-8", "-proc:none",
-            # JDK 21 warns about targeting Java 8, which older Paper servers still use.
+            # JDK 21 warns when we target Java 8. Older Paper servers still need it.
             "-Xlint:deprecation,unchecked,-options", "-Werror", "-classpath", os.pathsep.join(libraries),
             "-d", str(classes), *sorted((MAIN / "java").rglob("*.java")),
         ],

@@ -138,7 +138,7 @@
     display: none;
   }
 
-  /* Clip the separator when the second fact moves to a line of its own. */
+  /* Clip the separator when the second fact wraps onto its own line. */
   .fact + .fact::before {
     position: absolute;
     right: calc(100% + var(--spacing));

@@ -1,7 +1,7 @@
 use selene_core::auth::AuthError;
 use serde::{Serialize, Serializer};
 
-/// Errors sent to the UI. `kind` picks the translated message, `message` has the details.
+/// Errors sent to the UI. `kind` selects the translation and `message` carries the details.
 #[derive(Debug, thiserror::Error)]
 pub enum CommandError {
     #[error("not signed in")]

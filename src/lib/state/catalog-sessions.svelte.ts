@@ -51,8 +51,8 @@ function serverTarget({ id, version, engine, build }: Server): Destination {
   return { type: "server", id, version, engine, build };
 }
 
-// A mounted page borrows its controller. Keep it alive until the last write
-// even when the user changes page or the main window runs in the background.
+// A mounted page borrows its controller. Keep it until the last write finishes,
+// even after navigation or when the main window runs in the background.
 export class CatalogSessions {
   readonly active = new SvelteMap<string, Session>();
   readonly waiting = new SvelteMap<string, SavedQueue>();

@@ -783,7 +783,8 @@ pub async fn search_server_addons(
     preview: Option<Engine>,
 ) -> CommandResult<CatalogPage> {
     let mut server = server::get(&root(&launcher), &id).await?;
-    // A Vanilla server can browse a different engine. Installs always reload the real one.
+    // Vanilla servers can preview another engine's catalog. Read the actual engine again before
+    // installing.
     if server.engine == Engine::Vanilla {
         server.engine = preview.unwrap_or(Engine::Vanilla);
     }

@@ -1,4 +1,4 @@
-//! Guesses why the game closed with an error from the last lines it printed.
+//! Estimates why Minecraft crashed from the last few lines of its log.
 
 use serde::Serialize;
 
@@ -9,7 +9,7 @@ pub enum CrashCause {
     SystemMemory,
     WrongJava,
     MissingDependency,
-    /// A mod made for another game version.
+    /// A mod built for a different Minecraft version.
     WrongGameVersion,
     IncompatibleMods,
     ModError,
@@ -21,11 +21,11 @@ pub enum CrashCause {
 #[serde(rename_all = "camelCase")]
 pub struct CrashReport {
     pub cause: CrashCause,
-    /// The line or two from the log that explain it, when there are any.
+    /// One or two relevant log lines, if available.
     pub details: Vec<String>,
-    /// The mods the log blames, by the name or id it gives.
+    /// Names or IDs of the mods the log points to.
     pub mods: Vec<String>,
-    /// Enabled mods made for another game version, which the launcher knows of itself.
+    /// Enabled mods the launcher identified as targeting another game version.
     pub unfit: Vec<String>,
 }
 
@@ -39,8 +39,8 @@ pub fn analyze<S: AsRef<str>>(log: &[S]) -> CrashReport {
             .rposition(|line| needles.iter().any(|needle| line.contains(needle)))
     };
 
-    // Java could not get the memory it was told to take: the PC has less free than the
-    // instance asks for, the opposite of running out inside the game.
+    // Java couldn't reserve the requested heap at startup. Check free memory on the PC. An in-game
+    // heap shortage is a separate error.
     if let Some(index) = find(&[
         "Could not reserve enough space",
         "insufficient memory for the Java Runtime Environment",
@@ -57,7 +57,7 @@ pub fn analyze<S: AsRef<str>>(log: &[S]) -> CrashReport {
     ]) {
         return report(CrashCause::WrongJava, &lines[index..=index]);
     }
-    // Fabric and Quilt name the game "Minecraft", NeoForge and Forge by its id.
+    // Fabric and Quilt use the name "Minecraft". Forge and NeoForge use the game ID.
     let wrong_game: Vec<&str> = lines
         .iter()
         .filter(|line| {
@@ -70,7 +70,7 @@ pub fn analyze<S: AsRef<str>>(log: &[S]) -> CrashReport {
     if !wrong_game.is_empty() {
         return report(CrashCause::WrongGameVersion, &wrong_game);
     }
-    // Fabric and Quilt list each unmet requirement on its own line, NeoForge and Forge too.
+    // All four loaders print each unmet requirement on a separate line.
     let missing: Vec<&str> = lines
         .iter()
         .filter(|line| {
@@ -133,7 +133,7 @@ fn report(cause: CrashCause, lines: &[&str]) -> CrashReport {
     }
 }
 
-/// The mod a log line is about, in the ways the loaders put it.
+/// Extracts the mod name from each loader's log format.
 fn blamed_mod(line: &str) -> Option<String> {
     let quoted_after = |marker: &str| {
         let rest = &line[line.find(marker)? + marker.len()..];

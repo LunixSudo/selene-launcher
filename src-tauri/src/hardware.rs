@@ -1,5 +1,4 @@
-//! What the PC is made of, for the log: most game problems come down to the graphics driver,
-//! too little memory or a full disk.
+//! Log hardware details to help spot driver issues, low memory and full disks.
 #![allow(unsafe_code)]
 
 use std::fmt::Write as _;
@@ -11,7 +10,7 @@ use sysinfo::{CpuRefreshKind, DiskKind, Disks, RefreshKind, System};
 const BASEBOARD: u8 = 2;
 const MEMORY_DEVICE: u8 = 17;
 const END_OF_TABLE: u8 = 127;
-/// What makers leave in the table instead of a name.
+/// Placeholder names manufacturers leave in the table.
 const PLACEHOLDERS: &[&str] = &[
     "",
     "unknown",
@@ -22,7 +21,7 @@ const PLACEHOLDERS: &[&str] = &[
     "none",
 ];
 
-/// Physical cores, or logical ones when the system does not tell.
+/// Use the logical core count if the system doesn't report physical cores.
 pub fn cores() -> usize {
     System::physical_core_count()
         .ok()
@@ -30,8 +29,8 @@ pub fn cores() -> usize {
         .unwrap_or(1)
 }
 
-/// Processor, cores, graphics cards, memory sticks and motherboard on one line. Serial numbers
-/// stay out, since the log may end up in a public report.
+/// Log the CPU, core count, GPUs, memory modules and motherboard on one line. Leave out serial
+/// numbers because the player may share the log publicly.
 pub fn summary() -> String {
     static SUMMARY: OnceLock<String> = OnceLock::new();
     SUMMARY.get_or_init(read_summary).clone()
@@ -78,7 +77,7 @@ pub fn available_bytes(path: &Path) -> Option<u64> {
     volume(path).map(|(_, free, _)| free)
 }
 
-/// Free space and kind of the disk that holds `path`.
+/// Free space and disk type for the drive containing `path`.
 pub fn disk(path: &Path) -> String {
     let Some((kind, free, total)) = volume(path) else {
         return "unknown disk".to_owned();
@@ -95,7 +94,7 @@ pub fn disk(path: &Path) -> String {
     )
 }
 
-/// Reads the memory sticks and the motherboard out of the raw SMBIOS table.
+/// Reads the memory modules and motherboard from the raw SMBIOS table.
 fn describe_firmware(table: &[u8]) -> String {
     let mut sticks = Vec::new();
     let mut board = None;
@@ -194,7 +193,7 @@ fn memory_stick(formatted: &[u8], maker: Option<&str>, part: Option<&str>) -> Op
     Some(stick)
 }
 
-/// The SMBIOS table without the header Windows puts in front of it.
+/// SMBIOS data without the Windows header.
 #[cfg(windows)]
 fn firmware_table() -> Option<Vec<u8>> {
     use windows_sys::Win32::System::SystemInformation::GetSystemFirmwareTable;
@@ -217,8 +216,8 @@ fn firmware_table() -> Option<Vec<u8>> {
     buffer.get(HEADER..).map(<[u8]>::to_vec)
 }
 
-/// Only root may read the table on Linux, so the motherboard comes from what anyone may read
-/// and the memory sticks stay unknown.
+/// Reading the raw table requires root on Linux. Use public motherboard details and leave the
+/// memory modules unknown.
 #[cfg(not(windows))]
 fn firmware_table() -> Option<Vec<u8>> {
     let read = |name: &str| {
@@ -237,7 +236,7 @@ fn firmware_table() -> Option<Vec<u8>> {
     Some(table)
 }
 
-/// Every display adapter Windows has a driver entry for, with the driver version.
+/// Display adapters listed in the Windows driver registry and their driver versions.
 #[cfg(windows)]
 fn graphics_cards() -> Vec<String> {
     const DISPLAY_CLASS: &str =
@@ -290,8 +289,8 @@ fn registry_text(key: &str, value: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-/// The kernel names the driver of each card, which tells the vendor and whether the
-/// proprietary one is in use.
+/// The kernel reports the driver for each GPU. Use that to identify the vendor and check for a
+/// proprietary driver.
 #[cfg(not(windows))]
 fn graphics_cards() -> Vec<String> {
     let Ok(cards) = std::fs::read_dir("/sys/class/drm") else {

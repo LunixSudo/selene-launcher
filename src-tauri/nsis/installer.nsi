@@ -2,8 +2,9 @@
 Target {{installer_target}}
 Unicode {{unicode}}
 ManifestDPIAware true
-; Add in `dpiAwareness` `PerMonitorV2` to manifest for Windows 10 1607+ (note this should not affect lower versions since they should be able to ignore this and pick up `dpiAware` `true` set by `ManifestDPIAware true`)
-; Currently undocumented on NSIS's website but is in the Docs folder of source tree, see
+; Use `dpiAwareness` `PerMonitorV2` on Windows 10 1607 and newer. Older versions can ignore it
+; and use `dpiAware` set to `true` by `ManifestDPIAware true`. The NSIS source docs cover this
+; setting.
 ; https://github.com/kichik/nsis/blob/5fc0b87b819a9eec006df4967d08e522ddd651c9/Docs/src/attributes.but#L286-L300
 ; https://github.com/tauri-apps/tauri/pull/10106
 ManifestDPIAwareness PerMonitorV2
@@ -11,12 +12,12 @@ ManifestDPIAwareness PerMonitorV2
 !if "{{compression}}" == "none"
   SetCompress off
 !else
-  ; Set the compression algorithm. We default to LZMA.
+  ; Compression defaults to LZMA.
   SetCompressor /SOLID "{{compression}}"
 !endif
 
-; Keep above !include to stay ahead of any plugin command
-; see https://github.com/tauri-apps/tauri/pull/15422#discussion_r3289239624
+; Keep this above !include so it runs before any plugin commands. See
+; https://github.com/tauri-apps/tauri/pull/15422#discussion_r3289239624
 {{#if signed_plugins_path}}
 !addplugindir "{{signed_plugins_path}}"
 {{else}}
@@ -37,10 +38,8 @@ ManifestDPIAwareness PerMonitorV2
 ${StrCase}
 ${StrLoc}
 
-; The tauri directory, i.e. the one holding `tauri.conf.json`. Defined here
-; rather than with the other defines below because the installer hooks are
-; included on the next line and a hook can only use what is already defined,
-; and pointing at a file kept next to the config is what a hook needs it for:
+; Define the folder with `tauri.conf.json` before including the hooks. A hook can then refer
+; to files next to the config, like the icon below.
 ;   !define MUI_UNICON "${TAURIDIR}\nsis\uninstall.ico"
 {{#if tauri_dir}}
 !define TAURIDIR "{{tauri_dir}}"
@@ -84,63 +83,60 @@ ${StrLoc}
 !define ESTIMATEDSIZE "{{estimated_size}}"
 !define STARTMENUFOLDER "{{start_menu_folder}}"
 
-# additional plugins
+# Additional plugins
 ;
-; Keep above the includes below, they use plugin commands
+; The includes below already use plugin commands. Keep this above them.
 !addplugindir "${ADDITIONALPLUGINSPATH}"
 
-; Command line arguments without the executable path
+; Command line without the executable path
 Var InstallerArgs
 
-; Command line flags, set to 1 when the flag was passed to the installer
+; Each flag is 1 if the installer received it.
 Var PassiveMode    ; /P
 Var UpdateMode     ; /UPDATE
 Var NoShortcutMode ; /NS
 
-; Start menu folder picked in the start menu page,
-; also used by the uninstaller to find the shortcut to delete
+; The uninstaller needs the chosen Start menu folder to find the shortcut.
 Var AppStartMenuFolder
 
-; Uninstall registry key of a previous WiX installation,
-; empty when we are not migrating away from WiX
+; Previous WiX uninstall key. Empty unless we're migrating from WiX.
 Var WixUninstallKey
 
-; Install directory of a previous installation, read from the registry
+; Previous install folder from the registry
 Var PreviousInstallDir
 
-; Main binary name of a previous installation, read from the registry.
-; We used to use the product name as main binary name,
-; so this is not necessarily `${MAINBINARYNAME}.exe`
+; Previous executable name from the registry. Older builds used the product name, so it can
+; differ from `${MAINBINARYNAME}.exe`.
 Var OldMainBinaryName
 
-; Install directory passed with `/D=`, empty if there is none.
-; Kept because `MULTIUSER_INIT` overwrites $INSTDIR when install mode is `both`
+; Keep the folder passed with `/D=`, if any. `MULTIUSER_INIT` overwrites $INSTDIR in `both`
+; mode.
 Var CmdLineInstallDir
 
-; Version of a previous installation, empty if there is none
+; Previous version, empty on the first install
 Var ExistingVersion
 
-; How ${VERSION} compares to the version of a previous installation,
-; 0 if equal, 1 if we are upgrading and -1 if we are downgrading
+; Compare ${VERSION} with the installed version. 0 means the same version, 1 an upgrade and -1
+; a downgrade.
 Var VersionCompareResult
 
-; Macros and variables only, with no instructions and no dependency on installer
-; state, so that they stay safe to include from anywhere in a template
+; Only macros and variables go here. They need to work anywhere in the template, before the
+; installer has set up any state.
 !include "console.nsh"
 !include "context.nsh"
 !include "dpi.nsh"
 !include "process.nsh"
 !include "shell.nsh"
 
-; Functions built on top of the macros above
+; Functions that use the macros above
 !include "shortcuts.nsh"
 
 Name "${PRODUCTNAME}"
 BrandingText "${COPYRIGHT}"
 OutFile "${OUTFILE}"
 
-; We don't actually use this value as default install path,
-; it's just for nsis to append the product name folder in the directory selector
+; NSIS uses this value to append the product name in the folder picker. We choose the default
+; install folder separately.
 ; https://nsis.sourceforge.io/Reference/InstallDir
 !define PLACEHOLDER_INSTALL_DIR "placeholder\${INSTALLDIRNAME}"
 InstallDir "${PLACEHOLDER_INSTALL_DIR}"
@@ -157,7 +153,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
   !uninstfinalize '${UNINSTALLERSIGNCOMMAND}'
 !endif
 
-; Handle install mode, `perUser`, `perMachine` or `both`
+; Install for `perUser`, `perMachine` or `both`
 !if "${INSTALLMODE}" == "perMachine"
   RequestExecutionLevel admin
 !endif
@@ -183,7 +179,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
   !include MultiUser.nsh
 !endif
 
-; Installer icon, unless an installer hook already defined one
+; Use the installer icon unless a hook already set one.
 !if "${INSTALLERICON}" != ""
   !ifndef MUI_ICON
     !define MUI_ICON "${INSTALLERICON}"
@@ -195,7 +191,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
   !define MUI_WELCOMEFINISHPAGE_BITMAP "${SIDEBARIMAGE}"
 !endif
 
-; Enable header images for installer and uninstaller pages when either image is configured.
+; Show headers on both the installer and uninstaller pages if either image is set.
 !if "${HEADERIMAGE}" != ""
   !define MUI_HEADERIMAGE
 !else if "${UNINSTALLERHEADERIMAGE}" != ""
@@ -212,14 +208,14 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
   !define MUI_HEADERIMAGE_UNBITMAP "${UNINSTALLERHEADERIMAGE}"
 !endif
 
-; Uninstaller icon, unless an installer hook already defined one
+; Use the uninstaller icon unless a hook already set one.
 !if "${UNINSTALLERICON}" != ""
   !ifndef MUI_UNICON
     !define MUI_UNICON "${UNINSTALLERICON}"
   !endif
 !endif
 
-; Define registry key to store installer language
+; Store the installer language under this registry key.
 !define MUI_LANGDLL_REGISTRY_ROOT "HKCU"
 !define MUI_LANGDLL_REGISTRY_KEY "${MANUPRODUCTKEY}"
 !define MUI_LANGDLL_REGISTRY_VALUENAME "Installer Language"
@@ -229,7 +225,8 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 !insertmacro MUI_PAGE_WELCOME
 
-; 2. Privacy policy, in the installer's language (see hooks.nsh and the language files)
+; 2. Show the privacy policy in the installer's language. See hooks.nsh and the language
+; files.
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 !define MUI_PAGE_HEADER_TEXT "$(privacyTitle)"
 !define MUI_PAGE_HEADER_SUBTEXT "$(privacySubtitle)"
@@ -238,22 +235,22 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MUI_LICENSEPAGE_CHECKBOX_TEXT "$(privacyAccept)"
 !insertmacro MUI_PAGE_LICENSE "$(privacyPolicy)"
 
-; 3. Install mode (if it is set to `both`)
+; 3. Choose the install mode when set to `both`.
 !if "${INSTALLMODE}" == "both"
   !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
   !insertmacro MULTIUSER_PAGE_INSTALLMODE
 !endif
 
-; 4. Custom page to ask user if he wants to reinstall/uninstall
-;    only if a previous installation was detected
+; 4. Ask whether to reinstall or uninstall.
+;    Only show this page if we found a previous install.
 !include "pages\reinstall.nsh"
 Page custom PageReinstall PageLeaveReinstall
 
-; 5. Choose install directory page
+; 5. Choose the install folder.
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 !insertmacro MUI_PAGE_DIRECTORY
 
-; 6. Start menu shortcut page
+; 6. Choose the Start menu folder.
 !if "${STARTMENUFOLDER}" != ""
   !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
   !define MUI_STARTMENUPAGE_DEFAULTFOLDER "${STARTMENUFOLDER}"
@@ -267,18 +264,18 @@ Page custom PageReinstall PageLeaveReinstall
 
 ; 8. Finish page
 ;
-; Don't auto jump to finish page after installation page,
-; because the installation page has useful info that can be used debug any issues with the installer.
+; Keep the installation log on screen until the user continues. It can help explain what went
+; wrong.
 !define MUI_FINISHPAGE_NOAUTOCLOSE
-; Use show readme button in the finish page as a button create a desktop shortcut
+; Use the Readme button on the last page to offer a desktop shortcut.
 !define MUI_FINISHPAGE_SHOWREADME
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "$(createDesktop)"
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION CreateOrUpdateDesktopShortcut
-; Show run app after installation.
+; Offer to start the app after installation.
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION RunMainBinary
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
-; Allow hooks to `!undef` or redefine the finish page defines above
+; Hooks can `!undef` or override the finish page settings above.
 !ifmacrodef NSIS_HOOK_PREFINISHPAGE
   !insertmacro NSIS_HOOK_PREFINISHPAGE
 !endif
@@ -300,12 +297,11 @@ FunctionEnd
 !insertmacro MUI_UNPAGE_INSTFILES
 
 ;Languages
-; PageReinstall reads the misspelled `choowHowToInstall` as a fallback, and makensis warns
-; about a language string that is read but never set, so default it to an empty string for
-; every language. This runs before the language files are included, so a custom language
-; file that only defines the old spelling overrides the default and the fallback shows its
-; text. `0` as the language id means the language inserted right above.
-; TODO: remove the `choowHowToInstall` fallback in a future major version
+; PageReinstall still reads the old spelling `choowHowToInstall`. Give it an empty default in
+; each language so makensis won't warn about an unset string. Language ID `0` means the
+; language just added. Load the language files afterwards so a file that only uses the old
+; spelling can still set the text. TODO: Remove the `choowHowToInstall` fallback in a future
+; major version.
 {{#each languages}}
 !insertmacro MUI_LANGUAGE "{{this}}"
 LangString choowHowToInstall 0 ""
@@ -339,8 +335,7 @@ Function .onInit
   !insertmacro SetContext
 
   ${If} $INSTDIR != "${PLACEHOLDER_INSTALL_DIR}"
-    ; Remember the install dir passed with `/D=`,
-    ; `MULTIUSER_INIT` overwrites $INSTDIR when install mode is `both`
+    ; Save `/D=` before `MULTIUSER_INIT` overwrites $INSTDIR in `both` mode.
     StrCpy $CmdLineInstallDir $INSTDIR
   ${Else}
     ; Set default install location
@@ -368,13 +363,13 @@ Function .onInit
     !insertmacro MULTIUSER_INIT
   !endif
 
-  ; Abort downgrades if they are disabled, in the modes that skip the reinstall page choice:
-  ; silent, passive and update
+  ; Silent installs, passive installs and updates skip the reinstall page. Enforce the
+  ; downgrade setting here too.
   !if "${ALLOWDOWNGRADES}" == "false"
   ${If} ${Silent}
   ${OrIf} $PassiveMode = 1
   ${OrIf} $UpdateMode = 1
-    ; Compare with the same installation the reinstall page would: a WiX one first
+    ; Check for a WiX install first, just like the reinstall page.
     Call FindWixInstall
     ${If} $WixSearchResult != ""
       ReadRegStr $ExistingVersion HKLM "$WixSearchResult" "DisplayVersion"
@@ -396,12 +391,11 @@ Function .onInit
   !endif
 FunctionEnd
 
-; Sections run in the order they are declared,
-; so this has to stay above `Section Install`
+; Sections run in order. Keep this one above `Section Install`.
 !include "webview2.nsh"
 
-; Size of the installation in KB and the amount of files and directories
-; it contains, only the size is used but `${GetSize}` needs all three
+; We only use the size in KB, but `${GetSize}` also needs variables for the file and folder
+; counts.
 Var InstalledSize
 Var InstalledFileCount
 Var InstalledDirCount
@@ -451,26 +445,25 @@ Section Install
   ; Create uninstaller
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
-  ; Save $INSTDIR in registry for future installations
+  ; Save $INSTDIR in the registry for the next install.
   WriteRegStr SHCTX "${MANUPRODUCTKEY}" "" $INSTDIR
 
   !if "${INSTALLMODE}" == "both"
-    ; Save install mode to be selected by default for the next installation such as updating
-    ; or when uninstalling
+    ; Remember the install mode for updates and uninstalls.
     WriteRegStr SHCTX "${UNINSTKEY}" $MultiUser.InstallMode 1
   !endif
 
-  ; Remove old main binary if it doesn't match new main binary name
+  ; Remove the old executable if its name changed.
   ReadRegStr $OldMainBinaryName SHCTX "${UNINSTKEY}" "MainBinaryName"
   ${If} $OldMainBinaryName != ""
   ${AndIf} $OldMainBinaryName != "${MAINBINARYNAME}.exe"
     Delete "$INSTDIR\$OldMainBinaryName"
   ${EndIf}
 
-  ; Save current MAINBINARYNAME for future updates
+  ; Keep MAINBINARYNAME for the next update.
   WriteRegStr SHCTX "${UNINSTKEY}" "MainBinaryName" "${MAINBINARYNAME}.exe"
 
-  ; Registry information for add/remove programs
+  ; Registry entry for Add or Remove Programs
   WriteRegStr SHCTX "${UNINSTKEY}" "DisplayName" "${PRODUCTNAME}"
   WriteRegStr SHCTX "${UNINSTKEY}" "DisplayIcon" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\""
   WriteRegStr SHCTX "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
@@ -491,13 +484,12 @@ Section Install
     WriteRegStr SHCTX "${UNINSTKEY}" "HelpLink" "${HOMEPAGE}"
   !endif
 
-  ; Create start menu shortcut
+  ; Create the Start menu shortcut.
   !insertmacro MUI_STARTMENU_WRITE_BEGIN Application
     Call CreateOrUpdateStartMenuShortcut
   !insertmacro MUI_STARTMENU_WRITE_END
 
-  ; Create desktop shortcut for silent and passive installers
-  ; because finish page will be skipped
+  ; Silent and passive installs skip the finish page, so create the desktop shortcut here.
   ${If} $PassiveMode = 1
   ${OrIf} ${Silent}
     Call CreateOrUpdateDesktopShortcut
@@ -507,19 +499,18 @@ Section Install
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
 
-  ; Auto close this page for passive mode
+  ; Close this page automatically in passive mode.
   ${If} $PassiveMode = 1
     SetAutoClose true
   ${EndIf}
 SectionEnd
 
-; Arguments passed with the `/ARGS` flag,
-; forwarded to the app when it is started by the installer
+; Forward `/ARGS` to the app when the installer starts it.
 Var LaunchArgs
 
 Function .onInstSuccess
-  ; Check for `/R` flag only in silent and passive installers because
-  ; GUI installer has a toggle for the user to (re)start the app
+  ; Only silent and passive installs need `/R`. The interactive installer has a checkbox to
+  ; start the app.
   ${If} $PassiveMode = 1
   ${OrIf} ${Silent}
     ${GetParameters} $InstallerArgs
@@ -553,8 +544,8 @@ Function un.onInit
 FunctionEnd
 
 {{#if deep_link_protocols}}
-; Command a deep link protocol is registered to open,
-; used to check whether the protocol belongs to this app
+; Check which command opens this protocol before removing a deep link. Another app may own it
+; now.
 Var DeepLinkCommand
 {{/if}}
 
@@ -574,8 +565,7 @@ Section Uninstall
     ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --forget-accounts'
   ${EndIf}
 
-  ; Delete the app directory and its content from disk
-  ; Copy main executable
+  ; Remove the installed files, starting with the main executable.
   Delete "$INSTDIR\${MAINBINARYNAME}.exe"
 
   ; Delete resources
@@ -588,7 +578,7 @@ Section Uninstall
     Delete "$INSTDIR\\{{this}}"
   {{/each}}
 
-  ; Delete app associations
+  ; Remove file associations.
   {{#each file_associations as |association| ~}}
     {{#each association.ext as |ext| ~}}
       !insertmacro APP_UNASSOCIATE "{{ext}}" "{{or association.name ext}}"
@@ -612,11 +602,11 @@ Section Uninstall
   {{/each}}
   RMDir "$INSTDIR"
 
-  ; Remove shortcuts if not updating
+  ; Keep shortcuts during updates.
   ${If} $UpdateMode <> 1
     !insertmacro DeleteAppUserModelId
 
-    ; Remove start menu shortcut
+    ; Remove the Start menu shortcut.
     !insertmacro MUI_STARTMENU_GETFOLDER Application $AppStartMenuFolder
     !insertmacro IsShortcutTarget "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
     Pop $ShortcutTargetMatches
@@ -641,7 +631,7 @@ Section Uninstall
     ${EndIf}
   ${EndIf}
 
-  ; Remove registry information for add/remove programs
+  ; Remove the entry from Add or Remove Programs.
   !if "${INSTALLMODE}" == "both"
     DeleteRegKey SHCTX "${UNINSTKEY}"
   !else if "${INSTALLMODE}" == "perMachine"
@@ -650,23 +640,20 @@ Section Uninstall
     DeleteRegKey HKCU "${UNINSTKEY}"
   !endif
 
-  ; Removes the Autostart entry for ${PRODUCTNAME} from the HKCU Run key if it exists.
-  ; This ensures the program does not launch automatically after uninstallation if it exists.
-  ; If it doesn't exist, it does nothing.
-  ; We do this when not updating (to preserve the registry value on updates)
+  ; Remove ${PRODUCTNAME} from the HKCU Run key if present. Keep the user's autostart setting
+  ; on updates.
   ${If} $UpdateMode <> 1
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
   ${EndIf}
 
-  ; Delete app data if the checkbox is selected
-  ; and if not updating
+  ; Delete app data only if the user checked the box and this isn't an update.
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1
-    ; Clear the install location $INSTDIR from registry
+    ; Clear $INSTDIR from the registry.
     DeleteRegKey SHCTX "${MANUPRODUCTKEY}"
     DeleteRegKey /ifempty SHCTX "${MANUKEY}"
 
-    ; Clear the install language from registry
+    ; Clear the saved installer language.
     DeleteRegValue HKCU "${MANUPRODUCTKEY}" "Installer Language"
     DeleteRegKey /ifempty HKCU "${MANUPRODUCTKEY}"
     DeleteRegKey /ifempty HKCU "${MANUKEY}"
@@ -681,7 +668,7 @@ Section Uninstall
     !insertmacro NSIS_HOOK_POSTUNINSTALL
   !endif
 
-  ; Auto close if passive mode or updating
+  ; Close automatically in passive mode and on updates.
   ${If} $PassiveMode = 1
   ${OrIf} $UpdateMode = 1
     SetAutoClose true
@@ -690,8 +677,8 @@ SectionEnd
 
 !if "${INSTALLMODE}" == "both"
 Function SetMultiUserInstallLocation
-  ; MultiUser defaults to the installer's Program Files folder. Use the app's
-  ; architecture when a native x64 installer contains a 32-bit application.
+  ; MultiUser picks Program Files based on the installer. A native x64 installer can ship a
+  ; 32-bit app, so use the app's architecture.
   !if "${ARCH}" == "x86"
     ${If} $MultiUser.InstallMode == "AllUsers"
       StrCpy $INSTDIR "$PROGRAMFILES32\${INSTALLDIRNAME}"
@@ -703,7 +690,7 @@ FunctionEnd
 !endif
 
 Function RestorePreviousInstallLocation
-  ; Install dir passed with `/D=` takes precedence
+  ; The folder passed with `/D=` takes priority.
   ${If} $CmdLineInstallDir != ""
     StrCpy $INSTDIR $CmdLineInstallDir
     Return
@@ -715,8 +702,8 @@ Function RestorePreviousInstallLocation
 FunctionEnd
 
 Function GetPreviousInstallLocation
-  ; The registered uninstaller path does not depend on the publisher, which may
-  ; have changed since the previous installation. Strip its surrounding quotes.
+  ; The publisher name can change between versions. Use the registered uninstaller path and
+  ; strip the surrounding quotes.
   ReadRegStr $PreviousInstallDir SHCTX "${UNINSTKEY}" "UninstallString"
   StrCpy $PreviousInstallDir $PreviousInstallDir -1 1
   ${GetParent} $PreviousInstallDir $PreviousInstallDir

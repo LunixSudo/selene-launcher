@@ -160,8 +160,8 @@ fn lock_world(path: &Path) -> Result<File> {
         use nix::fcntl::{FcntlArg, fcntl};
         use nix::libc;
 
-        // Java's record locks are independent of flock on Linux. An OFD lock
-        // stays with this file even if another reader closes the same path.
+        // On Linux, flock doesn't conflict with Java's record locks. An OFD lock does, and stays
+        // held if another reader closes the same path.
         let lock = libc::flock {
             l_type: libc::F_RDLCK.try_into().map_err(|_| Error::SaveChanged)?,
             l_whence: libc::SEEK_SET.try_into().map_err(|_| Error::SaveChanged)?,
@@ -256,7 +256,7 @@ impl<'a> Plan<'a> {
                 self.unmigrated |= depth != 0 || !disposable(&lower);
                 continue;
             }
-            // Directory enumeration can return a stale modification time on Windows.
+            // Windows can report an outdated modification time when listing a directory.
             let meta = if self.preview.is_some() {
                 entry.metadata()
             } else {
@@ -555,7 +555,7 @@ fn extra_config(name: &str) -> bool {
     )
 }
 
-// A custom gameDir may be a general-purpose folder. Only recognize game data here.
+// A custom gameDir may contain unrelated files. Only recognize game data here.
 fn game_file(name: &str) -> bool {
     matches!(
         name,

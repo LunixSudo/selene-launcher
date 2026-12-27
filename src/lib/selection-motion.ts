@@ -1,6 +1,8 @@
 import { motionEnabled } from "#lib/state/settings.svelte.ts";
 
-/** Measure only on a selection change. The marker rides with its label when fonts or widths change. */
+/**
+ * Measure only when the selection changes. The marker follows its label as fonts and widths change.
+ */
 export function selectionMotion() {
   let previous: HTMLElement | undefined;
   let flight: Animation | undefined;
@@ -16,7 +18,7 @@ export function selectionMotion() {
         return;
       }
 
-      // On a second click mid-flight, pick up at the visible position of the moving marker.
+      // If the player clicks again mid-animation, start from the marker's current position.
       const from = origin.getBoundingClientRect();
       flight?.cancel();
       const to = marker.getBoundingClientRect();

@@ -3,8 +3,7 @@ import { settings } from "./state/settings.svelte.ts";
 const FADE_PX = 28;
 
 /**
- * Fades the edges of a scrolling area where content is hidden past them, instead of cutting
- * it off. Pair with the `scroll-fade` mask in global.css.
+ * Fades an edge only when more content sits past it. Use with the `scroll-fade` mask in global.css.
  */
 export function scrollFade(node: HTMLElement, position?: { top: number }) {
   const fade = settings.scrollFade;
@@ -16,7 +15,8 @@ export function scrollFade(node: HTMLElement, position?: { top: number }) {
   let top = 0;
   let bottom = 0;
   const update = () => {
-    // A long list may not fit the saved offset until its files have loaded.
+    // The list may need to finish loading its files before we can scroll back to the saved
+    // position.
     if (pending && node.clientHeight) {
       node.scrollTop = pending;
       placed = node.scrollTop;
@@ -26,7 +26,7 @@ export function scrollFade(node: HTMLElement, position?: { top: number }) {
       }
     }
     if (!fade) return;
-    // Grows with the hidden part instead of switching on, which would make the edge jump.
+    // Grow the fade with the hidden area so the edge doesn't jump.
     const offset = node.scrollTop;
     const above = Math.min(Math.max(offset, 0), FADE_PX);
     const below = Math.min(Math.max(node.scrollHeight - node.clientHeight - offset, 0), FADE_PX);
@@ -79,7 +79,7 @@ export function scrollFade(node: HTMLElement, position?: { top: number }) {
 }
 
 function watchContent(node: HTMLElement, update: () => void, schedule: () => void) {
-  // ResizeObserver runs after layout, while the mask can still catch this paint.
+  // ResizeObserver runs after layout, early enough to update the mask for this frame.
   const resize = new ResizeObserver(update);
   resize.observe(node);
   for (const child of node.children) {

@@ -1,9 +1,8 @@
-//! Windows turns Mica and acrylic into a flat colour while the window is inactive, for example
-//! while a file dialog is open over it. The window keeps telling Windows it is active, so the
-//! effect stays. Code that needs to know which window owns keyboard input checks
-//! the foreground window directly.
+//! Windows replaces Mica and acrylic with a solid color when the window loses focus, even for a
+//! file dialog. Keep the window visually active and check the foreground window directly for
+//! keyboard focus.
 //!
-//! Subclassing a window is a plain Win32 call, hence the `unsafe`.
+//! Subclassing the window calls Win32 directly, which requires `unsafe`.
 #![allow(unsafe_code)]
 
 use tauri::Window;

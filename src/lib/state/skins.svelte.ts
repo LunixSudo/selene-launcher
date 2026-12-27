@@ -213,7 +213,7 @@ export class Skins {
   }
 }
 
-/** Slim skins leave the outer pixels of the arms empty. */
+/** Slim skins leave the outer arm pixels transparent. */
 async function guessVariant(image: string): Promise<SkinVariant> {
   try {
     const canvas = document.createElement("canvas");

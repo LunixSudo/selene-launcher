@@ -7,7 +7,7 @@ use tauri_plugin_opener::OpenerExt;
 use crate::error::{CommandError, CommandResult};
 use crate::state::{Launcher, write_files};
 
-/// Keep launches and other writes out until the filesystem operation finishes.
+/// Block launches and other writes until the file operation finishes.
 async fn change_save<T: Send + 'static>(
     launcher: &Launcher,
     id: &str,
@@ -62,7 +62,7 @@ pub async fn open_world_folder(
     open_path(&app, &dir)
 }
 
-/// Zips the world next to the instance's other backups and shows the archive in Explorer.
+/// Saves a ZIP alongside the instance's other world backups and shows it in Explorer.
 #[tauri::command]
 pub async fn back_up_world(
     app: AppHandle,
@@ -115,7 +115,7 @@ pub async fn restore_world(
     .await
 }
 
-/// Moves the world to the recycle bin, so a misclick can still be undone.
+/// Moves the world to the recycle bin so the player can undo a misclick.
 #[tauri::command]
 pub async fn delete_world(
     launcher: State<'_, Launcher>,

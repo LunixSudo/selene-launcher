@@ -20,7 +20,7 @@
     instance: Instance;
     list: InstalledContent | null;
     disabled: boolean;
-    /** Bumped by the refresh button: checks again and shows the notice even if dismissed. */
+    /** Refresh increments this counter to check again and reopen a dismissed notice. */
     recheck: number;
     checking?: boolean;
     onupdated: () => void;

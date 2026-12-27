@@ -61,7 +61,7 @@ pub(crate) async fn supported_games(
             .map_err(index_error)
     };
     let mut supported = prefer_meta(Box::pin(listed), mapped_games(), PROBE_DELAY * 2).await?;
-    // The game index can lag Mojang. Releases without mappings only need the loader.
+    // The game index can lag behind Mojang. Releases without mappings only need the loader.
     supported.extend(maven::unmapped_releases(manifest).cloned());
     Ok(supported)
 }

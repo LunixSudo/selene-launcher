@@ -68,7 +68,7 @@ export class ServerListState {
     const servers = this.servers;
     const target = this.target;
     if (!this.canChange || !this.open || !servers) return;
-    // The game allows duplicate names and addresses. Only change the selected row.
+    // Minecraft allows duplicate names and addresses. Edit only the selected row.
     const index = target ? servers.indexOf(target) : servers.length;
     if (index < 0) return;
     const next = [...servers];

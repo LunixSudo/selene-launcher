@@ -9,13 +9,12 @@ use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 use crate::{Error, Result};
 
-/// How long to keep retrying a rename that an antivirus or the search indexer blocks while it
-/// looks at a freshly written file.
+/// How long to retry a rename while antivirus or the search indexer inspects a new file.
 const RENAME_ATTEMPTS: u32 = 10;
 const RENAME_RETRY_DELAY: Duration = Duration::from_millis(100);
 
-/// Move the guard into the blocking job so cancellation can't release a directory
-/// while the job is still changing its files.
+/// Give the blocking job the guard so cancellation can't release the directory while the job is
+/// writing to it.
 pub(crate) async fn lock_directory(dir: &Path) -> OwnedMutexGuard<()> {
     path_mutex(dir).lock_owned().await
 }
@@ -40,8 +39,8 @@ pub(crate) fn path_mutex(path: &Path) -> Arc<AsyncMutex<()>> {
     })
 }
 
-/// Whether `path` stays inside the folder it is joined to: no root, drive, `.` or `..`. Paths
-/// in version files, runtimes and packs can come from a mirror or a stranger.
+/// Checks whether `path` stays under its base directory. Reject roots, drive prefixes, `.` and
+/// `..`. Version files, runtimes and packs can supply paths from untrusted sources.
 pub fn is_plain_relative(path: impl AsRef<Path>) -> bool {
     let path = path.as_ref();
     !path.as_os_str().is_empty()
@@ -50,9 +49,9 @@ pub fn is_plain_relative(path: impl AsRef<Path>) -> bool {
             .all(|part| matches!(part, Component::Normal(_)))
 }
 
-/// Whether `name` is one file or folder name that stays inside the folder it is joined to.
-/// Names come from the window, so besides separators, drives and `..` this also refuses
-/// trailing dots and spaces: Windows drops them, which turns `...` into the folder itself.
+/// Checks that `name` from the window is a single file or folder name. Reject separators, drive
+/// prefixes, `..` and trailing dots or spaces. Windows trims them, so `...` would refer to the
+/// folder itself.
 pub fn is_plain_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(['/', '\\', ':', '\0']) && !name.ends_with(['.', ' '])
 }
@@ -97,7 +96,7 @@ pub fn read_limited(reader: impl io::Read, limit: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Directory junctions on Windows can point outside an instance just like symbolic links.
+/// Windows junctions can point outside an instance just like symbolic links.
 pub(crate) fn is_link(metadata: &std::fs::Metadata) -> bool {
     #[cfg(windows)]
     {
@@ -111,7 +110,7 @@ pub(crate) fn is_link(metadata: &std::fs::Metadata) -> bool {
     }
 }
 
-/// Checks existing components below the trusted game directory before a pack uses them.
+/// Checks each existing path component under the trusted game directory before the pack uses it.
 pub(crate) fn check_unlinked(root: &Path, relative: &Path) -> Result<()> {
     let mut current = root.to_owned();
     for component in relative.components() {
@@ -140,8 +139,8 @@ pub(crate) fn check_unlinked(root: &Path, relative: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Reserve a unique file on the same volume as the destination. A short name also works
-/// when the destination already uses the maximum length of a file name.
+/// Reserve a unique file on the destination volume. Keep its name short so even a maximum-length
+/// destination name works.
 pub(crate) fn stage_file(path: &Path, suffix: &str) -> io::Result<NamedTempFile> {
     let parent = path
         .parent()
@@ -184,8 +183,8 @@ pub(crate) async fn replace_staged(mut temporary: TempPath, path: &Path) -> Resu
     Ok(())
 }
 
-/// Stage the entire file before replacing the original. If the task is cancelled while
-/// writing, the blocking worker only drops its own temporary file.
+/// Finish writing the temporary file before replacing the original. If canceled, the worker only
+/// discards its own temporary file.
 pub async fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let destination = path.to_owned();
     let bytes = bytes.to_vec();
@@ -196,7 +195,7 @@ pub async fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     replace_staged(temporary, path).await
 }
 
-/// The blocking version, for code outside an async runtime.
+/// Blocking version for callers outside an async runtime.
 pub fn write_atomic_blocking(path: &Path, bytes: &[u8]) -> Result<()> {
     let temporary = stage_bytes(path, bytes).map_err(|err| Error::io(path, err))?;
     replace_staged_blocking(temporary, path)
@@ -212,8 +211,8 @@ pub(crate) fn rename_blocking(from: &Path, to: &Path) -> Result<()> {
     retry_locked_blocking(|| std::fs::rename(from, to)).map_err(|err| Error::io(to, err))
 }
 
-/// Retry an idempotent file operation after a short Windows lock. Only call
-/// from blocking workers. Other errors and persistent locks reach the caller.
+/// Retries an idempotent file operation after a brief Windows lock. Call only from blocking
+/// workers. Persistent locks and other errors go back to the caller.
 pub fn retry_locked_blocking<T>(mut operation: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let mut attempt = 1;
     loop {
@@ -227,7 +226,7 @@ pub fn retry_locked_blocking<T>(mut operation: impl FnMut() -> io::Result<T>) ->
     }
 }
 
-/// Moves `from` over `to`, waiting out short locks that Windows programs put on new files.
+/// Moves `from` over `to`, retrying brief Windows locks on new files.
 pub async fn rename(from: &Path, to: &Path) -> Result<()> {
     let mut attempt = 1;
     loop {
@@ -241,8 +240,8 @@ pub async fn rename(from: &Path, to: &Path) -> Result<()> {
     }
 }
 
-/// Access denied and sharing violations, which on Windows usually mean someone else has the
-/// file open for a moment.
+/// Access denied and sharing violations often mean another Windows process briefly has the file
+/// open.
 fn is_transient(err: &io::Error) -> bool {
     const ERROR_SHARING_VIOLATION: i32 = 32;
     cfg!(windows)

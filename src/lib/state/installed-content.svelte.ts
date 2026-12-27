@@ -13,7 +13,7 @@ import type { ProjectView } from "./project-details.svelte.ts";
 
 export const PREVIEW_ROWS = 24;
 
-/** Only labels for the first screen survive switching folders within an instance. */
+/** Keep only the first screen's labels when switching folders in the same instance. */
 export class ContentPreviews {
   private rows = $state.raw(new SvelteMap<ContentKind, InstalledFile[] | null>());
 
@@ -39,7 +39,7 @@ export class ContentPreviews {
   background(kind: ContentKind) {
     const rows = this.rows;
     return (files: InstalledFile[]) => {
-      // An active scan, even a failed one, supersedes the opening summary.
+      // Once a scan starts, ignore the initial summary even if the scan fails.
       if (rows !== this.rows || rows.has(kind) || kind === "dataPack") return;
       this.remember(kind, files);
       for (const { iconUrl } of files.slice(0, 8)) {
@@ -108,7 +108,7 @@ export class InstalledContent {
     this.previews?.remember(this.kind, files);
   }
 
-  // Only share an opening scan. A later check must see changes made outside the launcher.
+  // Share only the initial scan. Later checks need to pick up changes outside the launcher.
   async initialHashes() {
     let scan: Promise<InstalledFile[] | null> | null = this.reading;
     if (!scan && this.revision === 0) {
@@ -210,7 +210,7 @@ export class InstalledContent {
   }
 
   private scheduleLabels(revision: number, files: InstalledFile[]) {
-    // Let Svelte commit the checked rows and the browser paint them first.
+    // Let Svelte update the checked rows and the browser paint them before loading labels.
     this.frame = requestAnimationFrame(() => {
       this.frame = requestAnimationFrame(() => {
         this.frame = 0;
@@ -279,8 +279,8 @@ export class InstalledContent {
     }
   }
 
-  // Watch events during a write belong to the same refresh. A list that has
-  // since been closed must not replace the labels of its next visit.
+  // Include file events from the write in the same refresh. Discard results from
+  // a closed list so they can't overwrite labels when the list reopens.
   private async change<T>(edit: Edit, write: () => Promise<T>) {
     if (!this.canEdit) return;
     const revision = this.revision;

@@ -77,8 +77,8 @@ export class CodeEditorController {
   constructor(private readonly props: () => CodeEditorProps) {
     this.language = untrack(() => {
       const { path, value, tab } = props();
-      // Long minified files start without a parser. Search, undo and an
-      // explicit language choice remain available in the virtualized view.
+      // Open long minified files without a parser. Search, undo and manual
+      // language selection still work in the virtualized editor.
       return tab?.language ?? (value.length > 128 * 1024 ? "Text" : editorLanguage(path));
     });
     $effect(() => {

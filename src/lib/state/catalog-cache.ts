@@ -55,7 +55,7 @@ class Recent<T extends { request: Promise<unknown> }> {
   }
 }
 
-// Only public listing data is shared between routes. File and install state belongs to the view.
+// Share only public catalog results across pages. Keep file and install state in the current view.
 const listings = new Recent<Preview>();
 const categoryLists = new Recent<{ request: Promise<CategoryTag[]> }>();
 

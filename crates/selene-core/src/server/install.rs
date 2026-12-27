@@ -57,7 +57,7 @@ pub async fn versions(
     let needs_server_jar = matches!(engine, Engine::Vanilla | Engine::Fabric | Engine::Quilt);
     Ok(manifest
         .of_kind(VersionKind::Release)
-        // Earlier Mojang releases only list the client download.
+        // Older Mojang manifests only include the client download.
         .filter(|entry| !needs_server_jar || loader::compare_versions(&entry.id, "1.2.5").is_ge())
         .filter(|entry| supported.as_ref().is_none_or(|set| set.contains(&entry.id)))
         .map(|entry| entry.id.clone())
@@ -81,7 +81,7 @@ async fn run_installer(
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
     let mut output = cmd.output().await.map_err(|e| Error::io(java, e))?;
-    // Both Forge installers verify the libraries already on disk before retrying.
+    // Both Forge installers verify existing libraries when they retry.
     if args == ["--installServer"]
         && !output.status.success()
         && [&output.stdout, &output.stderr].iter().any(|log| {

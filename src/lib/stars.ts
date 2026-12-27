@@ -1,11 +1,11 @@
 import { watchBackdrop } from "./backdrops.ts";
 
 const STAR_COUNT = 170;
-/** Shooting stars come every few seconds, sometimes two or three together. */
+/** A shooting star passes every few seconds, sometimes in groups of two or three. */
 const SHOOTING_PAUSE_MS: [number, number] = [2500, 9000];
 const SHOOTING_SPEED: [number, number] = [220, 1300];
 const SHOOTING_GROUP_CHANCE = 0.25;
-/** Down and to the left, about 30 degrees below the horizon. */
+/** Down and left, about 30 degrees below the horizon. */
 const SHOOTING_ANGLE = Math.PI * 0.83;
 
 interface ShootingStar {
@@ -28,7 +28,9 @@ interface Star {
   speed: number;
 }
 
-/** Twinkling stars with now and then a shooting one. Returns a function that stops it. */
+/**
+ * Draws twinkling stars and the occasional shooting star. Returns a function to stop the animation.
+ */
 export function drawStars(canvas: HTMLCanvasElement): () => void {
   const context = canvas.getContext("2d");
   if (!context) {
@@ -74,7 +76,7 @@ export function drawStars(canvas: HTMLCanvasElement): () => void {
       }
       nextShooting = now + between(SHOOTING_PAUSE_MS);
     }
-    // A long pause, like a hidden window, should not make them jump ahead.
+    // Don't let stars jump ahead after a long pause while the window was hidden.
     const seconds = Math.min(now - lastFrame, 100) / 1000;
     lastFrame = now;
     context.lineWidth = 1.6;
@@ -100,7 +102,7 @@ export function drawStars(canvas: HTMLCanvasElement): () => void {
   return watchBackdrop(canvas, resize, draw);
 }
 
-/** Starts just past the top or right edge, so it flies in instead of appearing. */
+/** Start just beyond the top or right edge so the star flies into view. */
 function launchShootingStar(width: number, height: number): ShootingStar {
   const speed = between(SHOOTING_SPEED);
   const length = 60 + speed * 0.12;

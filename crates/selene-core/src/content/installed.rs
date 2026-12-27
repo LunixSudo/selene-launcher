@@ -12,15 +12,15 @@ use crate::mods::{self, ContentKind, ModFile, RemoteFile};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-/// Offline browsing can use file names. An update needs a successful version lookup.
+/// File names are enough to browse offline. An update needs a successful version lookup.
 pub(super) struct Inspection {
     pub files: Vec<InstalledFile>,
     pub versions: Result<HashMap<String, Version>>,
     instance: Instance,
 }
 
-/// Keep compatibility checks separate from the visible list. A resource pack can
-/// require a mod, but that mod must never be treated as an updatable resource pack.
+/// A resource pack can depend on a mod. Check both for compatibility, but keep the mod out of the
+/// list of resource pack updates.
 #[derive(Default)]
 struct Dependencies {
     enabled: HashSet<String>,
@@ -59,7 +59,7 @@ impl Content<'_> {
         mods::list(&game, ContentKind::Mod).await
     }
 
-    /// Only query the open catalog. Older clients omit the source to request both.
+    /// Query the selected catalog. Older clients omit the source to request both.
     pub async fn installed_projects(
         &self,
         instance_id: &str,
@@ -99,7 +99,8 @@ impl Content<'_> {
         Ok(installed)
     }
 
-    /// Installed files with names, icons and problems for the ones either site recognises.
+    /// Lists installed files, including names, icons and issues for files either catalog
+    /// recognizes.
     pub async fn installed_content(
         &self,
         instance_id: &str,
@@ -118,8 +119,8 @@ impl Content<'_> {
         self.read_installed(instance_id, kind, world, None).await
     }
 
-    /// Show local names before looking up compatibility. The caller requests fresh labels
-    /// after displaying the checked list, so an image server cannot block the controls.
+    /// Show local names first. The caller refreshes labels after displaying the checked list so a
+    /// slow image server can't block the controls.
     pub async fn preview_installed_content(
         &self,
         instance_id: &str,
@@ -148,14 +149,14 @@ impl Content<'_> {
         {
             send(self.cache.labels.preview(&self.dirs.root, &files).await);
         }
-        // A failed lookup must not prevent offline browsing.
+        // Keep the list usable offline if the lookup fails.
         let lookup = self.identify_files(&files).await;
         let empty = HashMap::new();
         let versions = lookup.as_ref().unwrap_or(&empty);
 
         let mut dependencies = Dependencies::default();
         dependencies.include(&files, versions);
-        // Only inspect other folders for lists with unresolved requirements or conflicts.
+        // Check other folders only if the list still has unresolved dependencies or conflicts.
         let unresolved = versions.values().flat_map(|v| &v.dependencies).any(|dep| {
             matches!(
                 dep.dependency_type,
@@ -192,7 +193,7 @@ impl Content<'_> {
         if preview.is_some() {
             project_ids.retain(|id| !dependencies.enabled.contains(id));
         }
-        // Files Modrinth does not know may still be on CurseForge.
+        // Try CurseForge for files Modrinth didn't recognize.
         let unknown: Vec<ModFile> = files
             .iter()
             .filter(|file| self.curseforge.is_some() && !versions.contains_key(&file.sha1))
@@ -252,7 +253,7 @@ impl Content<'_> {
         if files.is_empty() {
             return HashMap::new();
         }
-        // Offline inspection can still show the local file names.
+        // We can still show local file names offline.
         let Ok(matches) = self
             .curseforge_matches(curseforge, game_dir, kind, files)
             .await
@@ -306,8 +307,8 @@ impl Content<'_> {
         mods::remove(&game_dir, kind, file, recycle).await
     }
 
-    /// An open list has already identified its files. Missing results mean that
-    /// recognition failed, not that every installed version is up to date.
+    /// The open list already tried to identify these files. Missing results mean that lookup
+    /// failed. We can't assume everything is up to date.
     pub async fn count_content_updates(
         &self,
         instance_id: &str,
@@ -326,7 +327,7 @@ impl Content<'_> {
             let files = mods::list(&game_dir, kind).await?;
             if let Some(send) = preview {
                 let mut rows = self.cache.labels.preview(&self.dirs.root, &files).await;
-                // Neighbouring tabs only need enough rows for the first screen.
+                // Nearby tabs only need enough rows to fill the first screen.
                 rows.truncate(24);
                 send(rows);
             }
@@ -429,7 +430,8 @@ fn describe_files(
     let satisfied = |project_id: &str| {
         let fabric_api = project_id == FABRIC_API || project_id == QUILTED_FABRIC_API;
         installed_ids.contains(project_id)
-            // Mods built for several loaders list Fabric API for their Fabric side only.
+            // A mod for several loaders may list Fabric API even though only its Fabric build needs
+            // it.
             || (fabric_api && matches!(loader, Some(Loader::Forge | Loader::NeoForge)))
             || (project_id == FABRIC_API
                 && loader == Some(Loader::Quilt)
@@ -505,7 +507,7 @@ fn describe_files(
         .collect()
 }
 
-/// What makes two files the same mod: the catalog project, or a mod id the loader reads.
+/// Matches files by catalog project or by the mod ID read by the loader.
 fn identity(file: &InstalledFile) -> impl Iterator<Item = String> + '_ {
     let project = file
         .project
@@ -515,7 +517,7 @@ fn identity(file: &InstalledFile) -> impl Iterator<Item = String> + '_ {
     project.chain(ids)
 }
 
-/// Enabled files grouped by what they share with each other.
+/// Groups enabled files that share a project or mod ID.
 fn enabled_twins(installed: &[InstalledFile]) -> Vec<Vec<usize>> {
     let mut owners: HashMap<String, Vec<usize>> = HashMap::new();
     for (index, file) in installed.iter().enumerate() {
@@ -538,8 +540,8 @@ fn enabled_twins(installed: &[InstalledFile]) -> Vec<Vec<usize>> {
     groups
 }
 
-/// The game refuses to start with two copies of one mod, so only the newest copy stays on:
-/// by release date when the catalog knows every copy, otherwise by when the file appeared.
+/// Minecraft won't start with duplicate mods. Keep the newest copy enabled. Use release dates if
+/// the catalog knows every copy, or file arrival times otherwise.
 async fn keep_newest_duplicates(
     game_dir: &Path,
     installed: &mut [InstalledFile],
@@ -590,8 +592,7 @@ async fn settle_duplicates(
     mark_duplicates(installed);
 }
 
-/// Flags enabled files that are the same project, or declare the same mod id, as another
-/// enabled file.
+/// Flags enabled files that share a project or mod ID with another enabled file.
 fn mark_duplicates(installed: &mut [InstalledFile]) {
     let mut twins: Vec<(usize, String)> = Vec::new();
     for group in enabled_twins(installed) {
@@ -608,7 +609,7 @@ fn mark_duplicates(installed: &mut [InstalledFile]) {
     }
 }
 
-/// Problems a Modrinth version declares with the rest of the instance.
+/// Conflicts and missing or disabled dependencies based on this Modrinth version.
 fn issues(
     version: &modrinth::Version,
     satisfied: &impl Fn(&str) -> bool,
@@ -644,8 +645,8 @@ fn issues(
         .collect()
 }
 
-/// Turning one copy of a mod on turns the other copies off, so the player can go back to
-/// an older version without the newest one taking over again.
+/// Enabling one copy disables the others. That way a player can switch back to an older version and
+/// keep it enabled.
 async fn enable_without_twins(game_dir: &Path, file_name: &str) -> Result<()> {
     let files = mods::list(game_dir, ContentKind::Mod).await?;
     let chosen = files

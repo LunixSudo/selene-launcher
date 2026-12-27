@@ -186,8 +186,8 @@ async fn modrinth_matches(
         return Ok((Vec::new(), true));
     }
     let ids: Vec<_> = known.values().map(|v| v.project_id.clone()).collect();
-    // Failure to fetch artwork or updates must not turn a verified match
-    // back into an install button, especially after an interrupted install.
+    // If artwork or update checks fail, keep verified matches marked as installed. Otherwise a
+    // retry after an interrupted install can add the same plugin twice.
     let (projects, updates) = tokio::join!(
         modrinth::projects(client, &ids),
         modrinth::updates_by_hash(client, &known, target)

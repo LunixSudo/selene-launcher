@@ -13,7 +13,7 @@ import { projectKey } from "./catalog-search.svelte.ts";
 
 export const IRIS: CatalogItem = { source: "modrinth", id: "YL57xq9U" };
 
-/** One instance. Changing the visible catalog must not abandon its pending downloads. */
+/** Downloads belong to the instance and keep running when the visible catalog changes. */
 export class CatalogActions {
   private installed = $state.raw<Record<string, AddonFileRef> | null>(null);
   private deleting = $state(false);
@@ -229,7 +229,7 @@ export class CatalogActions {
       this.onChange();
       return true;
     } finally {
-      // A failed install may already have supplied dependencies of a later item.
+      // A failed install may have added dependencies that a later item needs.
       if (this.active && !expired) await this.refresh(true);
       this.installing = false;
     }

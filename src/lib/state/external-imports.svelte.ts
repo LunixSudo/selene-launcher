@@ -102,7 +102,7 @@ export class ExternalImports {
     this.scanning = true;
     this.scanError = null;
     try {
-      // Keep the previous rows stable until both the new list and its early measurements are ready.
+      // Keep the old rows in place until the new list and its early measurements are ready.
       const early = new SvelteMap<string, InstanceInventory | null>();
       let visible: ReadonlySet<string> | undefined;
       const { instances, skipped } = await api.discoverInstances(({ id, inventory }) => {
@@ -154,7 +154,7 @@ export class ExternalImports {
       this.failures.delete(item.id);
       try {
         const instance = await api.importExternalInstance(item.id, (progress) => {
-          // A previous channel can still deliver a final update, even after a retry.
+          // The previous channel can send one last update after a retry.
           if (this.current === step) this.progress = progress;
         });
         this.#add(instance);

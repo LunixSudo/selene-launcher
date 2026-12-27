@@ -18,7 +18,7 @@ interface Selection {
   installedVersion: string | null;
 }
 
-// A successful empty response is distinct from a request that can be retried.
+// Cache successful responses even when empty. Failed requests can be retried.
 class Section<T> {
   value = $state.raw<T>();
   error = $state("");
@@ -40,7 +40,7 @@ class Section<T> {
   }
 }
 
-/** Each opening gets its own results, including when the same project is reopened. */
+/** Load fresh results each time the dialog opens, even for the same project. */
 export class ProjectDetails {
   readonly page: Section<ProjectPage>;
   readonly versions: Section<ProjectVersion[]>;

@@ -1,7 +1,9 @@
 import { preloadSkinViewer } from "./skin-texture.ts";
 import { activeAccount } from "./state/accounts.svelte.ts";
 
-/** Without a profile skin, the first preview starts when a saved skin is picked. */
+/**
+ * If the profile has no skin, wait for the player to pick a saved skin before starting the preview.
+ */
 export function preloadAccountViewer() {
   if (activeAccount()?.skin) preloadSkinViewer();
 }

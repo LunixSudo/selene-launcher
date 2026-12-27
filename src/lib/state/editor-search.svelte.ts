@@ -15,8 +15,8 @@ import { type EditorView, runScopeHandlers } from "@codemirror/view";
 import { mount, unmount } from "svelte";
 import EditorSearchPanel from "#lib/components/EditorSearchPanel.svelte";
 
-// Count enough hits to navigate common configuration files without storing
-// every occurrence of a single character in a long log.
+// Keep enough matches to navigate typical config files without storing
+// every match for a single character in a long log.
 const limit = 500;
 
 export function searchMatches(query: SearchQuery, doc: Text) {

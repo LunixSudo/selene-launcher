@@ -65,7 +65,7 @@ export class Grammar extends GameData {
     const index = target?.children;
     if (step.redirect === "") {
       if (index === undefined) return this.root;
-      // Before 1.13 execute accepts both detect and a nested command at this point.
+      // Before 1.13, execute accepts either detect or a nested command here.
       this.afterExecute ??= [...(this.tree.branches[index] ?? []), ...this.root];
       return this.afterExecute;
     }
@@ -75,7 +75,7 @@ export class Grammar extends GameData {
   mobTypes() {
     if (this.mobs) return this.mobs;
     if (this.legacy) return [];
-    // Not every mob has its own spawn egg, especially before 1.19.3.
+    // Some mobs have no spawn egg of their own, especially before 1.19.3.
     const names = new Set([
       "creaking_transient",
       "ender_dragon",

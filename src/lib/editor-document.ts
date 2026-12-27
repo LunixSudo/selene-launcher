@@ -30,8 +30,8 @@ export function editorDocument(original: string) {
   };
 }
 
-// The native conflict check must receive the original bytes, including any
-// UTF-8 signature. CodeMirror works exclusively with LF and no signature.
+// Pass the original bytes to the native conflict check, including the UTF-8 signature if present.
+// CodeMirror only gets LF line endings and no signature.
 export function editorContents(text: string, original: string | null): string {
   if (original === null) return text;
   const before = editorDocument(original);

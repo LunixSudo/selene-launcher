@@ -88,7 +88,7 @@ void main() {
   color = mix(color, moss, edge(p.y - ridge) * 0.79);
   color += vec3(0.65, 0.9, 0.96) * fog * (0.32 + glow(height - 0.137, 0.11));
 
-  // The moving canopy splits a single light source into shafts.
+  // Moving leaves split one light source into shafts.
   float shaft = (d.x - 0.214 + 0.009 * sin(t * 0.77)) / (1.065 - uv.y);
   float q = shaft * 4.1 + 0.125 * sin(t * 0.6 + shaft * 5.0);
   float gaps = noise(vec2(q + 17.0, t * 0.75));

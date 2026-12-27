@@ -1,5 +1,5 @@
-//! Download into the destination volume first. Only the short filesystem commit
-//! can move installed files, so cancelling a download leaves the instance intact.
+//! Download to the destination volume first. Only move installed files during the final commit so
+//! canceling a download leaves the instance intact.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -75,8 +75,8 @@ fn prepare_new(root: &Path, files: Vec<Download>) -> Result<(Changes, Vec<Downlo
             }
             continue;
         }
-        // The map checks for collisions. Do not let alphabetical file names
-        // decide the commit order of dependencies and requested projects.
+        // Use the map to detect collisions. Keep dependencies and requested projects in install
+        // order regardless of file names.
         if !required.contains_key(&file.path) {
             order.push(file.path.clone());
         }
@@ -229,7 +229,7 @@ pub(crate) async fn replace_and_disable<'a>(
     .await
 }
 
-/// Accept either spelling of the source name and preserve manually disabled files.
+/// Accept both spellings of the source name and keep manually disabled files disabled.
 pub async fn set_enabled(
     game_dir: &Path,
     kind: ContentKind,
@@ -276,8 +276,8 @@ pub(crate) async fn set_enabled_many<'a>(
     .await
 }
 
-/// Validate the selection under the same lock as replacements. The desktop
-/// caller supplies the system recycle bin operation.
+/// Check the selection under the replacement lock. The desktop caller handles moving files to the
+/// system recycle bin.
 pub async fn remove(
     game_dir: &Path,
     kind: ContentKind,

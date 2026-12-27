@@ -566,7 +566,7 @@
     visibility: visible;
   }
 
-  /* Keep the scroll bar and focus rings clear of the cards. */
+  /* Keep the scrollbar and focus rings clear of the cards. */
   .scroll {
     flex: 1;
     min-height: 0;

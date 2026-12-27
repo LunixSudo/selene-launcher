@@ -89,7 +89,7 @@ export class ServerDetails {
         if (refresh === "wait") await updated;
       }
     } catch {
-      // The optional plugin must never prevent an otherwise valid server start.
+      // Let the server start if only the optional plugin failed.
       this.paperIssue = "paperSetupFailed";
     }
   }
@@ -202,7 +202,7 @@ export class ServerDetails {
   set tab(tab: ServerTab) {
     this.activeTab = tab;
     this.output.show(tab === "console");
-    // The catalog owns its search and scroll position until we leave this server.
+    // Keep the catalog query and scroll position until the user leaves this server.
     if (tab === "catalog") this.catalog.opened = true;
   }
 
@@ -267,9 +267,9 @@ export class ServerDetails {
         .filter((m) => active.has(m.sha1))
         .map((m) => (m.update ? { ...m, update: null } : m));
       if (items.length) {
-        // A successful plan identifies its exact files. Check for remote updates
-        // once per burst, unless a new unknown file or another provider needs a
-        // full lookup before the next selection can safely be skipped.
+        // The install plan identifies the exact files. Check for remote updates once
+        // per burst. An unknown file or a different provider requires a full lookup
+        // before we can skip the next check.
         if (
           installedFrom &&
           this.installs.size > 1 &&
@@ -303,7 +303,7 @@ export class ServerDetails {
     try {
       const report = await local.inspect(id, items);
       if (this.disposed || request !== this.addonRequest) return;
-      // The exact JAR returned by an install stays manageable even if a catalog is offline.
+      // Keep the exact match so users can manage the installed JAR even when the catalog is offline.
       const current = new Set(report.matches.map((m) => `${m.source}:${m.sha1}`));
       const retained = this.matches.filter((m) => !current.has(`${m.source}:${m.sha1}`));
       this.matches = [...report.matches, ...retained];
@@ -431,7 +431,7 @@ export class ServerDetails {
           const current = pendingPaper(id, this.paperTarget);
           this.paperScheduled = undefined;
           if (current === queued && savePendingPaper(id)) {
-            // Starting the server only needs the confirmed file, not a rescan of every plugin.
+            // The confirmed file is enough to start the server. Skip rescanning every plugin.
             await this.preparePaper(id, queued, "background");
           } else this.paperIssue = "paperSaveFailed";
         }
@@ -514,7 +514,7 @@ export class ServerDetails {
       }
       if (this.disposed) return true;
       installedFrom = project.source;
-      // Keep the approved dependencies identifiable even if a provider is offline on refresh.
+      // Keep track of approved dependencies in case the provider is offline during refresh.
       this.matches = [
         ...this.matches,
         ...plan.mods.map((file) => ({

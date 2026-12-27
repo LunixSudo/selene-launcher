@@ -66,7 +66,7 @@ fn maven_copies(url: &str, copies: &mut Vec<String>) {
     }
 }
 
-/// A copy can supply bytes, never the checksum used to accept those bytes.
+/// A mirror can provide the file. The checksum used to verify it must come from another source.
 pub(crate) fn file_sources(url: &str, checked: bool) -> Vec<String> {
     if url.contains(['?', '#', '\\']) {
         return vec![url.to_owned()];

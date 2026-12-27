@@ -8,7 +8,7 @@ use super::{Artifact, is_page};
 use crate::download::limits::{CONNECTIONS, Connection};
 use crate::{Error, Result, http};
 
-// A few CDNs send headers and about 24 KiB before the first stall.
+// Some CDNs send headers and about 24 KiB before stalling.
 const PREFIX: usize = 32 * 1024;
 
 pub(super) struct Stream<'a> {

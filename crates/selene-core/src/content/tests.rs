@@ -139,7 +139,7 @@ async fn only_the_summary_can_reuse_a_scan_before_the_folder_changes() {
         .unwrap();
     assert!(files.is_empty());
     let hashes: Vec<_> = files.into_iter().map(|file| file.file.sha1).collect();
-    // The path becomes unreadable between rendering the list and clicking Update.
+    // The path becomes unreadable after the list appears and before the user clicks Update.
     let dir = kind.dir(&game);
     if dir.exists() {
         std::fs::remove_dir(&dir).unwrap();

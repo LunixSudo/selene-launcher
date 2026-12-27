@@ -1,6 +1,6 @@
 let texels: Uint8Array<ArrayBuffer> | undefined;
 
-// The same seed keeps the gallery, live scene and offline frame in sync.
+// Use the same seed for the gallery, the live scene and the offline frame.
 function noiseField() {
   const data = new Uint8Array(256 * 256 * 4);
   let seed = 0x5e1e;
@@ -17,7 +17,7 @@ export function bindNoise(gl: WebGLRenderingContext) {
   const texture = gl.createTexture();
   if (!texture) return false;
 
-  // A single linear sample replaces four hash calculations per octave.
+  // One linear sample saves four hash calculations per octave.
   gl.bindTexture(gl.TEXTURE_2D, texture);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);

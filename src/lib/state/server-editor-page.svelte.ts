@@ -22,7 +22,7 @@ export function editorPage(getId: () => string) {
       return;
     }
 
-    // Register before reading the snapshot so a concurrent server start keeps the editor read-only.
+    // Listen before reading the snapshot so a server starting mid-read keeps the editor read-only.
     const subscription = listen<{ id: string; phase: Phase }>(
       "server-phase-changed",
       ({ payload }) => {

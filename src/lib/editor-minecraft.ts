@@ -2,8 +2,8 @@ import { StreamLanguage } from "@codemirror/language";
 
 const hashComments = { commentTokens: { line: "#" } };
 
-// Java properties allow escaped separators in keys and continued value lines.
-// Testing the whole value keeps a version such as "1.21.1" in a single token.
+// Java properties allow escaped separators in keys and values that span lines. Check the full value
+// so "1.21.1" stays one token.
 export const properties = StreamLanguage.define({
   name: "properties",
   languageData: hashComments,

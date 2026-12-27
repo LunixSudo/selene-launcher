@@ -1,4 +1,4 @@
-//! Checked text reads and writes for the editor and game settings.
+//! Validates text file reads and writes for the editor and game settings.
 use std::fs::{self, File, Metadata};
 use std::io::{self, Write};
 use std::path::Path;
@@ -32,7 +32,8 @@ impl From<io::Error> for EditError {
     }
 }
 
-/// The Explorer command only opens ordinary local paths, never device names or streams.
+/// The Explorer command only accepts regular local paths. Reject device names and alternate data
+/// streams.
 pub fn check_local_path(path: &Path) -> Result<(), EditError> {
     use std::path::Component;
 
@@ -117,7 +118,7 @@ pub(crate) fn write_bytes(
         });
     };
 
-    // Another editor may have saved or removed the file while this window was open.
+    // Another editor may have saved or deleted this file while the window was open.
     if !path.try_exists()? {
         return Err(EditError::EditConflict);
     }
@@ -131,8 +132,8 @@ pub(crate) fn write_bytes(
         return Err(EditError::EditConflict);
     }
     fs::set_permissions(temp.path(), permissions)?;
-    // On Windows tempfile's MoveFileEx cannot replace an open destination.
-    // std::fs::rename keeps the lock in place until the replacement finishes.
+    // On Windows, tempfile uses MoveFileEx, which can't replace the open destination here. With
+    // std::fs::rename we can keep the lock until the replacement finishes.
     fs::rename(temp.path(), path)?;
     Ok(())
 }

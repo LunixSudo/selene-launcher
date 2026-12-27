@@ -1,5 +1,5 @@
-//! Player names: picking one for a new account and changing it later, through the same
-//! Minecraft Services calls the official launcher and minecraft.net use.
+//! Sets or changes a player name through the same Minecraft Services calls as the official launcher
+//! and minecraft.net.
 
 use jiff::{SignedDuration, Timestamp};
 use reqwest::{Client, StatusCode};
@@ -10,7 +10,7 @@ use crate::Result;
 use crate::auth::{AuthError, MINECRAFT_PROFILE_URL, Profile, parse_response, send_to_services};
 
 const ENTITLEMENTS_URL: &str = "https://api.minecraftservices.com/entitlements/mcstore";
-/// Mojang allows one change every 30 days.
+/// Mojang allows one name change every 30 days.
 const NAME_CHANGE_COOLDOWN: SignedDuration = SignedDuration::from_hours(30 * 24);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,12 +18,13 @@ const NAME_CHANGE_COOLDOWN: SignedDuration = SignedDuration::from_hours(30 * 24)
 pub enum NameStatus {
     Available,
     Taken,
-    /// Too short or long, with characters other than letters, digits and `_`, or blocked.
+    /// The name is blocked, has the wrong length or contains characters outside letters, digits and
+    /// `_`.
     NotAllowed,
 }
 
-/// Checks a name the way the game does before asking the server: 3 to 16 of `a-z`, `A-Z`,
-/// `0-9` and `_`.
+/// Checks the name locally before asking the server. It must contain 3 to 16 characters from `a-z`,
+/// `A-Z`, `0-9` and `_`.
 pub fn is_valid_name(name: &str) -> bool {
     (3..=16).contains(&name.len())
         && name
@@ -61,7 +62,7 @@ struct Entitlement {
     name: String,
 }
 
-/// Whether the account owns the game, which a new one does before it has a player.
+/// Whether the account owns the game. A new owner may still need a player profile.
 pub async fn owns_game(client: &Client, token: &str) -> Result<bool> {
     let response = send_to_services(|| Ok(client.get(ENTITLEMENTS_URL).bearer_auth(token))).await?;
     let entitlements: Entitlements = parse_response(response, "Minecraft Services").await?;
@@ -71,7 +72,7 @@ pub async fn owns_game(client: &Client, token: &str) -> Result<bool> {
         .any(|item| matches!(item.name.as_str(), "game_minecraft" | "product_minecraft")))
 }
 
-/// Creates the player of an account that owns the game but has never played.
+/// Creates a player profile for an owner who hasn't played yet.
 pub async fn create_profile(client: &Client, token: &str, name: &str) -> Result<Profile> {
     let body = json!({ "profileName": name });
     let response = send_to_services(|| {
@@ -102,7 +103,7 @@ async fn name_response(response: reqwest::Response) -> Result<Profile> {
 #[serde(rename_all = "camelCase")]
 pub struct NameChange {
     pub allowed: bool,
-    /// When the next change becomes possible, if it is not now.
+    /// When the player can change the name again, if they have to wait.
     pub next_change: Option<Timestamp>,
 }
 

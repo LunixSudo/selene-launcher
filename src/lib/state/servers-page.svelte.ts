@@ -38,7 +38,7 @@ export class ServersPage {
       this.removalOpen = false;
       this.removing = false;
     }
-    // Reopening the same server must not reuse responses from its previous view.
+    // Discard old responses even when the user reopens the same server.
     catalogs.release(this.details);
     this.details =
       id && engine && version && build !== undefined
@@ -122,7 +122,7 @@ export class ServersPage {
         }
       }
     }
-    // Removal succeeded. Clear the drafts even if the user has left the page.
+    // Removal succeeded. Clear the drafts even if the user left the page.
     try {
       await clearServerEditorState(target.id);
     } catch (err) {

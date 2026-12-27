@@ -211,7 +211,7 @@ struct Manifest {
     name: Option<String>,
 }
 
-// These belong to the local installation or contain machine-specific state.
+// These files belong to this installation or store settings specific to this machine.
 pub(super) fn managed(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.starts_with('.')
@@ -316,7 +316,7 @@ pub struct FileIndex {
 }
 
 pub fn file_index(dir: &Path) -> Result<FileIndex> {
-    // Visit shallow configuration folders before world data. Only names are needed for quick open.
+    // Check the top configuration folders before world data. Quick open only needs file names.
     let mut folders = std::collections::VecDeque::from([String::new()]);
     let mut remaining = 20_000;
     let mut paths = Vec::new();
@@ -523,7 +523,7 @@ fn retire_previous(slot: tempfile::TempDir, previous: &Path) -> Result<()> {
     Ok(())
 }
 
-/// An interrupted directory swap leaves the complete old project at a known path.
+/// If the swap stops halfway through, we know where to find the complete old project.
 pub fn recover(root: &Path) -> Result<()> {
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,

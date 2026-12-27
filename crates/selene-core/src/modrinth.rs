@@ -26,8 +26,7 @@ pub enum ProjectType {
     Modpack,
 }
 
-/// What a file has to run on: the game version, and the loader tags Modrinth puts on
-/// compatible files.
+/// Minecraft version and Modrinth loader tags a compatible file must match.
 #[derive(Debug, Clone, Copy)]
 pub struct Target<'a> {
     pub game_version: &'a str,
@@ -38,7 +37,7 @@ impl<'a> Target<'a> {
     pub fn new(kind: ContentKind, game_version: &'a str, loader: Option<Loader>) -> Self {
         let loaders: &'static [&'static str] = match (kind, loader) {
             (ContentKind::Mod, Some(Loader::Fabric)) => &["fabric"],
-            // Quilt also loads Fabric mods.
+            // Quilt can also load Fabric mods.
             (ContentKind::Mod, Some(Loader::Quilt)) => &["quilt", "fabric"],
             (ContentKind::Mod, Some(Loader::Forge)) => &["forge"],
             // NeoForge for 1.20.1 still loads Forge mods.
@@ -91,7 +90,7 @@ pub struct Category {
     pub header: String,
 }
 
-/// The project page: description in Markdown and the screenshot gallery.
+/// Markdown description and screenshots for the project page.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectDetails {
     pub id: String,
@@ -214,7 +213,7 @@ impl From<ContentKind> for ProjectType {
 }
 
 impl Version {
-    /// The file the author marked as the main download, or the first one.
+    /// Uses the author's primary download or the first file if none is marked.
     pub fn primary_file(&self) -> Option<&VersionFile> {
         self.files
             .iter()
@@ -259,7 +258,7 @@ async fn search_filtered(
     mut facets: Vec<Vec<String>>,
 ) -> Result<SearchResults> {
     facets.push(vec![format!("versions:{}", query.target.game_version)]);
-    // Resource packs are all tagged `minecraft`, so filtering by it would change nothing.
+    // All resource packs carry the `minecraft` tag, so this filter would match every pack.
     if query.kind != ContentKind::ResourcePack && !query.target.loaders.is_empty() {
         facets.push(
             query
@@ -288,7 +287,7 @@ async fn search_filtered(
     .await
 }
 
-/// Modpacks for any game version and loader, since a pack brings its own.
+/// Lists modpacks across all game versions and loaders. Each pack specifies its own.
 pub async fn search_modpacks(
     client: &Client,
     text: &str,
@@ -326,7 +325,7 @@ fn sort_index(sort: CatalogSort) -> &'static str {
     }
 }
 
-/// Versions of a project that run on the target, newest first.
+/// Lists project versions compatible with this target, newest first.
 pub async fn compatible_versions(
     client: &Client,
     project_id: &str,
@@ -350,8 +349,8 @@ pub async fn compatible_versions(
     Ok(versions)
 }
 
-/// The read-ahead plan and the writer share catalog metadata briefly, but
-/// always resolve against a fresh inventory and the right game and loader.
+/// Read-ahead and installation briefly share catalog metadata. Both check the latest local files
+/// and the instance's game version and loader.
 pub(crate) async fn install_versions(
     client: &Client,
     project: &str,
@@ -369,7 +368,7 @@ pub(crate) async fn install_versions(
         .get(key, || async {
             let mut versions = compatible_versions(client, project, target).await?;
             versions.retain(|v| target.accepts(v));
-            // Release notes are not used in an installation plan.
+            // Leave release notes out of the installation plan.
             for version in &mut versions {
                 version.changelog = None;
             }
@@ -378,7 +377,7 @@ pub(crate) async fn install_versions(
         .await
 }
 
-/// Every version of a project, newest first, for picking an older one.
+/// Lists all versions, newest first, so players can pick an older build.
 pub async fn all_versions(client: &Client, project_id: &str) -> Result<Vec<Version>> {
     let mut versions: Vec<Version> = http::catalog_json(
         client,
@@ -397,8 +396,7 @@ pub(crate) async fn project_info<T: DeserializeOwned>(client: &Client, id: &str)
     http::catalog_json(client, client.get(format!("{API_URL}/project/{id}"))).await
 }
 
-/// Category tags for one kind of project, without the ones that describe resolution or
-/// performance impact.
+/// Category tags for this content type, excluding resolution and performance tags.
 pub async fn categories(client: &Client, kind: ContentKind) -> Result<Vec<Category>> {
     // Data packs share their tags with mods.
     let project_type = match kind {
@@ -437,20 +435,20 @@ pub async fn projects(client: &Client, ids: &[String]) -> Result<Vec<Project>> {
                 .query(&[("ids", &query)]),
         )
     };
-    // The dependency prompt and installed list often need the same few names.
-    // Avoid keeping a second copy of an entire instance's project descriptions.
+    // The dependency prompt and installed list often need the same few names. Reuse those names
+    // without duplicating every project description in the instance.
     if ids.len() > 16 {
         return request().await;
     }
     LABELS.get(query.clone(), request).await
 }
 
-// A successful lookup may return no match. A failed request must leave the hash absent.
+// A successful lookup can return no match. Leave the hash out if the request itself failed.
 static KNOWN_VERSIONS: LazyLock<Mutex<HashMap<String, Option<Version>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Reuse the catalog record for an exact, verified primary file. Never infer the
-/// identity of other files in the release or cache an uncommitted preview.
+/// Reuse the catalog record only for the verified primary file. Never apply it to other files in
+/// the release or cache an uncommitted preview.
 pub(crate) fn remember_installed(versions: Vec<Version>) {
     if versions.is_empty() {
         return;
@@ -491,7 +489,7 @@ pub(crate) fn cached_versions(sha1s: &[String]) -> Option<HashMap<String, Versio
     missing.is_empty().then_some(versions)
 }
 
-/// Looks files up by SHA-1, so mods added by hand are recognised too.
+/// Looks up files by SHA-1 so the catalog also recognizes mods installed by hand.
 pub async fn versions_by_hash(
     client: &Client,
     sha1s: &[String],
@@ -508,8 +506,8 @@ pub async fn versions_by_hash(
     .await
 }
 
-// Several restored items can inspect the same cold instance at once. Only
-// share the exact sorted lookup. The file inventory itself stays live.
+// Several restored jobs can inspect the same instance before the cache fills. Share only identical
+// sorted lookups. Always read the current files.
 async fn identify_versions<F: Future<Output = Result<HashMap<String, Version>>>>(
     sha1s: &[String],
     fetch: impl FnOnce(Arc<[String]>) -> F,
@@ -530,7 +528,7 @@ async fn identify_versions<F: Future<Output = Result<HashMap<String, Version>>>>
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             for hash in &*hashes {
-                // A concurrent install can already have verified this file.
+                // Another install may have verified this file already.
                 known
                     .entry(hash.clone())
                     .or_insert_with(|| found.remove(hash));
@@ -542,9 +540,9 @@ async fn identify_versions<F: Future<Output = Result<HashMap<String, Version>>>>
     Ok(versions)
 }
 
-/// The newest compatible version for each file, keyed by the file's SHA-1. `current` holds
-/// the installed versions; each file only moves to its own release channel or a more stable
-/// one, so a release is never swapped for an alpha.
+/// Finds the newest compatible version by file SHA-1. `current` holds the installed versions. Stay
+/// on the same release channel or move to a more stable one. A release must never switch to an
+/// alpha.
 pub async fn updates_by_hash<S: BuildHasher>(
     client: &Client,
     current: &HashMap<String, Version, S>,
@@ -577,7 +575,7 @@ pub async fn updates_by_hash<S: BuildHasher>(
     Ok(updates)
 }
 
-/// The API lists newest first, but its mirror keeps no order.
+/// The API lists newest first. The mirror doesn't guarantee an order.
 fn newest_first(versions: &mut [Version]) {
     versions.sort_by_key(|version| std::cmp::Reverse(version.date_published));
 }
@@ -598,12 +596,10 @@ pub struct InstallPlan {
     pub already_present: bool,
 }
 
-/// The projects to download, each with its kind and the version picked for the instance:
-/// the requested ones first, then their required dependencies. A dependency can be of
-/// another kind than what it is for, like a mod a resource pack needs; `target_for` says
-/// what each kind has to run on, or `None` when the instance cannot take that kind.
-/// Dependencies pinned to a version get it when it fits the instance; one with no fitting
-/// version is skipped rather than failing the install.
+/// Lists requested projects first, then their required dependencies. Each entry has a content type
+/// and a version for the instance. A resource pack can depend on a mod, so `target_for` picks a
+/// target for each type and returns `None` for unsupported types. Use the pinned dependency version
+/// if it fits. Skip a dependency if no version fits and keep installing the rest.
 pub async fn resolve_install<'a>(
     client: &Client,
     project_ids: &[String],
@@ -614,8 +610,8 @@ pub async fn resolve_install<'a>(
 ) -> Result<InstallPlan> {
     let mut seen = HashSet::new();
     let mut related = (kind != ContentKind::Mod).then_some(installed_mods);
-    // The "install missing" button in the pack list can name a mod directly.
-    // Check that instance's mods before looking up an already satisfied request.
+    // “Install missing” on the pack tab can request a mod directly. Check the instance's mods
+    // before looking it up.
     let mut installed = HashSet::new();
     if related.is_some()
         && present.values().flat_map(|v| &v.dependencies).any(|d| {
@@ -633,14 +629,14 @@ pub async fn resolve_install<'a>(
         project_ids.iter().map(|id| (id.clone(), None)).collect();
     let mut plan = InstallPlan::default();
 
-    // Each depth of the dependency tree is looked up at once.
+    // Look up one level of the dependency tree per batch.
     while !level.is_empty() {
         level.retain(|(project, _)| !installed.contains(project) && seen.insert(project.clone()));
         if level.is_empty() {
             break;
         }
-        // Only a dependency prompt needs catalog names. Fetch them alongside
-        // the next level. If a label is slow, use the exact release name.
+        // Only the confirmation dialog needs catalog names. Fetch them alongside the next level and
+        // use the exact release name if a label takes too long.
         let mut ids = Vec::new();
         if !plan.versions.is_empty() {
             if plan.titles.is_empty() {
@@ -661,8 +657,8 @@ pub async fn resolve_install<'a>(
                 .extend(projects.into_iter().map(|p| (p.id, p.title)));
         }
         let found = found?;
-        // A standalone pack should not have to hash hundreds of unrelated JARs.
-        // A missing-dependency action may itself name a mod from the pack tab.
+        // Skip hashing unrelated JARs when installing a standalone pack. A missing dependency
+        // requested from the pack tab can still be a mod.
         if related.is_some()
             && found.iter().flatten().any(|(target, version)| {
                 *target == ContentKind::Mod
@@ -711,7 +707,7 @@ async fn resolve_one<'a>(
             .get(version_id.clone(), || version(client, &version_id))
             .await?;
         let pinned_kind = kind_of(&version, kind);
-        // A pin made for another game version or loader would not run here.
+        // A pin for another game version or loader won't run here.
         if version.project_id == project
             && version.id == version_id
             && target_for(pinned_kind).is_some_and(|target| target.accepts(&version))
@@ -722,7 +718,7 @@ async fn resolve_one<'a>(
     newest_for_kind(client, &project, kind, target_for).await
 }
 
-/// Prefer the requested kind, then allow an eligible cross-kind dependency.
+/// Try the requested content type first, then accept a compatible dependency of another type.
 async fn newest_for_kind<'a>(
     client: &Client,
     project_id: &str,
@@ -732,8 +728,8 @@ async fn newest_for_kind<'a>(
     let Some(target) = target_for(kind) else {
         return Ok(None);
     };
-    // A mod can be selected directly and also required by a resource pack.
-    // Share one game-filtered response, then check the actual loader locally.
+    // A player can select a mod that a resource pack also needs. Share the response for that game
+    // version and check the loader locally.
     let any = Target {
         game_version: target.game_version,
         loaders: &[],
@@ -759,7 +755,7 @@ fn select_version<'a>(
     })
 }
 
-/// Identify a dependency's kind from its loader tags.
+/// Read the dependency's content type from its loader tags.
 fn kind_of(version: &Version, fallback: ContentKind) -> ContentKind {
     let has = |tag: &str| version.loaders.iter().any(|loader| loader == tag);
     if has("minecraft") {

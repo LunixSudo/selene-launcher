@@ -88,12 +88,12 @@ export class GameEvents {
       const stop = await listen<T>(event, ({ payload }) => {
         if (active()) handle(payload);
       });
-      // A sibling subscription may already have failed while this one was pending.
+      // Another subscription may have failed while this one was pending.
       if (active()) subscriptions.push(stop);
       else await stop();
     }
 
-    // Events received during startup are newer than the running-games snapshot.
+    // Startup events are newer than the snapshot of running games.
     let changed: Set<string> | undefined = new Set();
     try {
       await Promise.all([

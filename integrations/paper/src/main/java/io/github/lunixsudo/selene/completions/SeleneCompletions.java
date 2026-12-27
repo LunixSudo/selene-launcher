@@ -67,7 +67,7 @@ public final class SeleneCompletions extends JavaPlugin {
         try {
             socket.close();
         } catch (IOException ignored) {
-            // The launcher may have closed its side first.
+            // Selene may have closed its end first.
         }
     }
 
@@ -107,7 +107,8 @@ public final class SeleneCompletions extends JavaPlugin {
         try {
             commands = server.getCommandMap();
         } catch (NoSuchMethodError unavailable) {
-            // Older Bukkit APIs, including Paper 1.7.10, only expose individual plugin commands.
+            // Older Bukkit APIs, including Paper 1.7.10, expose plugin commands one at a
+            // time.
             String[] parts = line.split(" ", -1);
             if (parts.length < 2) return Collections.emptyList();
             PluginCommand command = server.getPluginCommand(parts[0]);

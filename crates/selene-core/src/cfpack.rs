@@ -1,5 +1,4 @@
-//! CurseForge modpack zips: `manifest.json` lists mods by project and file id, everything else
-//! sits in `overrides/`.
+//! CurseForge packs list project and file IDs in `manifest.json`. Other files go in `overrides/`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -187,7 +186,7 @@ fn resolve_files(
     Ok((downloads, manual))
 }
 
-/// Writes the instance as a CurseForge modpack. Mods CurseForge does not know are copied in.
+/// Exports a CurseForge pack. Includes the files for mods CurseForge doesn't recognize.
 pub async fn export(
     curseforge: &CurseForge,
     game_dir: &Path,

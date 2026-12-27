@@ -26,7 +26,7 @@ const SERVERS_FILE: &str = "servers.dat";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct World {
-    /// Folder name inside `saves`, which is what Quick Play expects.
+    /// Folder name under `saves`, as expected by Quick Play.
     pub folder: String,
     pub revision: String,
     pub name: String,
@@ -68,7 +68,7 @@ struct LevelData {
 pub struct Server {
     pub name: String,
     pub address: String,
-    /// Base64 PNG the game saves after pinging the server.
+    /// Base64-encoded PNG saved by the game after a server ping.
     pub icon: Option<String>,
 }
 
@@ -171,7 +171,7 @@ impl World {
     }
 }
 
-/// Returns the folder Quick Play should use, even if the directory was locked.
+/// Returns the folder for Quick Play even if the directory was locked.
 pub fn rename_world(game_dir: &Path, world: &World, name: &str) -> Result<String> {
     let (dir, bytes) = world.level(game_dir)?;
     let folder = world.folder.as_str();
@@ -242,7 +242,7 @@ fn folder_for(saves: &Path, name: &str, current: &str) -> String {
     }
 }
 
-/// Resolves a world folder, refusing names that would point outside `saves`.
+/// Resolves the world folder and rejects names that could escape `saves`.
 pub fn world_dir(game_dir: &Path, folder: &str) -> Result<PathBuf> {
     let dir = saves_dir(game_dir).join(folder);
     if !crate::fs::is_plain_name(folder) {
@@ -270,7 +270,7 @@ struct ServerList {
     entries: Vec<(Server, Tags)>,
 }
 
-/// The multiplayer list as the game shows it.
+/// Multiplayer entries in the order shown in game.
 pub fn servers(game_dir: &Path) -> Result<Vec<Server>> {
     Ok(read_servers(game_dir)?
         .entries
@@ -279,8 +279,8 @@ pub fn servers(game_dir: &Path) -> Result<Vec<Server>> {
         .collect())
 }
 
-/// Only missing files count as empty. Skipping even one malformed entry would lose it
-/// when the player next saves the list.
+/// Only a missing file counts as an empty list. Skipping a malformed entry would delete it on the
+/// next save.
 fn read_servers(game_dir: &Path) -> Result<ServerList> {
     crate::fs::check_unlinked(game_dir, Path::new(SERVERS_FILE))?;
     let path = game_dir.join(SERVERS_FILE);
@@ -335,8 +335,8 @@ pub fn save_servers(game_dir: &Path, servers: &[Server], expected: &[Server]) ->
     if !entries.iter().map(|(server, _)| server).eq(expected) {
         return Err(Error::ServerListChanged);
     }
-    // A server's icon and resource-pack permissions belong to its address.
-    // Different profiles can point to the same address.
+    // Server icons and resource pack permissions follow the address. Several profiles can share one
+    // address.
     let mut by_address: HashMap<String, Vec<(String, Tags)>> = HashMap::new();
     for (server, tags) in entries {
         by_address

@@ -89,7 +89,7 @@
       event.stopPropagation();
       ui.paletteOpen = false;
     } else if (event.key === "Tab") {
-      // The results use the input's active descendant. Keep the single tab stop in the dialog.
+      // Results use the input's active descendant, so the input is the dialog's only tab stop.
       event.preventDefault();
       input.focus();
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {

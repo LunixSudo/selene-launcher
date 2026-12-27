@@ -12,13 +12,13 @@ export const session = $state({
   changing: false,
   signingIn: false,
   error: null as CommandError | null,
-  /** Asks for a player name: for a new account that has none, or to change the active one. */
+  /** Ask for a new account's first player name or a new name for the active player. */
   naming: null as "create" | "change" | null,
-  /** Accounts that Microsoft needs to authenticate again. */
+  /** Accounts that need a fresh Microsoft sign-in. */
   expired: [] as string[],
 });
 
-/** Set while the user stops a sign-in from the launcher, which needs no message. */
+/** Suppress messages while the user cancels sign-in from the launcher. */
 let cancelling = false;
 let pendingCancel: Promise<void> | undefined;
 
@@ -47,7 +47,7 @@ export async function loadAccounts(): Promise<boolean> {
   }
 }
 
-/** Resolves to whether an account is ready to play. */
+/** Resolves to true once the account is ready to play. */
 export async function signIn(): Promise<boolean> {
   if (session.signingIn || session.changing) return false;
   session.signingIn = true;
@@ -75,7 +75,7 @@ export async function signIn(): Promise<boolean> {
   }
 }
 
-/** Opens the sign-in when a start needs it, remembering an account whose sign-in ran out. */
+/** Prompt for sign-in at launch and remember which account's session expired. */
 export function signInToPlay(reason: CommandError): Promise<boolean> {
   if (
     reason.kind === "sessionExpired" &&
@@ -138,7 +138,7 @@ export async function switchAccount(id: string) {
   }
 }
 
-/** Gives the player its name: finishes a sign-in that needed one, or renames the player. */
+/** Set the first player name to finish sign-in, or change the current name. */
 export async function savePlayerName(name: string) {
   if (session.naming === "create") {
     await api.createPlayer(name);

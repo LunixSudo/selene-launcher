@@ -90,7 +90,7 @@ export class PaperSuggestions {
   }
 
   private async ask(query: Query, prefix: string) {
-    // At most one request on the wire. Retain only the latest draft while waiting.
+    // Send one request at a time. Keep only the latest draft while waiting.
     if (this.inFlight) await this.inFlight;
     if (!this.current(query)) {
       if (this.query === query) this.clear();

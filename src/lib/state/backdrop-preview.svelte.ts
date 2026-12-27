@@ -71,7 +71,7 @@ class BackdropPreview {
     const saved = backdropDesign(this.selected);
     if (!saved) return;
 
-    // Keep the original scene in every look that used this variation.
+    // Restore the original scene in every look that used this variation.
     const { id, shader } = saved;
     if (settings.backdrop === id) settings.backdrop = shader;
     for (const [instance, choice] of Object.entries(settings.instanceBackdrops)) {

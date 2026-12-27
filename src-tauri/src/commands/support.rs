@@ -68,7 +68,7 @@ impl ReportDraft {
         Ok(url)
     }
 
-    // Only the excerpt can shrink. The player's description must survive URL encoding intact.
+    // Only trim the log excerpt. Keep the player's full description after URL encoding.
     fn with_log(mut self, log: &str) -> CommandResult<Self> {
         self.url()?;
         let mut budget = MAX_LOG_CHARS;

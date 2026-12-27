@@ -6,7 +6,7 @@ use std::sync::{PoisonError, RwLock};
 use super::{Server, folder, invalid, valid_id, validate_server};
 use crate::{Error, Result};
 
-// Keep a scan from missing a server between the two directory renames.
+// Don't let a scan miss the server between the two renames.
 pub(super) static PROJECTS: RwLock<()> = RwLock::new(());
 
 async fn read<T: Send + 'static>(

@@ -18,11 +18,11 @@ use crate::{Error, Result, fs, http};
 
 mod start;
 
-// Some Maven profiles and OptiFine omit the file size. Bound the decoded stream too.
+// Some Maven profiles and OptiFine omit the size. Limit the decoded stream too.
 const MAX_UNSIZED_FILE: u64 = 1024 * 1024 * 1024;
 
-/// The installer digest always comes from the publisher. Only a pinned
-/// SHA-256 permits using a third-party copy of the JAR.
+/// Get the installer's checksum from the publisher. Only a pinned SHA-256 lets us use a third-party
+/// copy of the JAR.
 pub(crate) async fn installer(
     client: &Client,
     loader: Loader,
@@ -39,8 +39,8 @@ pub(crate) async fn installer(
                 .fetch::<Sha256>(client, &http::file_sources(url, true), report)
                 .await
         }
-        // Forge only publishes SHA-1 for some builds, including 1.12.2-14.23.5.2864.
-        // Never retry with SHA-1 on malformed data, transport errors or hash mismatches.
+        // Forge only lists SHA-1 for some builds, including 1.12.2-14.23.5.2864. Never fall back to
+        // SHA-1 after malformed data, a transport error or a checksum mismatch.
         Err(Error::Http(err))
             if loader == Loader::Forge
                 && err.status() == Some(StatusCode::NOT_FOUND)
@@ -62,10 +62,10 @@ const EXTRA_SLOTS: usize = 2;
 static EXTRA_REQUESTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(EXTRA_SLOTS);
 const HEAD_START: Duration = Duration::from_millis(650);
 
-/// Headers alone do not prove a mirror can deliver the file. The deadline is
-/// per network read, so slow disks and the user's speed limit do not trigger it.
+/// A mirror can send headers and stall on the body. Time each network read separately so disk
+/// writes and the user's speed limit don't trip the timeout.
 const IDLE_BEFORE_SWITCH: Duration = Duration::from_secs(5);
-// Once restarting is expensive, let the HTTP client resume the current file.
+// Once a restart would waste too much data, let the HTTP client resume this file.
 const ESTABLISHED_TRANSFER: u64 = 1024 * 1024;
 
 #[derive(Clone, Copy)]
@@ -109,7 +109,7 @@ impl<'a> Failures<'a> {
                         )
                 }) =>
             {
-                // A copy may not carry this file. Keep the original error.
+                // A mirror may lack this file. Keep the error from the original source.
                 self.failure.get_or_insert(error);
                 return Ok(());
             }
@@ -235,7 +235,7 @@ impl<'a> Artifact<'a> {
                 if pending.is_empty() {
                     pending.push(start(remaining[0], remaining.len() > 1, None));
                 }
-                // A cancelled source stays available if the winner fails verification.
+                // Keep the canceled source available in case the first file fails verification.
                 let next = pending.len();
                 let can_race = probe
                     && next <= EXTRA_SLOTS
@@ -276,7 +276,8 @@ impl<'a> Artifact<'a> {
         }
         if let Some((url, delay)) = failures.retry_after(policy) {
             tokio::time::sleep(delay).await;
-            // A retry on a stalled multiplexed connection can fail with the original request.
+            // Use a fresh connection. A retry on the same stalled connection could fail along with
+            // the first request.
             let fresh = http::retry_client()?;
             match self.transfer::<D>(&fresh, url, &mut report).await {
                 Err(Error::Http(_) | Error::DownloadInterrupted { .. })
@@ -307,7 +308,7 @@ async fn ensure_parent(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Single-origin downloads such as launcher updates never acquire extra sources.
+/// Keep single-source downloads like launcher updates on their original host.
 pub(crate) async fn verified<D: Digest>(
     client: &Client,
     url: &str,

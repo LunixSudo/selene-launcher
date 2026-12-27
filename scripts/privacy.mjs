@@ -1,4 +1,4 @@
-// Turns the privacy policy into the plain text the installer shows on its license page.
+// Convert the privacy policy to plain text for the installer's license page.
 
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -24,7 +24,7 @@ function inline(text) {
 function plain(markdown, { why, sent }) {
   const source = markdown.trimEnd().split("\n");
   const lines = source.flatMap((line, index) => {
-    // The header row only names the columns, and the labels repeat them in every row.
+    // Skip the column headings. Each row already includes them as labels.
     if (TABLE_RULE.test(line) || TABLE_RULE.test(source[index + 1] ?? "")) {
       return [];
     }
@@ -37,7 +37,7 @@ function plain(markdown, { why, sent }) {
     }
     return [inline(line.replace(/^#+ /, ""))];
   });
-  // NSIS reads the file as UTF-8 only with the byte order mark, and its page wants CRLF.
+  // NSIS needs a byte order mark for UTF-8 and CRLF line endings on this page.
   return `${BOM}${lines.join("\r\n")}\r\n`;
 }
 

@@ -28,7 +28,7 @@
     kind: ContentKind;
     world?: string | null;
     project: ProjectRef;
-    /** File to replace when a version is picked; without it the dialog only shows info. */
+    /** Picking a version replaces this file. Omit it to show project details only. */
     installedFile?: string | null;
     installedVersion?: string | null;
     fallbackTitle?: string;

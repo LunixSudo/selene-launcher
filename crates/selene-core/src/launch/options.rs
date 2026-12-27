@@ -6,7 +6,7 @@ use crate::instance::{Instance, Instances};
 use crate::version::VersionInfo;
 use crate::{Error, Result, memory, saves};
 
-/// Inputs supplied by the launcher for one start, independent of the saved instance.
+/// Inputs for a single launch, separate from the instance's saved settings.
 pub struct LaunchRequest {
     pub account: LaunchAccount,
     pub server: Option<String>,
@@ -17,7 +17,7 @@ pub struct LaunchRequest {
 }
 
 impl LaunchOptions {
-    /// Resolve per-instance overrides against the runtime and files installed for this version.
+    /// Apply instance overrides to the runtime and files installed for this version.
     pub async fn for_instance(
         dirs: &GameDirs,
         instances: &Instances,
@@ -28,7 +28,7 @@ impl LaunchOptions {
         instance.ensure_pack_ready()?;
         let java = match &instance.java_path {
             Some(path) => {
-                // The selected file may have moved during a long download.
+                // The selected file may have moved while the download was running.
                 crate::java::check_executable(path).await?;
                 path.clone()
             }
@@ -68,7 +68,7 @@ impl LaunchOptions {
         })
     }
 
-    /// Apply first-run settings before handing the command to the OS.
+    /// Apply first-run settings before handing the launch command to the OS.
     pub fn prepare_command(
         &self,
         version: &VersionInfo,
@@ -101,7 +101,7 @@ fn jvm_args(
         return super::manual_args(&instance.java_args);
     }
     let mut args = tuned_jvm_args(max_memory_mb, cores);
-    // The version manifest only tells us the major version of the bundled runtime.
+    // The game manifest only lists the bundled Java runtime's major version.
     if instance.java_path.is_none()
         && let Some(java) = &installed.version.java_version
     {

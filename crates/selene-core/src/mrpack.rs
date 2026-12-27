@@ -1,5 +1,5 @@
-//! The Modrinth modpack format: a zip with `modrinth.index.json` listing files to download,
-//! plus `overrides/` with files copied as they are.
+//! A Modrinth pack is a ZIP. `modrinth.index.json` lists downloads and `overrides/` holds files to
+//! copy as they are.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -24,13 +24,13 @@ pub(crate) const INDEX_FILE: &str = "modrinth.index.json";
 pub(crate) const OVERRIDES: &str = "overrides";
 const CLIENT_OVERRIDES: &str = "client-overrides";
 const DOWNLOAD_CONCURRENCY: usize = 8;
-/// Hosts the format allows in `downloads`; anything else has to travel in `overrides`.
+/// Hosts allowed in `downloads`. Files from other hosts must go in `overrides`.
 const ALLOWED_HOSTS: &[&str] = &[
     "cdn.modrinth.com",
     "github.com",
     "raw.githubusercontent.com",
     "gitlab.com",
-    // CurseForge's own file hosts, which packs converted from CurseForge often link.
+    // Packs converted from CurseForge often link to its own file hosts.
     "edge.forgecdn.net",
     "mediafilez.forgecdn.net",
 ];
@@ -76,7 +76,7 @@ pub struct ExportOptions {
     pub name: String,
     pub game_version: String,
     pub loader: Option<LoaderVersion>,
-    /// Folders inside the game directory to copy into the pack, such as `config`.
+    /// Folders to copy from the game directory into the pack, such as `config`.
     pub folders: Vec<String>,
 }
 
@@ -88,7 +88,7 @@ impl PackIndex {
             .ok_or_else(|| Error::InvalidPack("no minecraft version".into()))
     }
 
-    /// The pack's mod loader. A known loader wins over keys this launcher does not know.
+    /// The pack's mod loader. Prefer a recognized loader over unknown keys.
     pub fn loader(&self) -> Result<Option<LoaderVersion>> {
         const LOADERS: [(&str, Loader); 4] = [
             ("fabric-loader", Loader::Fabric),
@@ -164,8 +164,8 @@ pub(crate) async fn prepare(
     Ok((pending, skipped))
 }
 
-/// A file in one of the add-on folders, as `mods/name.jar`. Configs and the like are not
-/// add-ons: a pack update overwrites them but never deletes them.
+/// Path to an add-on such as `mods/name.jar`. Pack updates can overwrite other files like configs,
+/// but never delete them.
 pub fn addon_path(relative: &Path) -> Option<String> {
     let mut parts = relative.components();
     let folder = parts.next()?.as_os_str().to_str()?;
@@ -180,7 +180,7 @@ pub fn addon_path(relative: &Path) -> Option<String> {
     (addon_folder && parts.next().is_none()).then(|| format!("{folder}/{name}"))
 }
 
-// A case-only rename must not delete the file just installed on a case-insensitive volume.
+// On a case-insensitive volume a rename that only changes case can delete the newly installed file.
 fn pack_key(path: &str) -> Cow<'_, str> {
     if cfg!(any(windows, target_os = "macos")) {
         Cow::Owned(path.to_lowercase())
@@ -200,8 +200,8 @@ fn managed_addon(game_dir: &Path, path: &str) -> Result<Option<PathBuf>> {
     Ok(Some(game_dir.join(relative)))
 }
 
-/// Writes a pack of the instance. Mods Modrinth knows are linked; everything else, including
-/// mods from other sites, is copied into the pack so it always opens complete.
+/// Exports the instance as a pack. Link mods Modrinth recognizes and include the remaining files,
+/// even mods from other catalogs, so the pack is complete.
 pub async fn export(
     client: &Client,
     game_dir: &Path,
@@ -266,7 +266,7 @@ pub async fn export(
     write_pack(out, INDEX_FILE, index, game_dir, copied, &options.folders).await
 }
 
-/// Paths in a pack come from strangers: only plain relative paths inside the game folder.
+/// Pack paths are untrusted. Only allow plain relative paths inside the game folder.
 fn safe_relative_path(path: &str) -> Result<PathBuf> {
     let portable = path.split('/').all(crate::fs::portable_name);
     let path = Path::new(path);

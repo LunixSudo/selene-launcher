@@ -1,4 +1,4 @@
-// Screen coordinates keep the horizon fixed. Distances are measured in window heights.
+// Use screen coordinates for a fixed horizon. Measure distances in window heights.
 vec2 at(vec2 uv, vec2 center) {
   return (uv - center) * vec2(u_resolution.x / u_resolution.y, 1.0);
 }
@@ -13,7 +13,7 @@ float glow(float distance, float width) {
   return 1.0 / (1.0 + r * r);
 }
 
-// One candidate per cell. Faint stars have a soft core, only the brightest get a cross.
+// Try one star per cell. Give faint stars a soft center and save the cross for the brightest ones.
 float starfield(vec2 p, float density, float seed) {
   vec2 grid = p * density;
   vec4 cell = field(floor(grid) + seed);
@@ -39,7 +39,7 @@ float line(float d, float width) {
 }
 
 void landscape(vec3 color, vec2 uv, float topShade) {
-  // Leave the title bar and the page heading quiet, even under a bright sky.
+  // Keep bright parts of the sky away from the title bar and the page heading.
   vec3 shade = mix(vec3(0.028, 0.038, 0.105), vec3(0.93, 0.94, 0.99), u_light);
   float top = smoothstep(0.70, 1.0, uv.y);
   float vignette = 0.14 * dot(uv - 0.5, uv - 0.5);

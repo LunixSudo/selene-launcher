@@ -8,7 +8,7 @@ const limit = 4096;
 const preference = (id: string) => `selene:paper-completions:${id}`;
 const pendingKey = (id: string) => `selene:paper-pending:${id}`;
 
-// A failed write must never make an earlier opt-in take effect on navigation.
+// If saving fails, reopening the page must never turn suggestions back on.
 const revoked = new Set<string>();
 
 function saveChoice(key: string, value?: string) {
@@ -25,7 +25,7 @@ function saveChoice(key: string, value?: string) {
 
 function choice(key: string) {
   if (revoked.has(key)) {
-    // When storage is available again, discard the stale value before looking at it.
+    // Once storage works again, discard the stale value before reading it.
     saveChoice(key);
     return;
   }
@@ -36,7 +36,7 @@ function choice(key: string) {
   }
 }
 
-// Keep permission on this device. A server archive must never grant it.
+// Keep permission on this device. Importing a server must never turn suggestions on.
 export function automaticPaper(id?: string) {
   return !!id && choice(preference(id)) === "1";
 }

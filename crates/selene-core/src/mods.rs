@@ -23,14 +23,14 @@ pub const DISABLED_SUFFIX: &str = ".disabled";
 const DOWNLOAD_CONCURRENCY: usize = 8;
 const HASH_CONCURRENCY: usize = 8;
 
-/// What a catalog file is, which decides the folder it goes to.
+/// The catalog file's type determines its destination folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ContentKind {
     Mod,
     ResourcePack,
     ShaderPack,
-    /// Lives inside one world's folder, so its `game_dir` is that world.
+    /// Stored inside a world, so `game_dir` points to that world's folder.
     DataPack,
 }
 
@@ -77,7 +77,7 @@ impl ContentKind {
     }
 }
 
-/// Order of catalog results. Each site calls these a little differently.
+/// Catalog sort order. Each site uses its own names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CatalogSort {
@@ -88,8 +88,8 @@ pub enum CatalogSort {
     Updated,
 }
 
-/// A file in one of the instance's content folders. Disabled files keep a `.disabled`
-/// suffix, which is what every other launcher does too.
+/// A file in an instance content folder. Keep the `.disabled` suffix other launchers use for
+/// disabled files.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModFile {
@@ -97,8 +97,7 @@ pub struct ModFile {
     pub enabled: bool,
     pub sha1: String,
     pub size: u64,
-    /// The ids the mod declares for its loader, which two copies of one mod share even
-    /// when they are different files.
+    /// Mod IDs declared to the loader. Different files for the same mod share these IDs.
     #[serde(skip)]
     pub mod_ids: Vec<String>,
     #[serde(skip)]
@@ -107,7 +106,7 @@ pub struct ModFile {
     pub modified: Option<SystemTime>,
 }
 
-/// The exact file selected in a list or catalog before a confirmation dialog opened.
+/// The exact file selected in the list or catalog before the confirmation dialog opened.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileRef {
@@ -145,7 +144,7 @@ async fn open_folder(dir: &Path) -> Result<Option<fs::ReadDir>> {
     }
 }
 
-/// Memory sizing only needs the number of enabled jars. Avoid hashing and opening them.
+/// Memory sizing only needs the enabled JAR count. Skip opening and hashing the files.
 pub(crate) async fn enabled_count(game_dir: &Path) -> Result<usize> {
     let dir = mods_dir(game_dir);
     let Some(mut entries) = open_folder(&dir).await? else {
@@ -178,7 +177,7 @@ async fn mod_is_file(entry: &fs::DirEntry) -> std::io::Result<bool> {
     Ok(kind.is_file())
 }
 
-/// Every file of this kind, enabled or not, sorted by file name.
+/// Lists all files of this type by name, including disabled ones.
 pub async fn list(game_dir: &Path, kind: ContentKind) -> Result<Vec<ModFile>> {
     let dir = kind.dir(game_dir);
     let Some(mut entries) = open_folder(&dir).await? else {
@@ -212,7 +211,7 @@ pub async fn list(game_dir: &Path, kind: ContentKind) -> Result<Vec<ModFile>> {
             let (metadata, sha1) = match read.await {
                 Ok(Some(read)) => read,
                 Ok(None) => return Ok(None),
-                // Renamed or removed while the folder was read, as during an update.
+                // An update can rename or remove a file while we read the folder.
                 Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
                     return Ok(None);
                 }
@@ -241,8 +240,8 @@ pub async fn list(game_dir: &Path, kind: ContentKind) -> Result<Vec<ModFile>> {
     Ok(mods)
 }
 
-/// The list is read every time a tab opens, and shader packs run to hundreds of megabytes,
-/// so hashes are kept for as long as a file keeps its size and modification time.
+/// Shader packs can be hundreds of megabytes and we read the list each time the tab opens. Reuse
+/// the hash while the size and modification time match.
 async fn cached_sha1(path: &Path, metadata: &std::fs::Metadata) -> Result<String> {
     let stamp = (metadata.len(), metadata.modified().ok());
     let cached = lock_hashes()
@@ -301,7 +300,7 @@ impl ModInfo {
         }
     }
 
-    // Only the [[mods]] tables describe this jar. Dependencies also contain modId.
+    // Only [[mods]] tables describe this JAR. Dependencies can also declare modId.
     fn read_forge(&mut self, toml: &str) {
         let mut in_mods = false;
         for line in toml.lines().map(str::trim) {
@@ -410,8 +409,8 @@ impl RemoteFile {
     }
 }
 
-/// Validate every destination before making the first request. Dependencies can
-/// target the instance even when the requested data pack belongs to a world.
+/// Check all destinations before the first request. A data pack goes in a world, but its
+/// dependencies can belong to the instance.
 pub(crate) async fn install_batch(
     client: &Client,
     game_dir: &Path,
@@ -434,7 +433,7 @@ pub(crate) async fn install_batch(
     update::install_new(client, game_dir, downloads, transfers, on_progress).await
 }
 
-/// Swaps an installed file for a newer one, keeping it disabled if it was.
+/// Replaces an installed file with a newer version and preserves its enabled state.
 pub async fn replace(
     client: &Client,
     game_dir: &Path,
@@ -462,7 +461,7 @@ pub(crate) fn base_name(name: &str) -> &str {
     }
 }
 
-/// File names come from the UI; anything that could leave the content folder is refused.
+/// Reject file names from the UI that could escape the content folder.
 fn safe_file_name(file_name: &str) -> Result<&str> {
     if crate::fs::portable_name(file_name) {
         Ok(file_name)

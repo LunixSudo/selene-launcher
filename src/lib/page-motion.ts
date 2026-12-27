@@ -26,7 +26,7 @@ function stop(host: HTMLElement) {
   active.delete(host);
 }
 
-// Opacity on a parent cuts off backdrop sampling for every glass panel below it.
+// Opacity on a parent limits what every glass panel inside it can sample for the blur.
 function fade(element: Element, options: KeyframeAnimationOptions, animations: Animation[]) {
   const panel = element.matches(".panel, .stage, .segmented, .round");
   if (panel) {
@@ -90,8 +90,8 @@ export function revealView(host: HTMLElement, { distance = 10, duration = 320 } 
 
 export function changePage(host: HTMLElement | undefined, { from, to, complete }: OnNavigate) {
   if (!host || !from || !to) return;
-  // SvelteKit commits each pending navigation as its callback resolves. Share
-  // one exit so a cancelled, slower callback cannot commit the old page last.
+  // SvelteKit commits each navigation when its callback resolves. Share one exit transition so a
+  // slower canceled navigation can't put the old page back.
   const pending = exits.get(host);
   if (pending) {
     pending.latest = complete;

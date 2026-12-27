@@ -105,8 +105,8 @@ fn parse<T: DeserializeOwned>(input: &[u8]) -> Option<T> {
     serde_saphyr::from_slice_with_options(input, options).ok()
 }
 
-// An explicit install must also notice a renamed or disabled copy. If the
-// identity cannot be checked, leave the owner's plugins alone.
+// Check for renamed and disabled copies even on a manual install. Leave the plugins alone if we
+// can't tell which one is which.
 pub(in crate::server) fn plugin_matches(path: &Path, name: &str, class: &str) -> Option<bool> {
     #[derive(Deserialize)]
     struct Identity {

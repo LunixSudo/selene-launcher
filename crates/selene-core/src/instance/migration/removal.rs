@@ -45,8 +45,8 @@ fn independent(item: &ExternalInstance, folder: &Path) -> bool {
         };
         return local_file(&folder.join(marker));
     }
-    // A Prism instance can contain a second game folder, user backups, or custom patches.
-    // Only the single game folder and the launcher's ordinary metadata can be recycled.
+    // A Prism instance may include another game folder, backups or custom patches. Only recycle it
+    // if it contains a single game folder and the launcher's usual metadata.
     if item.source.game.parent() != Some(folder) || !local_file(&folder.join("mmc-pack.json")) {
         return false;
     }
@@ -73,7 +73,7 @@ fn independent(item: &ExternalInstance, folder: &Path) -> bool {
 }
 
 impl Instances {
-    /// Only a new discovery can supply the original. Never accept a path from the window.
+    /// Find the original again before recycling it. Never take its path from the window.
     pub async fn recycle_original(
         &self,
         candidate: ExternalInstance,

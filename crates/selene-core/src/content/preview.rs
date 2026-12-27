@@ -1,5 +1,5 @@
-//! Keep one unconsumed plan per installation target. Looking ahead at other
-//! selections never issues a ticket, and another instance cannot evict this one.
+//! Keep one unused plan per install target. Previews never issue tickets, and another instance
+//! can't replace this plan.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};

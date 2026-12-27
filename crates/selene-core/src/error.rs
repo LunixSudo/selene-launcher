@@ -122,7 +122,7 @@ pub enum Error {
 
 impl From<reqwest::Error> for Error {
     fn from(mut error: reqwest::Error) -> Self {
-        // Signed download URLs can outlive the request in logs and support reports.
+        // Signed download URLs can linger in logs and support reports after the request ends.
         if let Some(url) = error.url_mut() {
             url.set_query(None);
             url.set_fragment(None);

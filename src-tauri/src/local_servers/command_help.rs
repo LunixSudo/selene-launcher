@@ -55,7 +55,7 @@ impl Query {
             (false, Some(word)) if valid_name(word) => Some(word.to_owned()),
             _ => return None,
         };
-        // Detailed help can repeat values typed by the user. Only learn a command's own usage.
+        // Detailed help can repeat what the player typed. Keep only the command's own usage.
         if words.next().is_some() {
             return None;
         }

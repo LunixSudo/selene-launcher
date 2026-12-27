@@ -19,7 +19,7 @@ fn file(data: &[u8]) -> RemoteFile {
 
 fn local_offer(pool: &CatalogTransfers, base: &str, data: &[u8]) -> u32 {
     let handle = pool.offer([&file(data)].into_iter()).unwrap();
-    // Substitute the local transport after the catalog allowlist was checked.
+    // Switch to the local test transport only after checking the catalog allowlist.
     pool.0.lock().unwrap().back_mut().unwrap().files[0].url = format!("{base}/test.jar");
     handle
 }

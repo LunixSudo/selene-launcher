@@ -69,7 +69,7 @@ impl Release {
         if self.draft || self.prerelease || !compatible(&self.tag_name, major) {
             return None;
         }
-        // The publisher uses jdk8u512-b09 and jdk-21.0.7+6 for 8u512b09 and 21.0.7_6.
+        // The publisher spells 8u512b09 and 21.0.7_6 as jdk8u512-b09 and jdk-21.0.7+6.
         let tag = &self.tag_name;
         let version = if major == 8 {
             tag.strip_prefix("jdk")?.replace("-b", "b")
@@ -111,7 +111,7 @@ async fn lookup(
     api: &str,
     release: &str,
 ) -> Result<Option<Archive>> {
-    // Keep an explicit empty list authoritative. A mirror never supplies the expected hash.
+    // Respect an explicitly empty list. Never take the expected hash from a mirror.
     match http::index_json::<Vec<Asset>>(client, api).await {
         Ok(assets) => Ok(assets.into_iter().find_map(|asset| {
             asset

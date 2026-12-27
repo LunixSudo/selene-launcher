@@ -119,7 +119,7 @@
     return skins.watchProfile(accountId);
   });
 
-  /** Let the page scroll again when the pointer reaches either end of the cape row. */
+  /** Resume page scrolling when the pointer reaches either end of the cape row. */
   function scrollCapes(event: WheelEvent & { currentTarget: HTMLElement }) {
     const row = event.currentTarget;
     if (event.ctrlKey || event.deltaX || !event.deltaY) {
@@ -690,7 +690,7 @@
     display: flex;
     gap: 8px;
     width: 100%;
-    /* Reserve the same row for a pending profile and a scrollable collection. */
+    /* Keep the same row height while the profile loads and when the collection scrolls. */
     height: 80px;
     min-width: 0;
     padding: 8px 4px 2px;

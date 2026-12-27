@@ -11,7 +11,7 @@ use crate::version::AssetObject;
 use crate::{Error, Result, download, fs};
 
 impl Installed {
-    /// Versions through 1.6 read resources by name instead of looking them up by hash.
+    /// Minecraft 1.6 and earlier look up resources by name. Later versions use the hash.
     pub async fn game_assets(&self, dirs: &GameDirs, game_dir: &Path) -> Result<PathBuf> {
         let index = &self.asset_index;
         let personal = index.map_to_resources;
@@ -85,7 +85,7 @@ fn restore(
     let linked = || same_file::is_same_file(source, path).map_err(|e| Error::io(path, e));
     let existing = match path.symlink_metadata() {
         Ok(meta) if meta.is_file() && !fs::is_link(&meta) => {
-            // Detach old hard links, but keep the player's own resource overrides.
+            // Break the old hard links and keep the player's resource overrides.
             if !linked()?
                 && (personal
                     || (meta.len() == asset.size

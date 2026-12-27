@@ -22,7 +22,7 @@ async fn access<T: Send + 'static>(
     crate::state::write_files(guard, move || Ok(task(&dir, &server)?)).await
 }
 
-// The native open/save dialog grants the selected path to this app's file scope.
+// The native Open or Save dialog adds the chosen path to the app's file scope.
 pub(crate) fn checked_zip(app: &AppHandle, path: &Path) -> CommandResult<()> {
     if path.is_absolute() && app.asset_protocol_scope().is_allowed(path) {
         Ok(())

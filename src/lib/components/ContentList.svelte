@@ -422,7 +422,7 @@
       background 150ms var(--ease);
   }
 
-  /* The row minimum already includes padding. Only warnings need measuring offscreen. */
+  /* The minimum row height includes padding. Only warnings need measuring offscreen. */
   .compact {
     content-visibility: auto;
     contain-intrinsic-block-size: auto 0px;

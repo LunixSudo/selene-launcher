@@ -31,6 +31,6 @@ export async function notify(message: ToastMessage) {
       sendNotification({ title: message.title, body: message.body });
     }
   } catch {
-    // Windows may block notifications.
+    // Windows can block notifications.
   }
 }

@@ -84,7 +84,7 @@
     inset: 0;
   }
 
-  /* Add the two fading layers inside this stack so the desktop doesn't flash through. */
+  /* Add the fading layers together inside this stack so the desktop never flashes through. */
   .backdrop:not(:only-child) {
     mix-blend-mode: plus-lighter;
   }
@@ -130,7 +130,7 @@
     height: auto;
     image-rendering: pixelated;
     mask-image: linear-gradient(transparent, #0005 32%, #0007 60%, black 90%);
-    /* Keep bright features below the toolbar on short and wide windows. */
+    /* Keep bright details below the toolbar in short, wide windows. */
     mask-size: 100% min(100%, 100vh - 340px);
     mask-position: bottom;
     mask-repeat: no-repeat;

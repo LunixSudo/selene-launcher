@@ -1,4 +1,4 @@
-/** Keyboard focus for menus of actions, including disabled entries and links. */
+/** Handle keyboard focus in action menus, including disabled entries and links. */
 export function focusMenuItem(menu: HTMLElement, key: string) {
   const items = [...menu.querySelectorAll<HTMLElement>("button:enabled, a[href]")];
   if (!items.length) return;

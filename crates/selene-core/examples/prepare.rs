@@ -1,10 +1,10 @@
-//! Downloads a game version, its assets and its Java runtime into a directory.
+//! Downloads the game, assets and Java runtime for the selected version into one directory.
 //!
 //! ```sh
 //! cargo run -p selene-core --example prepare -- 1.21.10 ./game fabric
 //! ```
 //!
-//! The optional loader is `fabric`, `quilt`, `forge` or `neoforge`, with a version after a colon to pin one.
+//! Optionally pass `fabric`, `quilt`, `forge` or `neoforge`. Append `:version` to pin the loader.
 
 use std::time::Instant;
 

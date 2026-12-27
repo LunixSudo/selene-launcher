@@ -24,9 +24,9 @@ pub(super) async fn versions(client: &Client) -> Result<HashSet<String>> {
     Ok(project.versions)
 }
 
-// Purpur publishes only MD5. Copies additionally need a SHA-256 pinned
-// independently of the serving host, for this exact version and build.
-// Pin source: Infinidoge/nix-minecraft, pkgs/purpur-servers/lock.json at 5173b86d04dc.
+// Purpur only publishes MD5. For copies, also check the SHA-256 for this exact version and build
+// against a separate source. The pins come from Infinidoge/nix-minecraft,
+// pkgs/purpur-servers/lock.json at 5173b86d04dc.
 fn pin_for(name: &str) -> Option<&'static str> {
     include_str!("purpur.sha256").lines().find_map(|line| {
         let (hash, file) = line.split_once("  ")?;
@@ -66,7 +66,7 @@ async fn latest(client: &Client, base: &str, version: &str) -> Result<BuildInfo>
         Ok(Ok(build)) => build,
         Ok(Err(err)) if !http::can_try_alternate_metadata(&err) => return Err(err),
         _ => {
-            // The version index supplies the build number independently of /latest.
+            // Read the build number from the version index so it doesn't depend on /latest.
             let release: Release = http::index_json(client, base).await?;
             let number = release.builds.latest;
             if release.project != "purpur"

@@ -74,7 +74,7 @@ export class InstanceWorlds {
       if (revision !== this.#revision) return;
       this.entries = entries;
       if (this.#playing && !this.has(this.#playing)) this.#playing = "";
-      // A missing data pack destination needs a new choice, even if other worlds exist.
+      // If the target world disappears, require a new data pack destination even if others exist.
       this.#preferred ??= entries[0]?.folder ?? null;
     } catch (error) {
       if (revision === this.#revision) this.error = describeError(error);

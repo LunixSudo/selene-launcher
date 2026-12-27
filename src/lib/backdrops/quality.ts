@@ -22,7 +22,7 @@ export function backdropSize(
   };
 }
 
-// Lower the background cadence before giving up native pixels on a busy GPU.
+// If the GPU is busy, draw the background less often before lowering its resolution.
 const QUALITY = [
   { fps: 30, detail: 1 },
   { fps: 15, detail: 1 },
@@ -34,7 +34,7 @@ const QUALITY = [
 const SAMPLE_MS = 1200;
 const LATE_MS = 36;
 
-/** Measure the webview's frames, including the ones between background draws. */
+/** Count every webview frame, even between background draws. */
 export class BackdropPacing {
   private readonly best: number;
   private level: number;
@@ -72,7 +72,7 @@ export class BackdropPacing {
     if (interval > LATE_MS) this.late++;
     if (this.duration < SAMPLE_MS) return;
 
-    // Let an isolated scene transition finish without lowering the detail of the next scene.
+    // A slow frame while switching scenes shouldn't lower the detail of the next scene.
     this.busySamples = this.late >= 4 ? this.busySamples + 1 : 0;
     this.smoothSamples = this.late === 0 ? this.smoothSamples + 1 : 0;
     if (this.busySamples >= 2) {

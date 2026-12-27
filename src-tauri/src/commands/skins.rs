@@ -10,7 +10,7 @@ use tauri::State;
 use crate::error::CommandResult;
 use crate::state::Launcher;
 
-/// The skin and capes the active account has on its Minecraft profile.
+/// Skin and capes on the active account's Minecraft profile.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkinProfile {

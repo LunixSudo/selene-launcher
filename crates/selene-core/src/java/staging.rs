@@ -1,4 +1,4 @@
-//! Keep an installed runtime usable until its replacement has been fully assembled.
+//! Keep the installed runtime usable until its replacement is complete.
 
 use std::path::Path;
 
@@ -29,7 +29,7 @@ pub(super) async fn publish(
     write_marker(&ready.home, marker).await?;
     let destination = target.home.clone();
     tokio::task::spawn_blocking(move || {
-        // Cancellation cannot split the two renames or release the installation lock mid-swap.
+        // Keep both renames under the installation lock even if the caller cancels mid-swap.
         let _guard = guard;
         swap(stage, &ready.home, &destination)
     })
@@ -57,7 +57,7 @@ fn swap(stage: TempDir, ready: &Path, destination: &Path) -> Result<()> {
     }
     if let Err(err) = fs::rename(ready, destination) {
         if had_previous && let Err(rollback) = fs::rename(&previous, destination) {
-            // Retain the last complete runtime and report its recovery location.
+            // Keep the last complete runtime and report where to recover it.
             let _retained = stage.keep();
             return Err(Error::io(previous, rollback));
         }

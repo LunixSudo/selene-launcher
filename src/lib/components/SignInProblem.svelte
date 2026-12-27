@@ -10,7 +10,7 @@
     ondismiss,
   }: {
     error: CommandError;
-    /** Off where a sign-in button is already next to the message. */
+    /** Disable actions if the message already has a sign-in button next to it. */
     actions?: boolean;
     ondismiss?: () => void;
   } = $props();

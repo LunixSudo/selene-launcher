@@ -7,8 +7,8 @@ interface FolderEvents {
   failed(): void;
 }
 
-// Tauri owns one watcher. A new tab must wait for the previous one to finish
-// connecting and disconnecting, even when Svelte replaces the whole list.
+// Tauri has one watcher. Wait for the previous tab to finish connecting and disconnecting, even if
+// Svelte replaces the entire list.
 let queue = Promise.resolve();
 
 export function watchFolder(

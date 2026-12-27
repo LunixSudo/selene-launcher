@@ -1,6 +1,5 @@
-//! Forge and NeoForge. Both patch the game jar while installing, so instead of reading a
-//! profile like Fabric the launcher runs their own installer in the background, the same one
-//! players run by hand, and then reads the version it leaves in `versions/`.
+//! Forge and NeoForge patch the game JAR during installation. Run the same installer players use in
+//! the background, then read the profile it writes to `versions/`.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::Read;
@@ -28,15 +27,15 @@ const FORGE_PROMOTIONS_URL: &str =
 const NEOFORGE_MAVEN_URL: &str = "https://maven.neoforged.net/releases/net/neoforged/neoforge";
 const NEOFORGE_VERSIONS_URL: &str =
     "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge";
-/// NeoForge for 1.20.1 still carried Forge's name and numbering.
+/// NeoForge still used Forge's name and version numbers on 1.20.1.
 const NEOFORGE_1_20_1_MAVEN_URL: &str = "https://maven.neoforged.net/releases/net/neoforged/forge";
 const NEOFORGE_1_20_1_VERSIONS_URL: &str =
     "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/forge";
-/// The installers refuse to install a client without the official launcher's profile list.
+/// Both installers expect the official launcher's profile list before they'll install a client.
 const LAUNCHER_PROFILES: &str = "launcher_profiles.json";
 const OUTPUT_TAIL_LINES: usize = 20;
 
-/// Installers write the same libraries and patched jars, so two never run at once.
+/// Run one installer at a time. They write to the same libraries and patched JARs.
 static INSTALLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -56,7 +55,7 @@ struct BmclapiNeoForge {
     version: String,
 }
 
-/// The part of `install_profile.json` used to follow the installer's progress.
+/// Fields from `install_profile.json` used to track progress.
 #[derive(Deserialize)]
 struct InstallProfile {
     version: String,
@@ -79,17 +78,16 @@ struct LibraryList {
     libraries: Vec<serde_json::Value>,
 }
 
-/// What the launcher needs from an installer before running it.
+/// Installer details the launcher needs before starting it.
 struct Profile {
-    /// The version id the installer will write.
+    /// Version ID the installer will write.
     id: String,
-    /// How many steps it reports along the way: one per library it checks and one per
-    /// processor it runs for the client.
+    /// One step per library check and one per processor that runs on the client.
     steps: u64,
     libraries: Vec<Library>,
 }
 
-/// The version an installer writes, inheriting from the game version.
+/// Installed version profile, including the game version it inherits from.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct InstalledVersion {
@@ -124,7 +122,7 @@ fn parse_index(bytes: &[u8]) -> Option<ForgeIndex> {
             let (game, _) = build.split_once('-')?;
             index.entry(game.to_owned()).or_default().push(build);
         }
-        // The XML lists some releases newest first and appends newer builds.
+        // The XML starts with some releases in descending order, then appends newer builds.
         for builds in index.values_mut() {
             builds.sort_unstable_by(|a, b| loader::compare_versions(a, b));
         }
@@ -155,7 +153,7 @@ pub(crate) async fn server_versions(client: &Client, loader: Loader) -> Result<V
             .collect());
     }
     let metadata = forge_index(client).await?;
-    // Modern dedicated installers produce a Java argument file instead of a runnable JAR.
+    // Modern dedicated server installers write a Java argument file in place of a runnable JAR.
     Ok(metadata
         .into_iter()
         .filter(|(version, builds)| {
@@ -165,7 +163,7 @@ pub(crate) async fn server_versions(client: &Client, loader: Loader) -> Result<V
         .collect())
 }
 
-/// Builds that install on `game_version`, newest first.
+/// Lists builds for `game_version`, newest first.
 pub async fn releases(
     client: &Client,
     loader: Loader,
@@ -173,7 +171,7 @@ pub async fn releases(
 ) -> Result<Vec<LoaderRelease>> {
     match loader {
         Loader::NeoForge if game_version == "1.20.1" => neoforge_1_20_1_releases(client).await,
-        // No need to ask anyone about versions NeoForge never had.
+        // Skip the lookup for versions that predate NeoForge.
         Loader::NeoForge if before_neoforge(game_version) => Ok(Vec::new()),
         Loader::NeoForge => {
             let versions = neoforge_versions(
@@ -198,8 +196,8 @@ pub async fn releases(
     }
 }
 
-/// Builds that share a number with a Forge build are left out: both would install into the
-/// same `versions/1.20.1-forge-<build>` folder.
+/// Skip build numbers Forge also uses. Both installers would write to
+/// `versions/1.20.1-forge-<build>`.
 async fn neoforge_1_20_1_releases(client: &Client) -> Result<Vec<LoaderRelease>> {
     let (versions, mut forge) = tokio::try_join!(
         neoforge_versions(
@@ -228,7 +226,7 @@ async fn forge_releases(client: &Client, game_version: &str) -> Result<Vec<Loade
     if !has_installer(game_version) {
         return Ok(Vec::new());
     }
-    // The recommendation is optional and should never hold up a usable list.
+    // Show the list even if the optional recommendation is slow.
     let promotions = tokio::time::timeout(
         Duration::from_secs(3),
         http::official_only(http::get_json::<ForgePromotions>(
@@ -260,8 +258,8 @@ async fn forge_releases(client: &Client, game_version: &str) -> Result<Vec<Loade
         .collect())
 }
 
-/// Both official indexes describe the same artifact. A slow API must not hold
-/// up the XML index or the per-game copy.
+/// Both official indexes point to the same artifact. A slow API shouldn't delay the XML index or
+/// the per-game copy.
 async fn neoforge_versions(
     client: &Client,
     api_url: &str,
@@ -302,7 +300,7 @@ fn parse_neoforge(bytes: &[u8], maven_url: &str, game: &str) -> Option<Vec<Strin
         .then_some(versions)
 }
 
-/// Releases before 1.20.1, the first one NeoForge came out for.
+/// Versions before NeoForge's first release for 1.20.1.
 fn before_neoforge(game_version: &str) -> bool {
     let Some(rest) = game_version.strip_prefix("1.") else {
         return false;
@@ -316,8 +314,8 @@ fn before_neoforge(game_version: &str) -> bool {
     }
 }
 
-/// NeoForge numbers builds after the game: `21.1.77` is for 1.21.1, `21.0.5` for 1.21, and
-/// since the yearly versions `26.1.2.10` is for 26.1.2 and `26.1.0.4` for 26.1.
+/// NeoForge includes the game version in its build number. `21.1.77` targets 1.21.1 and `21.0.5`
+/// targets 1.21. With yearly releases, `26.1.2.10` targets 26.1.2 and `26.1.0.4` targets 26.1.
 fn neoforge_game_version(version: &str) -> Option<String> {
     let numbers: Vec<&str> = version.split(['.', '-']).collect();
     let major: u32 = numbers.first()?.parse().ok()?;
@@ -349,14 +347,14 @@ fn has_installer(game_version: &str) -> bool {
         .next()
         .and_then(|minor| minor.parse::<u32>().ok());
     match minor {
-        // The old installers carry what they install, see `install_legacy`.
+        // Older installers bundle the files they install. See `install_legacy`.
         Some(minor) => minor >= 7,
         None => false,
     }
 }
 
-/// Some old Forge builds carry the game version at the end too, like `11.15.1.2318-1.8.9`,
-/// which modpacks leave out. The full name is looked up, since the installer is filed under it.
+/// Older Forge builds sometimes end in the game version, as in `11.15.1.2318-1.8.9`. Packs often
+/// omit that suffix. Look up the full name to find the installer.
 async fn with_branch(client: &Client, loader: &LoaderVersion, game_version: &str) -> LoaderVersion {
     let suffix = format!("-{game_version}");
     if loader.loader != Loader::Forge || loader.version.ends_with(&suffix) {
@@ -425,7 +423,7 @@ pub(crate) fn installer_url(loader: &LoaderVersion, game_version: &str) -> Strin
     }
 }
 
-/// The folder name the installer gives its version.
+/// Directory name the installer uses for this version.
 fn version_id(loader: &LoaderVersion, game_version: &str) -> String {
     match loader.loader {
         Loader::NeoForge if game_version != "1.20.1" => format!("neoforge-{}", loader.version),
@@ -478,14 +476,14 @@ where
     })
     .await?;
 
-    // Installers before Forge 1.12.2-14.23.5.2851 only work with a window, but they carry
-    // the finished version and the Forge jar, so nothing has to run.
+    // Forge installers before 1.12.2-14.23.5.2851 need a window. They already contain the finished
+    // profile and Forge JAR, so we can extract both without starting the installer.
     if let Some(legacy) = read_legacy_profile(&installer) {
         let result = install_legacy(dirs, &id, &installer, legacy).await;
         let _ = tokio::fs::remove_file(&installer).await;
         let _ = tokio::fs::remove_dir(&work_dir).await;
         result?;
-        // Its libraries download with the game's, so they are not there yet.
+        // These libraries arrive with the game's own downloads. They aren't on disk yet.
         return read_version(dirs, &id)
             .await
             .map(Into::into)
@@ -519,7 +517,7 @@ where
         .ok_or_else(|| Error::LoaderInstaller(format!("no version {id} after installing")))
 }
 
-/// The installed version, if its JSON is there with every library it lists.
+/// Returns the installed version only if its JSON and every listed library are on disk.
 async fn read_version(dirs: &GameDirs, id: &str) -> Option<InstalledVersion> {
     let path = dirs.versions().join(id).join(format!("{id}.json"));
     let bytes = tokio::fs::read(path).await.ok()?;
@@ -540,7 +538,7 @@ async fn read_installed(dirs: &GameDirs, id: &str) -> Option<InstalledVersion> {
     complete.then_some(version)
 }
 
-/// Runs the installer without a window and returns the id of the version it installed.
+/// Runs the installer without a window and returns the installed version ID.
 async fn run_installer<F>(
     dirs: &GameDirs,
     installer: &Path,
@@ -597,7 +595,7 @@ async fn installer_progress(
     total: u64,
     on_progress: &impl Fn(Progress),
 ) -> std::io::Result<Vec<String>> {
-    // Java prints paths in the system code page, so lines are not always valid UTF-8.
+    // Java writes paths using the system code page. Some lines won't decode as UTF-8.
     let mut stdout = BufReader::new(stdout);
     let mut buffer = Vec::new();
     let mut tail = VecDeque::with_capacity(OUTPUT_TAIL_LINES);
@@ -621,8 +619,7 @@ async fn installer_progress(
     Ok(tail.into())
 }
 
-/// `install_profile.json` of the old installers: the version to write and where the Forge jar
-/// inside the installer goes.
+/// The version profile and destination of the bundled Forge JAR in an older `install_profile.json`.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LegacyProfile {
@@ -650,7 +647,7 @@ struct LegacyVersion {
 struct LegacyLibrary {
     name: String,
     url: Option<String>,
-    /// `false` marks libraries only the server needs.
+    /// `false` marks server-only libraries.
     clientreq: Option<bool>,
     natives: Option<serde_json::Value>,
 }
@@ -664,8 +661,8 @@ fn read_legacy_profile(installer: &Path) -> Option<LegacyProfile> {
     serde_json::from_str(&text).ok()
 }
 
-/// Writes the version the old installer would have and unpacks its Forge jar. Libraries
-/// get the same downloads as any other, so they come through mirrors too.
+/// Writes the old installer's version profile and extracts its Forge JAR. The usual library
+/// downloader handles the rest, including mirrors.
 async fn install_legacy(
     dirs: &GameDirs,
     id: &str,
@@ -708,8 +705,8 @@ async fn install_legacy(
     crate::fs::write_atomic(&path, &serde_json::to_vec_pretty(&version)?).await
 }
 
-/// The old version format in the shape the newer installers write. Natives stay with the
-/// game version, which describes them for every platform.
+/// Converts an old profile to the format newer installers write. Keep native libraries in the game
+/// profile, which covers every platform.
 fn legacy_version_json(version: &LegacyVersion) -> serde_json::Value {
     let libraries: Vec<serde_json::Value> = version
         .libraries

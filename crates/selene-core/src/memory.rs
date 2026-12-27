@@ -12,12 +12,11 @@ pub async fn for_game(game_dir: &Path, total_mb: u64) -> Result<u32> {
     ))
 }
 
-/// Memory to give the game when the player has not picked an amount.
+/// Memory to allocate when the player hasn't set a limit.
 ///
-/// Newer vanilla versions want 3 GB; mods add up, so bigger packs get more. The game never
-/// gets more than half of the computer's memory and always leaves 2 GB for the system, so the
-/// rest of the PC does not start swapping. Half is taken of the memory as sold: Windows reports
-/// a little less, since the graphics chip keeps some for itself.
+/// Start with 3 GB for recent vanilla versions and allow more for larger packs. Cap the game at
+/// half the installed RAM and leave at least 2 GB for the OS to avoid swapping. Use nominal
+/// capacity for the half-RAM limit because Windows reports less when the GPU reserves memory.
 pub fn recommended_mb(total_mb: u64, mod_count: usize) -> u32 {
     let wanted: u64 = match mod_count {
         0 => 3072,
@@ -32,7 +31,7 @@ pub fn recommended_mb(total_mb: u64, mod_count: usize) -> u32 {
     u32::try_from(wanted.min(ceiling).max(MIN_MB)).unwrap_or(u32::MAX)
 }
 
-/// The most a player can pick: everything except what the system needs to stay usable.
+/// Maximum the player can select while leaving enough memory for the OS.
 pub fn max_mb(total_mb: u64) -> u32 {
     u32::try_from(total_mb.saturating_sub(SYSTEM_RESERVE_MB).max(MIN_MB)).unwrap_or(u32::MAX)
 }

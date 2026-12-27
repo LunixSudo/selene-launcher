@@ -1,7 +1,7 @@
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 
-/// Local test files. Requests for unknown paths always get a 404.
+/// Local test files. Unknown paths return 404.
 pub(crate) async fn serve(files: &[(&str, &[u8])]) -> String {
     let replies: Vec<_> = files
         .iter()
@@ -47,8 +47,8 @@ pub(crate) async fn serve_responses(files: &[(&str, &'static str, &[u8])]) -> St
     format!("http://{address}")
 }
 
-/// Serve one broken response, then the expected payload only if the caller
-/// retries on a new connection without negotiating compression.
+/// Send a broken response first. Return the file only on a fresh connection with compression
+/// negotiation off.
 pub(crate) async fn retry_identity(first: &'static str, ok: &'static [u8]) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();

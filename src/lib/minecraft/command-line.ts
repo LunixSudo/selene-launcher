@@ -13,7 +13,7 @@ export interface CommandLine {
   prefix: string;
 }
 
-// Spaces inside a component, selector or SNBT string belong to the same argument.
+// Spaces inside components, selectors and SNBT strings stay in the same argument.
 function wordEnd(text: string, start: number) {
   let quote = "";
   let depth = 0;

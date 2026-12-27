@@ -14,7 +14,7 @@ interface Thumbnail {
   savedAt: number;
 }
 
-// Keep the first screen of recently opened folders ready for the next paint.
+// Keep the first screen of thumbnails ready when the player goes back to a recent folder.
 const recent = new Map<string, Thumbnail | null>();
 const restoring = new Map<string, Promise<Thumbnail | undefined>>();
 const refreshing = new Map<string, Promise<Thumbnail | undefined>>();
@@ -47,7 +47,7 @@ async function trim(cache: Cache) {
   }
 }
 
-// Only keep a small, locally encoded thumbnail, never the original full-size response.
+// Save only a small thumbnail encoded locally. Never keep the full image response.
 async function save(cache: Cache, url: string, icon: Thumbnail) {
   const response = new Response(icon.src, { headers: { "X-Saved": String(icon.savedAt) } });
   await cache.put(url, response);
@@ -63,7 +63,7 @@ async function read(cache: Cache, url: string) {
   return { src, savedAt: Number(response.headers.get("X-Saved")) };
 }
 
-/** A folder preview may read local thumbnails, but only visible rows can go online. */
+/** Folder previews can read local thumbnails. Only fetch missing ones for visible rows. */
 export async function restoreAddonIcon(url: string) {
   if (!url.startsWith("https://")) return;
   const known = recent.get(url);
@@ -76,7 +76,7 @@ export async function restoreAddonIcon(url: string) {
   restoring.set(url, task);
   try {
     const icon = await task;
-    // A miss still permits a later download once the file list has been checked.
+    // A cache miss can still trigger a download after we check the file list.
     remember(url, icon ?? null);
     return icon;
   } finally {
@@ -94,7 +94,7 @@ async function download(url: string, cache: Cache) {
   if (!src) return;
   const icon = { src, savedAt: Date.now() };
   remember(url, icon);
-  // A full disk cache must not delay or discard a thumbnail we can already display.
+  // Show the thumbnail even if the disk cache is full or slow to write.
   void save(cache, url, icon).catch(() => {});
   return icon;
 }
@@ -167,7 +167,7 @@ export function addonIcon(url: string, online: boolean): Attachment<HTMLImageEle
       if (icon) {
         display(icon);
       } else if (!saved) {
-        // Some hosts permit an ordinary image but not drawing it onto a canvas.
+        // Some hosts let the browser show an image but block reading its pixels from a canvas.
         node.hidden = false;
         node.src = url;
       }

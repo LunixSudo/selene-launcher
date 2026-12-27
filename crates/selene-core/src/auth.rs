@@ -1,5 +1,5 @@
-//! Sign-in with a Microsoft account, as the official launcher does it:
-//! Microsoft OAuth, then Xbox Live, then XSTS, then Minecraft Services.
+//! Signs in through Microsoft OAuth, Xbox Live, XSTS and Minecraft Services in the same order as
+//! the official launcher.
 
 use std::time::{Duration, SystemTime};
 
@@ -66,8 +66,8 @@ pub enum AuthError {
     },
 }
 
-/// Tokens never derive `Debug` or `Serialize`, so a log line or an answer to the window
-/// cannot carry them by accident.
+/// Keep `Debug` and `Serialize` off tokens so we can't accidentally log them or pass them to the
+/// window.
 #[derive(Clone)]
 pub struct MicrosoftTokens {
     pub access_token: String,
@@ -110,7 +110,7 @@ pub struct Cape {
     pub alias: String,
 }
 
-/// A sign-in waiting for the user to finish in their browser.
+/// A sign-in waiting for the user to finish in the browser.
 pub struct LoginRequest {
     pub url: Url,
     listener: TcpListener,
@@ -156,7 +156,7 @@ struct MinecraftLoginResponse {
 }
 
 impl LoginRequest {
-    /// Opens a local port for Microsoft to redirect back to and builds the URL to show the user.
+    /// Opens a local port for the Microsoft redirect and builds the sign-in URL.
     ///
     /// # Panics
     ///
@@ -196,7 +196,7 @@ impl LoginRequest {
         })
     }
 
-    /// Waits for the browser to come back and exchanges the code for Microsoft tokens.
+    /// Waits for the browser redirect and exchanges the code for Microsoft tokens.
     pub async fn finish(self, client: &Client) -> Result<MicrosoftTokens> {
         let code = loop {
             let (mut stream, _) = self
@@ -204,8 +204,8 @@ impl LoginRequest {
                 .accept()
                 .await
                 .map_err(|err| Error::io("127.0.0.1", err))?;
-            // Browsers open spare connections that never send anything; waiting on one of
-            // them would hold up the real redirect behind it.
+            // A browser can open a spare connection and send nothing. Waiting for it here would
+            // block the real redirect.
             let mut request_line = String::new();
             let mut reader = BufReader::new(&mut stream);
             let read = reader.read_line(&mut request_line);
@@ -216,7 +216,7 @@ impl LoginRequest {
                 continue;
             }
 
-            // Browsers also ask for /favicon.ico; only the request carrying our state counts.
+            // The browser may also request /favicon.ico. Only accept the redirect with our state.
             let Some(result) = parse_callback(&request_line, &self.state) else {
                 let _ = stream
                     .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
@@ -246,7 +246,7 @@ impl LoginRequest {
     }
 }
 
-/// Sign-in on another device: the user opens `verification_uri` and types `user_code`.
+/// Signs in on another device. The user enters `user_code` at `verification_uri`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct DeviceLogin {
     pub user_code: String,
@@ -272,7 +272,7 @@ impl DeviceLogin {
         parse_response(response, "Microsoft").await
     }
 
-    /// Polls until the user finishes, gives up, or the code expires.
+    /// Polls until the user signs in, cancels or lets the code expire.
     pub async fn finish(self, client: &Client) -> Result<MicrosoftTokens> {
         let deadline = SystemTime::now() + Duration::from_secs(self.expires_in);
         let mut interval = Duration::from_secs(self.interval.max(1));
@@ -320,7 +320,7 @@ pub async fn refresh(client: &Client, refresh_token: &str) -> Result<MicrosoftTo
     )
     .await
     .map_err(|err| match err {
-        // Microsoft answers 400 `invalid_grant` once a refresh token has expired or been revoked.
+        // Microsoft returns HTTP 400 with `invalid_grant` for an expired or revoked refresh token.
         Error::Auth(AuthError::Service {
             status: StatusCode::BAD_REQUEST,
             ..
@@ -329,13 +329,13 @@ pub async fn refresh(client: &Client, refresh_token: &str) -> Result<MicrosoftTo
     })
 }
 
-/// A Minecraft Services token for an account that may not have a player yet.
+/// A Minecraft Services token for an account that may still need a player profile.
 pub struct MinecraftToken {
     pub access_token: String,
     pub expires_at: SystemTime,
 }
 
-/// Trades a Microsoft access token for a Minecraft session and checks that the game is owned.
+/// Exchanges a Microsoft access token for a Minecraft session and checks game ownership.
 pub async fn minecraft_login(
     client: &Client,
     microsoft_access_token: &str,
@@ -349,7 +349,7 @@ pub async fn minecraft_login(
     })
 }
 
-/// Trades a Microsoft access token for a Minecraft Services token, through Xbox Live.
+/// Exchanges a Microsoft access token for a Minecraft Services token through Xbox Live.
 pub async fn minecraft_token(
     client: &Client,
     microsoft_access_token: &str,
@@ -392,7 +392,7 @@ pub async fn minecraft_token(
     })
 }
 
-/// A missing profile means the account has never owned the game.
+/// Fetches the Minecraft profile. A 404 maps to `AuthError::GameNotOwned`.
 pub async fn fetch_profile(client: &Client, minecraft_access_token: &str) -> Result<Profile> {
     let response = send_to_services(|| {
         Ok(client
@@ -424,7 +424,7 @@ async fn xsts_authorize(client: &Client, xbox_token: &str) -> Result<XboxRespons
     parse_response(response, "XSTS").await
 }
 
-/// Mojang hands out texture links over plain HTTP, which the window refuses to load.
+/// Mojang returns HTTP texture URLs. The window only loads these textures over HTTPS.
 fn secure_url<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<String, D::Error> {
@@ -487,8 +487,7 @@ pub(crate) async fn parse_response<T: DeserializeOwned>(
     Ok(response.json().await?)
 }
 
-/// Minecraft Services answers a burst of requests with 429 and now and then fails with a
-/// 5xx. Such answers are tried again a few times, waiting as long as the server asks.
+/// Retries HTTP 429 and 5xx responses from Minecraft Services. Honors the server's retry delay.
 pub(crate) async fn send_to_services(
     request: impl Fn() -> Result<RequestBuilder>,
 ) -> Result<Response> {
@@ -510,8 +509,8 @@ pub(crate) async fn send_to_services(
     }
 }
 
-/// Pulls the authorization code out of the redirect's request line, e.g.
-/// `GET /?code=...&state=... HTTP/1.1`. Returns `None` for unrelated requests.
+/// Reads the authorization code from a redirect such as `GET /?code=...&state=... HTTP/1.1`.
+/// Returns `None` for unrelated requests.
 fn parse_callback(request_line: &str, expected_state: &str) -> Option<Result<String>> {
     let target = request_line.split_whitespace().nth(1)?;
     let url = Url::parse("http://localhost").ok()?.join(target).ok()?;
@@ -521,8 +520,7 @@ fn parse_callback(request_line: &str, expected_state: &str) -> Option<Result<Str
             .map(|(_, value)| value.into_owned())
     };
 
-    // Anything else on the machine can reach this port, so a request without our state is
-    // ignored instead of ending the sign-in.
+    // Any local process can reach this port. Keep waiting if the request doesn't carry our state.
     if param("state")? != expected_state {
         return None;
     }

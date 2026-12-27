@@ -2,8 +2,8 @@
 all-features = true
 
 [advisories]
-# Crates nobody maintains any more are reported only when the launcher depends on them
-# directly: the ones deep inside Tauri's tree are not ours to replace.
+# Report unmaintained crates we depend on directly. Tauri has to replace the ones it pulls in
+# further down the tree.
 unmaintained = "workspace"
 
 [licenses]

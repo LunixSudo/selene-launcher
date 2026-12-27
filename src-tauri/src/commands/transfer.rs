@@ -1,5 +1,5 @@
-//! The launcher's settings in one file, to take them to another PC. Accounts stay out: their
-//! tokens belong to this PC's credential store.
+//! Exports settings to a single file for another PC. Leave accounts out because their tokens belong
+//! to this PC's credential store.
 
 use std::path::PathBuf;
 
@@ -13,14 +13,14 @@ use crate::state::Launcher;
 
 const FORMAT: &str = "selene-launcher-settings";
 const VERSION: u32 = 1;
-/// Settings take a few kilobytes; a bigger file is something else picked by mistake.
+/// Settings take a few kilobytes. Reject large files picked by mistake.
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct SettingsFile {
     format: String,
     version: u32,
-    /// What the interface keeps: the look, presets and how the launcher behaves.
+    /// The UI saves appearance, presets and launcher preferences here.
     interface: Value,
     launcher: Config,
 }
@@ -48,8 +48,8 @@ pub async fn export_settings(
     Ok(())
 }
 
-/// Reads a settings file and puts its launcher part into effect. The interface part goes back
-/// to the page, which checks every value of it the way it checks its own saved settings.
+/// Applies the launcher settings from the file. The page checks each UI value the same way it
+/// checks locally saved settings.
 #[tauri::command]
 pub async fn import_settings(
     launcher: State<'_, Launcher>,
