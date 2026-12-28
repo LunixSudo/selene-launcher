@@ -41,8 +41,11 @@ and there is no cracked mode.
 
 - Every version from the first alphas to the newest snapshots, with the right Java
   downloaded for each.
-- Fabric, Quilt, Forge (from 1.7.10) and NeoForge. Forge and NeoForge run their own
-  installer in the background, without windows.
+- Fabric, Quilt, Forge and NeoForge. Pick an older version of Minecraft to see which
+  loaders work with it. For example, 1.8.9 also has Legacy Fabric, Ornithe with Fabric
+  or Quilt, and LiteLoader. On some versions you can pick Rift or Risugami's ModLoader.
+- For Forge on 1.7.2, Selene asks before it installs LegacyJavaFixer. It goes in
+  `mods/1.7.2` so other versions won't load it. Selene leaves disabled copies alone.
 - Selene downloads the game in advance. If the connection drops and the source supports
   resuming a transfer, Selene can continue where it left off.
 - Automatic memory: from 3 GB for vanilla up to 10 GB for big packs, at most half of the RAM.
@@ -53,6 +56,9 @@ and there is no cracked mode.
   bundled for that exact build. New builds without a SHA-256 use Purpur directly.
 - If Mojang's Java is unavailable, Selene can install Eclipse Temurin from
   [Adoptium](https://adoptium.net/) or TUNA, or [Azul Zulu](https://www.azul.com/downloads/).
+  On Windows, Selene picks Temurin or Zulu for Risugami's ModLoader and for Forge
+  on Minecraft 1.5.2 and earlier, 1.13.2, 1.14.2 and 1.14.3. Forge on 1.6.1 through
+  1.6.4 and 1.7.2 needs Mojang's Java 8. You can pick your own Java for each instance.
 
 ### Instances
 
@@ -82,6 +88,8 @@ and there is no cracked mode.
 - Pick a modpack version and keep your own add-ons when updating. Import and export
   `.mrpack` and CurseForge `.zip` files. Drop several archives onto the window at once.
   Each instance lists any files you need to download by hand.
+  Selene can copy instances with Legacy Fabric, Ornithe, LiteLoader, Rift or ModLoader
+  locally. Export to these two pack formats is unavailable for those loaders.
 - In Instances, choose **From other launchers**. All available instances start selected.
   Clear the ones you want to skip, then choose **Copy**.
   Selene checks the usual folders for Minecraft Launcher, Prism Launcher, MultiMC, PolyMC,
@@ -200,8 +208,10 @@ again after an update that changes it.
 
 ## Building
 
-Requirements: Rust (rustup installs the version pinned in `rust-toolchain.toml`), Node.js 26,
-pnpm 12.30.1 and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS.
+Install Rust via rustup, JDK 21 or 25, Node.js 26, pnpm 12.30.1 and the
+[Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS.
+Rustup reads the version from `rust-toolchain.toml`. Set `JAVA_HOME` to your JDK or put
+`javac` and `jar` on your PATH.
 
 ```sh
 pnpm install

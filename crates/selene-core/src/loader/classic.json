@@ -1,0 +1,2306 @@
+{
+  "standard": {
+    "fabric": ["1.14.4", "1.14.3", "1.14.2", "1.14.1", "1.14"],
+    "forge": [
+      "1.14.4",
+      "1.14.3",
+      "1.14.2",
+      "1.13.2",
+      "1.12.2",
+      "1.12.1",
+      "1.12",
+      "1.11.2",
+      "1.11",
+      "1.10.2",
+      "1.10",
+      "1.9.4",
+      "1.9",
+      "1.8.9",
+      "1.8.8",
+      "1.8",
+      "1.7.10",
+      "1.7.2"
+    ],
+    "quilt": ["1.14.4"]
+  },
+  "shared": {
+    "fabric": [
+      "org.ow2.asm:asm:9.10.1",
+      "org.ow2.asm:asm-analysis:9.10.1",
+      "org.ow2.asm:asm-commons:9.10.1",
+      "org.ow2.asm:asm-tree:9.10.1",
+      "org.ow2.asm:asm-util:9.10.1",
+      "net.fabricmc:sponge-mixin:0.17.5+mixin.0.8.7"
+    ],
+    "quilt": [
+      "net.fabricmc:sponge-mixin:0.17.4+mixin.0.8.7",
+      "org.quiltmc:quilt-json5:1.0.4+final",
+      "org.ow2.asm:asm:9.10.1",
+      "org.ow2.asm:asm-analysis:9.10.1",
+      "org.ow2.asm:asm-commons:9.10.1",
+      "org.ow2.asm:asm-tree:9.10.1",
+      "org.ow2.asm:asm-util:9.10.1",
+      "org.quiltmc:quilt-config:1.3.3"
+    ]
+  },
+  "fml": {
+    "argo-2.25.jar": {
+      "url": "https://files.prismlauncher.org/fmllibs/argo-2.25.jar",
+      "size": 123642,
+      "sha256": "23c0d36b2a2fb96e4ade1f5f9773a3a4995b72de730a40519b5b85f4139e4f20"
+    },
+    "argo-small-3.2.jar": {
+      "url": "https://files.prismlauncher.org/fmllibs/argo-small-3.2.jar",
+      "size": 91333,
+      "sha256": "9a3d63f25122930933b901e5bff0567cc6a09c0de28ca3a05f84ca95a9d822c6"
+    },
+    "asm-all-4.0.jar": {
+      "url": "https://files.prismlauncher.org/fmllibs/asm-all-4.0.jar",
+      "size": 212767,
+      "sha256": "3a927e615f0b521ea10e051d38030cc50a7cd2bc8f716b959050c178792b6e82"
+    },
+    "asm-all-4.1.jar": {
+      "url": "https://files.prismlauncher.org/fmllibs/asm-all-4.1.jar",
+      "size": 214592,
+      "sha256": "165b583b0b548405dd97019666f94a86ee1d1e3af227ae4dc82c6e27d6885bb1"
+    },
+    "bcprov-jdk15on-147.jar": {
+      "url": "https://files.prismlauncher.org/fmllibs/bcprov-jdk15on-147.jar",
+      "size": 1997327,
+      "sha256": "7fb12d09f041c294f08a0a51a2808438092273b51628eecaf2e0d0030b7556f5"
+    },
+    "bcprov-jdk15on-148.jar": {
+      "url": "https://files.prismlauncher.org/fmllibs/bcprov-jdk15on-148.jar",
+      "size": 2318161,
+      "sha256": "804b7e2e3b9ac771dfd3b43de16666ac6008f8600f48f28ddc94e39a114e2288"
+    },
+    "deobfuscation_data_1.5.1.zip": {
+      "url": "https://files.prismlauncher.org/fmllibs/deobfuscation_data_1.5.1.zip",
+      "size": 200886,
+      "sha256": "4c3b840f36846e94b3d40d44595849cd605a1a96b96cd4fa9d8ab58ded2b6a4a"
+    },
+    "deobfuscation_data_1.5.2.zip": {
+      "url": "https://files.prismlauncher.org/fmllibs/deobfuscation_data_1.5.2.zip",
+      "size": 201404,
+      "sha256": "538fcf0fa9c033f0ed81db06852a652de5cac42acc58c6c5aa221ba1f866d1ec"
+    },
+    "deobfuscation_data_1.5.zip": {
+      "url": "https://files.prismlauncher.org/fmllibs/deobfuscation_data_1.5.zip",
+      "size": 200547,
+      "sha256": "03d159beb025971d84acd7454b181e3e5549629c4ebda371d4cf4588412802fd"
+    },
+    "guava-12.0.1.jar": {
+      "url": "https://files.prismlauncher.org/fmllibs/guava-12.0.1.jar",
+      "size": 1795932,
+      "sha256": "ec7f9928bc0cd5ca36b32bc3965055c49843d69ac1a9ccf380fdcc3f686af7fc"
+    },
+    "guava-14.0-rc3.jar": {
+      "url": "https://files.prismlauncher.org/fmllibs/guava-14.0-rc3.jar",
+      "size": 2189140,
+      "sha256": "0c77cd986e6addd3a7a2daf8cdd0df76d28f21c1c3cc0d4d1c70855ab482b373"
+    },
+    "scala-library.jar": {
+      "url": "https://files.prismlauncher.org/fmllibs/scala-library.jar",
+      "size": 7114640,
+      "sha256": "b616fa1b3c22c66b50cb6ca28dff6c6341f2ac1cba170ebaa0a7b5d09c220af8"
+    }
+  },
+  "artifacts": {
+    "com.github.Chocohead:rift:d4cd7b00baf9a699356fb7aed036bd0d426cbf30": {
+      "url": "https://jitpack.io/com/github/Chocohead/rift/d4cd7b00baf9a699356fb7aed036bd0d426cbf30/rift-d4cd7b00baf9a699356fb7aed036bd0d426cbf30.jar",
+      "size": 158673,
+      "sha256": "a09c983bc39da2ff02037be238bfa4f720854391fe187a3a47b13491343379bd"
+    },
+    "com.mumfrey:liteloader:1.10-SNAPSHOT": {
+      "url": "https://bmclapi2.bangbang93.com/maven/com/mumfrey/liteloader/1.10-SNAPSHOT/liteloader-1.10-SNAPSHOT.jar",
+      "size": 1397049,
+      "sha256": "37fd1433112abf554ea11a3dcb835efded7d9d2b8ef0932a3d3341065ce19ba1"
+    },
+    "com.mumfrey:liteloader:1.10.2": {
+      "url": "https://bmclapi2.bangbang93.com/maven/com/mumfrey/liteloader/1.10.2/liteloader-1.10.2.jar",
+      "size": 1477661,
+      "sha256": "06f81c56c5546de10b6c302173d533c56fac183729d21f46605e872d9a2e0623"
+    },
+    "com.mumfrey:liteloader:1.11-SNAPSHOT": {
+      "url": "https://bmclapi2.bangbang93.com/maven/com/mumfrey/liteloader/1.11-SNAPSHOT/liteloader-1.11-SNAPSHOT.jar",
+      "size": 1577336,
+      "sha256": "07550fd53387aa79e7862574c34042024f94fe0a7a5f42b55ef956d15bbe1943"
+    },
+    "com.mumfrey:liteloader:1.11.2-SNAPSHOT": {
+      "url": "https://bmclapi2.bangbang93.com/maven/com/mumfrey/liteloader/1.11.2-SNAPSHOT/liteloader-1.11.2-SNAPSHOT.jar",
+      "size": 1685422,
+      "sha256": "f063b4c03bb01993bfbc5bda2e74a15e9a22a98933a61e9c823e2cc1f07f2a60"
+    },
+    "com.mumfrey:liteloader:1.12-SNAPSHOT": {
+      "url": "https://bmclapi2.bangbang93.com/maven/com/mumfrey/liteloader/1.12-SNAPSHOT/liteloader-1.12-SNAPSHOT.jar",
+      "size": 1687699,
+      "sha256": "24fe09c49bb823a1685b4bc5f35f63c7a8c15e51e863dea5a3700f3cad3f08ad"
+    },
+    "com.mumfrey:liteloader:1.12.1-SNAPSHOT": {
+      "url": "https://bmclapi2.bangbang93.com/maven/com/mumfrey/liteloader/1.12.1-SNAPSHOT/liteloader-1.12.1-SNAPSHOT.jar",
+      "size": 1687807,
+      "sha256": "cf2b8f1cf7d20f5774b39bcaf96efe8448aac5aaed07b5230d449042b3c36a13"
+    },
+    "com.mumfrey:liteloader:1.12.2-SNAPSHOT": {
+      "url": "https://bmclapi2.bangbang93.com/maven/com/mumfrey/liteloader/1.12.2-SNAPSHOT/liteloader-1.12.2-SNAPSHOT.jar",
+      "size": 1680383,
+      "sha256": "d7d6dbfb704e5e4393d4337c4af0ba21f680a6d42b36ddae4a2c7db59885d30e"
+    },
+    "com.mumfrey:liteloader:1.5.2_01": {
+      "url": "https://bmclapi2.bangbang93.com/maven/com/mumfrey/liteloader/1.5.2/liteloader-1.5.2.jar",
+      "size": 47065,
+      "sha256": "e983307c3dc0a58480a508fd8afde78429d280af701b473d012a989ad89715e8"
+    },
+    "com.mumfrey:liteloader:1.6.2_04": {
+      "url": "https://bmclapi2.bangbang93.com/maven/com/mumfrey/liteloader/1.6.2/liteloader-1.6.2.jar",
+      "size": 75151,
+      "sha256": "7e3f1dd102fba27f82efed7acf63fcde160cbac4ea9014beba7c7cab5d076acd"
+    },
+    "com.mumfrey:liteloader:1.6.4_01": {
+      "url": "https://bmclapi2.bangbang93.com/maven/com/mumfrey/liteloader/1.6.4/liteloader-1.6.4.jar",
+      "size": 86442,
+      "sha256": "64a85150c0bff4ca59da691ec989f0364b856b1ab9fb450864e13b254e69161b"
+    },
+    "com.mumfrey:liteloader:1.7.10_04": {
+      "url": "https://bmclapi2.bangbang93.com/maven/com/mumfrey/liteloader/1.7.10/liteloader-1.7.10.jar",
+      "size": 533903,
+      "sha256": "a30e91e7abfcf482fd740893a207e2e00eb6a24d3909bfa2939a13b3c1703b7b"
+    },
+    "com.mumfrey:liteloader:1.7.2_05": {
+      "url": "https://bmclapi2.bangbang93.com/maven/com/mumfrey/liteloader/1.7.2/liteloader-1.7.2.jar",
+      "size": 279127,
+      "sha256": "a0bc8eab102951f6166eaf983a259e3ef637bbf465cc3e77deb41fbaa6f3e060"
+    },
+    "com.mumfrey:liteloader:1.8": {
+      "url": "https://bmclapi2.bangbang93.com/maven/com/mumfrey/liteloader/1.8/liteloader-1.8.jar",
+      "size": 666286,
+      "sha256": "686efce04e1288d98f54ed6d21a4d78396a3d55b6a9517bdded39d3602d33dc3"
+    },
+    "com.mumfrey:liteloader:1.8.9-SNAPSHOT": {
+      "url": "https://bmclapi2.bangbang93.com/maven/com/mumfrey/liteloader/1.8.9-SNAPSHOT/liteloader-1.8.9-SNAPSHOT.jar",
+      "size": 1280555,
+      "sha256": "63a5ee3e0bb633176458bcc7ba014df9f72ea185c86a23dfb81723ad29cc4b03"
+    },
+    "com.mumfrey:liteloader:1.9-SNAPSHOT": {
+      "url": "https://bmclapi2.bangbang93.com/maven/com/mumfrey/liteloader/1.9-SNAPSHOT/liteloader-1.9-SNAPSHOT.jar",
+      "size": 1380321,
+      "sha256": "a685eb2bacddbd84536c48e59df2dec2780510f4e77db835fa8b0ed2de65a605"
+    },
+    "com.mumfrey:liteloader:1.9.4": {
+      "url": "https://bmclapi2.bangbang93.com/maven/com/mumfrey/liteloader/1.9.4/liteloader-1.9.4.jar",
+      "size": 1404060,
+      "sha256": "0107a237fd59f71f75141def6536971b61eac76110f2943d4e6311e85ea19f4d"
+    },
+    "lzma:lzma:0.0.1": {
+      "url": "https://libraries.minecraft.net/lzma/lzma/0.0.1/lzma-0.0.1.jar",
+      "size": 5762,
+      "sha256": "0c3085cb93c3ef95d731c274b6f2dd195aa0405fe9328d69cab7f5e899d5e124"
+    },
+    "modloadermp:client:1.0": {
+      "url": "https://b2.mcarchive.net/file/mcarchive/9183a9fde186ca779c68d43f545e487e83ffe987cc7fea99d4aa17f253fd2cb9/ModLoaderMp%201.0.0.zip",
+      "size": 24636,
+      "sha256": "9183a9fde186ca779c68d43f545e487e83ffe987cc7fea99d4aa17f253fd2cb9"
+    },
+    "modloadermp:client:1.1": {
+      "url": "https://b2.mcarchive.net/file/mcarchive/40028c72b76d181189eaaa66d04a2014d89975e0e8a843379d3a19eb5d96213e/ModLoaderMp%201.1%20v2.1.zip",
+      "size": 24682,
+      "sha256": "40028c72b76d181189eaaa66d04a2014d89975e0e8a843379d3a19eb5d96213e"
+    },
+    "modloadermp:client:1.2.3": {
+      "url": "https://b2.mcarchive.net/file/mcarchive/b6bc6d0a4fa21361429f39c2847fa47420e60d54263f9a4abc2fe74dea6814c8/ModLoaderMP%201.2.3%20v3.zip",
+      "size": 26322,
+      "sha256": "b6bc6d0a4fa21361429f39c2847fa47420e60d54263f9a4abc2fe74dea6814c8"
+    },
+    "modloadermp:client:1.2.4": {
+      "url": "https://b2.mcarchive.net/file/mcarchive/30fc0c1b7dd9693c19fb419353bf9b0533d4d3248772ca93b6f5b78bbc70e5d6/ModLoaderMP%201.2.4%20v1.zip",
+      "size": 26513,
+      "sha256": "30fc0c1b7dd9693c19fb419353bf9b0533d4d3248772ca93b6f5b78bbc70e5d6"
+    },
+    "net.fabricmc:fabric-loader:0.20.1": {
+      "url": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar",
+      "size": 1988880,
+      "sha256": "d0c5a082e07410aaff9de7ab196aa6b4236002870f9ba3ad5c1260fcce5110ad"
+    },
+    "net.fabricmc:sponge-mixin:0.17.4+mixin.0.8.7": {
+      "url": "https://maven.fabricmc.net/net/fabricmc/sponge-mixin/0.17.4+mixin.0.8.7/sponge-mixin-0.17.4+mixin.0.8.7.jar",
+      "size": 1539080,
+      "sha256": "1f0ae44db7295f8626f33b1dc0ad7f043d8954a8d6847247875fcc5dfcecc934"
+    },
+    "net.fabricmc:sponge-mixin:0.17.5+mixin.0.8.7": {
+      "url": "https://maven.fabricmc.net/net/fabricmc/sponge-mixin/0.17.5+mixin.0.8.7/sponge-mixin-0.17.5+mixin.0.8.7.jar",
+      "size": 1551593,
+      "sha256": "03f0065023bfc3045d71bfb99872451d9ad5a0800a5a0dac34ab8c7d5c134f5d"
+    },
+    "net.legacyfabric:intermediary:1.10.2": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.10.2/intermediary-1.10.2.jar",
+      "size": 177157,
+      "sha256": "104a131c71185f420b198e2088aa7ba913fb8e565316aae9bdc1e49b57f8794b"
+    },
+    "net.legacyfabric:intermediary:1.11.2": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.11.2/intermediary-1.11.2.jar",
+      "size": 182570,
+      "sha256": "5ad859e145d0a1736573464f94b5cd79a0f8847d31b460fa064d1bdfd67b2d31"
+    },
+    "net.legacyfabric:intermediary:1.12.2": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.12.2/intermediary-1.12.2.jar",
+      "size": 198260,
+      "sha256": "f980d52f1ba8be6803c76a5582a86b46052432ba213d485e22e3dd6eed8506df"
+    },
+    "net.legacyfabric:intermediary:1.13.2": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.13.2/intermediary-1.13.2.jar",
+      "size": 259407,
+      "sha256": "dc0bbb600093c29c6b602bac4c3339694ada86557c777977039ca2bedbe079ad"
+    },
+    "net.legacyfabric:intermediary:1.3.1": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.3.1/intermediary-1.3.1.jar",
+      "size": 83476,
+      "sha256": "9de0f1942a1dd009836621657804d3bad916b4d6d4686c9e300c05548282a1c8"
+    },
+    "net.legacyfabric:intermediary:1.3.2": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.3.2/intermediary-1.3.2.jar",
+      "size": 83513,
+      "sha256": "0d4243dbdb91e1024abcfbdd96e2bfd10b3002417ac92122b38c6bd09186a1cc"
+    },
+    "net.legacyfabric:intermediary:1.4.2": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.4.2/intermediary-1.4.2.jar",
+      "size": 90952,
+      "sha256": "62e854ae30c852c682c1cf12595cae34d7e54de21448438ebdd1eabf98ba3b4e"
+    },
+    "net.legacyfabric:intermediary:1.4.4": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.4.4/intermediary-1.4.4.jar",
+      "size": 92719,
+      "sha256": "74bb9629dd064312d8241521aeb44a92ebaa23419cdc835cfcefda5213582b9e"
+    },
+    "net.legacyfabric:intermediary:1.4.5": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.4.5/intermediary-1.4.5.jar",
+      "size": 92715,
+      "sha256": "9ba65e3d1175a98e8cb281fc5512c88e8240fa00f4d4ef57e08701254eac2e9a"
+    },
+    "net.legacyfabric:intermediary:1.4.6": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.4.6/intermediary-1.4.6.jar",
+      "size": 93338,
+      "sha256": "ef1c0698d81fe631918e0b8e79eb78c650697764d76a919dcafcf834b5fd5074"
+    },
+    "net.legacyfabric:intermediary:1.4.7": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.4.7/intermediary-1.4.7.jar",
+      "size": 93335,
+      "sha256": "16b0b35cdbeb6e7b990345fef00ffc2af12048966b1832b6f7b6c8f386b7316e"
+    },
+    "net.legacyfabric:intermediary:1.5": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.5/intermediary-1.5.jar",
+      "size": 103207,
+      "sha256": "1d6b27fb782544a1e4df67fa52daab248d2938d3cc3e5e6fd50cd5bb6a07ad49"
+    },
+    "net.legacyfabric:intermediary:1.5.1": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.5.1/intermediary-1.5.1.jar",
+      "size": 103378,
+      "sha256": "954f1f71c92dbe5c45a9d8544bdc26ef364c0b993e89a8b1427f8229d7a20258"
+    },
+    "net.legacyfabric:intermediary:1.5.2": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.5.2/intermediary-1.5.2.jar",
+      "size": 103678,
+      "sha256": "4050940ad0d2f5e1f78ee7b5c52615a9f4a3a3bbca1de63f27cb69f54b5282f9"
+    },
+    "net.legacyfabric:intermediary:1.6.1": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.6.1/intermediary-1.6.1.jar",
+      "size": 90547,
+      "sha256": "09cc3a2437ce0aaeef50f89941b5763d4e73ed798f0a7f3238e9765712b09de1"
+    },
+    "net.legacyfabric:intermediary:1.6.2": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.6.2/intermediary-1.6.2.jar",
+      "size": 90806,
+      "sha256": "2d917dce1ec52dad0c17f1a730e3f6de926861b7f241a5cf2479bc35dc9e9972"
+    },
+    "net.legacyfabric:intermediary:1.6.4": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.6.4/intermediary-1.6.4.jar",
+      "size": 91022,
+      "sha256": "4cc48b771f70c299e7700f2987fff620e2e1d203d999a01fb52f4288b3eb1962"
+    },
+    "net.legacyfabric:intermediary:1.7.10": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.10/intermediary-1.7.10.jar",
+      "size": 113936,
+      "sha256": "ba6908f7b7bb627dfe26d6f6263befbb46b9d0fea18fbd3678e8bce21f099171"
+    },
+    "net.legacyfabric:intermediary:1.7.2": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.2/intermediary-1.7.2.jar",
+      "size": 108194,
+      "sha256": "a3fbe64f3a914f4fc4b61f96910068f8e0c815fa299902803c12b717c023a3c3"
+    },
+    "net.legacyfabric:intermediary:1.7.3": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.3/intermediary-1.7.3.jar",
+      "size": 113089,
+      "sha256": "4da43103e805d9a82d11af2d7269fde1071983131b9c593f4126759a70fc2d13"
+    },
+    "net.legacyfabric:intermediary:1.7.4": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.4/intermediary-1.7.4.jar",
+      "size": 113113,
+      "sha256": "1f722892fdc1c3696fa60a76045113d4de6e2eaf53c2290a6020f7aca69525fb"
+    },
+    "net.legacyfabric:intermediary:1.7.5": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.5/intermediary-1.7.5.jar",
+      "size": 114005,
+      "sha256": "f92669ce566c4d543b366b129c393ee23d50a6f2644583d9bdd08401ca9decf7"
+    },
+    "net.legacyfabric:intermediary:1.7.6": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.6/intermediary-1.7.6.jar",
+      "size": 116330,
+      "sha256": "644d230c55e3d01e86168951e02378738dd23688999726f59782107c0df83879"
+    },
+    "net.legacyfabric:intermediary:1.7.7": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.7/intermediary-1.7.7.jar",
+      "size": 116336,
+      "sha256": "3fc101b881bdaee4bc41922b0b4057ccae54f5b739c3fd91afda11cd76e8c1de"
+    },
+    "net.legacyfabric:intermediary:1.7.8": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.8/intermediary-1.7.8.jar",
+      "size": 116430,
+      "sha256": "e88e082a410c5e1cac9aac901b00535daef349fbb94051560bc67ea0a16456bf"
+    },
+    "net.legacyfabric:intermediary:1.8": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8/intermediary-1.8.jar",
+      "size": 147103,
+      "sha256": "c5d4d7f57fede92d8344aa62949e7d9e873e7435767684cd7033c90d8bcfccff"
+    },
+    "net.legacyfabric:intermediary:1.8.1": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.1/intermediary-1.8.1.jar",
+      "size": 147604,
+      "sha256": "b18843082dd094afa86698d4c5499084706a783694bacb7cabb1dad492bfe58e"
+    },
+    "net.legacyfabric:intermediary:1.8.2": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.2/intermediary-1.8.2.jar",
+      "size": 150293,
+      "sha256": "4a5f8730131ebbe587449f201f45d486043b7fe6c8f02f399187f9eccf7e256f"
+    },
+    "net.legacyfabric:intermediary:1.8.3": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.3/intermediary-1.8.3.jar",
+      "size": 150293,
+      "sha256": "4a5f8730131ebbe587449f201f45d486043b7fe6c8f02f399187f9eccf7e256f"
+    },
+    "net.legacyfabric:intermediary:1.8.4": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.4/intermediary-1.8.4.jar",
+      "size": 150316,
+      "sha256": "49665354bc0f278659a8615ce1e7433e5cc7af9fec078b225370b57ef0a52bf7"
+    },
+    "net.legacyfabric:intermediary:1.8.5": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.5/intermediary-1.8.5.jar",
+      "size": 150364,
+      "sha256": "acdf9fe7bb4a4b7e8a26fb06f04f626cbeeb3f0464e7f951ad00b537ff9ee7c7"
+    },
+    "net.legacyfabric:intermediary:1.8.6": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.6/intermediary-1.8.6.jar",
+      "size": 150323,
+      "sha256": "400061a022e9f09e4730518c36db2a75b8d5e25781deb11f58817a5a6eb6d11f"
+    },
+    "net.legacyfabric:intermediary:1.8.7": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.7/intermediary-1.8.7.jar",
+      "size": 150328,
+      "sha256": "dbe0b7bdbedc7b59914b089afd8117218ad4e23f6373acf9d1a1b27869494cb0"
+    },
+    "net.legacyfabric:intermediary:1.8.8": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.8/intermediary-1.8.8.jar",
+      "size": 150442,
+      "sha256": "7ca5e303877caff0eecf8303ea0aad8b3728883ad8b2ca3985df6e56e91c1e76"
+    },
+    "net.legacyfabric:intermediary:1.8.9": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.9/intermediary-1.8.9.jar",
+      "size": 150522,
+      "sha256": "eb49f8288a1b5bcdd0f205db8577fc6a15b9287faaa919e1c9ce343cd15cd72c"
+    },
+    "net.legacyfabric:intermediary:1.9.4": {
+      "url": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.9.4/intermediary-1.9.4.jar",
+      "size": 173546,
+      "sha256": "3bf0c649328ab245804ce21a5b1db66e4ea0e9c53b323587e0b2158b3be84686"
+    },
+    "net.minecraft:launchwrapper:1.11": {
+      "url": "https://libraries.minecraft.net/net/minecraft/launchwrapper/1.11/launchwrapper-1.11.jar",
+      "size": 33143,
+      "sha256": "e74b65b8948446982a506a96176dd8baf4688237ba4903f56ca6f667b6c7ee42"
+    },
+    "net.minecraft:launchwrapper:1.12": {
+      "url": "https://libraries.minecraft.net/net/minecraft/launchwrapper/1.12/launchwrapper-1.12.jar",
+      "size": 32999,
+      "sha256": "57f402b626d16cc2705bf2a37add7adbb074f0ca3b3102fa6e23aa303dae682f"
+    },
+    "net.minecraft:launchwrapper:1.3": {
+      "url": "https://libraries.minecraft.net/net/minecraft/launchwrapper/1.3/launchwrapper-1.3.jar",
+      "size": 17357,
+      "sha256": "7fd3f32e6ec379a45213d636666e51cb93fa19ad148c63044546c3bf778e9c16"
+    },
+    "net.minecraft:launchwrapper:1.8": {
+      "url": "https://libraries.minecraft.net/net/minecraft/launchwrapper/1.8/launchwrapper-1.8.jar",
+      "size": 28927,
+      "sha256": "f4b9f75b1d7db46da3e6ab773e11fcab723a5998680c685aea04e3efde39f8c4"
+    },
+    "net.minecraft:launchwrapper:1.9": {
+      "url": "https://libraries.minecraft.net/net/minecraft/launchwrapper/1.9/launchwrapper-1.9.jar",
+      "size": 33162,
+      "sha256": "8bb37fe90579df168a1d4d950cca87ea4299038045470ac0efe61bc4e6873ede"
+    },
+    "net.minecraftforge:forge:1.0-1.2.5:client": {
+      "url": "https://master.dl.sourceforge.net/project/minecraftforge/1.2.5/minecraftforge-client-1.2.5.zip",
+      "size": 395886,
+      "sha256": "a4483b0121eb5ed7a4079774a33b4d8dd165472780f840539f7c6830a4cb7e38"
+    },
+    "net.minecraftforge:forge:1.1-1.3.4.29:client": {
+      "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.1-1.3.4.29/forge-1.1-1.3.4.29-client.zip",
+      "size": 486658,
+      "sha256": "deff2dee5718547a537148eb24f6130e6b145a360d3fbe82ab4c52d59d72ad6f"
+    },
+    "net.minecraftforge:forge:1.2.3-1.4.1.64:client": {
+      "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.2.3-1.4.1.64/forge-1.2.3-1.4.1.64-client.zip",
+      "size": 503843,
+      "sha256": "fff2343e68c5815b9aa664770d493543a4f016af5a0160556c9fb5a6b098e429"
+    },
+    "net.minecraftforge:forge:1.2.4-2.0.0.68:client": {
+      "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.2.4-2.0.0.68/forge-1.2.4-2.0.0.68-client.zip",
+      "size": 504946,
+      "sha256": "9c9c26dabe099bca7ec29eed9ce8b90f4d55b91b39693170b171084a7b53ed8d"
+    },
+    "net.minecraftforge:forge:1.2.5-3.4.9.171:client": {
+      "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.2.5-3.4.9.171/forge-1.2.5-3.4.9.171-client.zip",
+      "size": 841570,
+      "sha256": "dd6f66865bf04b89fd80a5041c6f9e81e0caefd266097447c73d7e924f67875a"
+    },
+    "net.minecraftforge:forge:1.3.1-4.0.0.187:universal": {
+      "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.3.2-4.0.0.187/forge-1.3.2-4.0.0.187-universal.zip",
+      "size": 1106910,
+      "sha256": "cc52a1c5cdf0539e86fb83535e30ac21d14d2bd2083c3667edd177101cbec94e"
+    },
+    "net.minecraftforge:forge:1.3.2-4.3.5.318:universal": {
+      "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.3.2-4.3.5.318/forge-1.3.2-4.3.5.318-universal.zip",
+      "size": 1455002,
+      "sha256": "5209fa33513733ea5466166354db2004c9b5373da59d45ecfa390f8870341b39"
+    },
+    "net.minecraftforge:forge:1.4.2-6.0.1.355:universal": {
+      "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.4.2-6.0.1.355/forge-1.4.2-6.0.1.355-universal.zip",
+      "size": 1558322,
+      "sha256": "b35d3cbe3a4e6a967fd97791be9e03014531aba1b2df6e365981436cc2dfbc6c"
+    },
+    "net.minecraftforge:forge:1.4.4-6.3.0.378:universal": {
+      "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.4.4-6.3.0.378/forge-1.4.4-6.3.0.378-universal.zip",
+      "size": 1566485,
+      "sha256": "8530d8205c99537ed71b7252ed34f05326e88e901ac8950d34da36142619a9a5"
+    },
+    "net.minecraftforge:forge:1.4.5-6.4.2.448:universal": {
+      "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.4.5-6.4.2.448/forge-1.4.5-6.4.2.448-universal.zip",
+      "size": 1670806,
+      "sha256": "0189e4a7f4a9c41924f2a52fffad0e40657b5442743ee4e4f43098d72adf25e8"
+    },
+    "net.minecraftforge:forge:1.4.6-6.5.0.489:universal": {
+      "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.4.6-6.5.0.489/forge-1.4.6-6.5.0.489-universal.zip",
+      "size": 1745975,
+      "sha256": "241c88f0eec5b75d49a6a9561ef8af6dbe1caa3dac7977141fdc60fade59e758"
+    },
+    "net.minecraftforge:forge:1.4.7-6.6.2.534:universal": {
+      "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.4.7-6.6.2.534/forge-1.4.7-6.6.2.534-universal.zip",
+      "size": 1778669,
+      "sha256": "7ae860d3f7423b97b1fb5343a65fcc6866242fde23e1aa00c113dd9b61fa8187"
+    },
+    "net.minecraftforge:forge:1.5-7.7.0.598:universal": {
+      "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.5-7.7.0.598/forge-1.5-7.7.0.598-universal.zip",
+      "size": 1810101,
+      "sha256": "ee98f47baa521a317f361ad44d3f62677343a8aa46605a949d8eac2c5a297f3f"
+    },
+    "net.minecraftforge:forge:1.5.1-7.7.2.682:universal": {
+      "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.5.1-7.7.2.682/forge-1.5.1-7.7.2.682-universal.zip",
+      "size": 1973847,
+      "sha256": "201cc3b2af2175ef7ee6bc347bbfdcc9cff6e2cfa27ab30eef53aaf62de8e339"
+    },
+    "net.minecraftforge:forge:1.5.2-7.8.1.738:universal": {
+      "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.5.2-7.8.1.738/forge-1.5.2-7.8.1.738-universal.zip",
+      "size": 2033732,
+      "sha256": "5758f6b77d3192cf5fe6d718a522c66fb2a4ddbc375d4b66f4b0019190d07f98"
+    },
+    "net.minecraftforge:forge:1.6.1-8.9.0.775:universal": {
+      "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.6.1-8.9.0.775/forge-1.6.1-8.9.0.775-universal.jar",
+      "size": 1853061,
+      "sha256": "9cc7b259177c4e4c1b0c088475723a1c2d1f9a77d47602be1a6b9aea2af0f8da"
+    },
+    "net.minecraftforge:forge:1.6.2-9.10.1.871:universal": {
+      "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.6.2-9.10.1.871/forge-1.6.2-9.10.1.871-universal.jar",
+      "size": 1896331,
+      "sha256": "fd188143d1da0fac9fd5fae5684922bf8c77a324519cc770c50edbf893c09269"
+    },
+    "net.minecraftforge:forge:1.6.4-9.11.1.1345:universal": {
+      "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.6.4-9.11.1.1345/forge-1.6.4-9.11.1.1345-universal.jar",
+      "size": 2014260,
+      "sha256": "7acfb321c4b1fd35253b73dd2715f47cf3c38ee3ec4586d762c217114697df01"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.0.0": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.0.0/calamus-intermediary-gen2-1.0.0.jar",
+      "size": 95842,
+      "sha256": "5ac5458625fc1e14e3b48862a3b781a23499c18df99529a57264cd3ad69d442e"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.1": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.1/calamus-intermediary-gen2-1.1.jar",
+      "size": 98990,
+      "sha256": "311d870e46aef24549048c092f2f29c74c501b35ed42ec8b97c59999c1aae4a4"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.10": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.10/calamus-intermediary-gen2-1.10.jar",
+      "size": 249470,
+      "sha256": "547d85e68f4f5a6dab806bfce4f08b98fdc208cb856868b554ffc1162418abf6"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.10.1": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.10.1/calamus-intermediary-gen2-1.10.1.jar",
+      "size": 249504,
+      "sha256": "fe1b2fed0ee86581d5fd116e193d6271e72253633ee75696094783ff9e5de922"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.10.2": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.10.2/calamus-intermediary-gen2-1.10.2.jar",
+      "size": 249503,
+      "sha256": "76d8bc7500359dce07d6cb9b99fb02d03ca257a53eaf37540b0711c4a561515d"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.11": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.11/calamus-intermediary-gen2-1.11.jar",
+      "size": 256286,
+      "sha256": "9515a2493814a1a07fd9e4b5ceaff3320e7fa10fef0110dc6ed08461579f9f5a"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.11.1": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.11.1/calamus-intermediary-gen2-1.11.1.jar",
+      "size": 256796,
+      "sha256": "c7e37ce2f2064e905c7a51c898384eb5efd3898671822a476e9748127dd0ce0a"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.11.2": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.11.2/calamus-intermediary-gen2-1.11.2.jar",
+      "size": 256797,
+      "sha256": "c6710ce3ddd0b6abeae305082cbb5edf0f5a4c9a03845569a085be50a8e3a5e5"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.12": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.12/calamus-intermediary-gen2-1.12.jar",
+      "size": 277950,
+      "sha256": "1c05445245cff3428b07ed67be00a51813064a45d3b9d259c6a8d284e31e8927"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.12.1": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.12.1/calamus-intermediary-gen2-1.12.1.jar",
+      "size": 277980,
+      "sha256": "f110fb2e675170d41285c6cc52944c50de10570b12e5b33784798154198514f2"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.12.2": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.12.2/calamus-intermediary-gen2-1.12.2.jar",
+      "size": 277983,
+      "sha256": "d1e34ea5d52212c2574fa0a607c74336e67ef00977ef30dbf1c14d360fea02fe"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.13": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.13/calamus-intermediary-gen2-1.13.jar",
+      "size": 360570,
+      "sha256": "2cf034961d96dafd7bebaef2c32e678d73366a7c26241afb06df7bb7d6c910ff"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.13.1": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.13.1/calamus-intermediary-gen2-1.13.1.jar",
+      "size": 363141,
+      "sha256": "89e9b34ec83edfc429a823ff0028057d3bacb33db4fb99e5f72c30cbcd4f2684"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.13.2": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.13.2/calamus-intermediary-gen2-1.13.2.jar",
+      "size": 363097,
+      "sha256": "cca164efc3e7184ac6b365e80cbdfcae4581a59a66dd3c8fea8cb0d0656c6ba3"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.14": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.14/calamus-intermediary-gen2-1.14.jar",
+      "size": 444745,
+      "sha256": "be744684ec6dabc2390554773b52e8d5d64f935b04545f4b18f50cf1bce1959a"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.14.1": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.14.1/calamus-intermediary-gen2-1.14.1.jar",
+      "size": 446128,
+      "sha256": "6ac0330131f7496ace4006a4f97442789b3766b0b38c88bfe4442c80a635f5bd"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.14.2": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.14.2/calamus-intermediary-gen2-1.14.2.jar",
+      "size": 446599,
+      "sha256": "2a9cd38156d3c42c748cea3e119d652c5e08bd26bb2b1d3f4e3633b9c7531931"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.14.3": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.14.3/calamus-intermediary-gen2-1.14.3.jar",
+      "size": 448075,
+      "sha256": "633c329b14876719c7d12920b89f650219580263b1d1a686ca672d64595f7232"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.14.4": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.14.4/calamus-intermediary-gen2-1.14.4.jar",
+      "size": 473107,
+      "sha256": "3eb4a9aaacda336de2bb626e87f428f65c348636ea06ac2a4ad0218c238a451f"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.2.1": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.2.1/calamus-intermediary-gen2-1.2.1.jar",
+      "size": 105927,
+      "sha256": "babea1d4798bb7a666cf2fe4bda8fcc764c4920903a51c3dda0c87a17d758ad9"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.2.2": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.2.2/calamus-intermediary-gen2-1.2.2.jar",
+      "size": 105926,
+      "sha256": "599fd1338ed02329a9a5fa874c563c9d418f527af71fc0ba8ed3c0139c476aa6"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.2.3": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.2.3/calamus-intermediary-gen2-1.2.3.jar",
+      "size": 105927,
+      "sha256": "79473b07549d971ec48c3000a73e1fd6e16876f162af71559802320521f5f0e0"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.2.4": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.2.4/calamus-intermediary-gen2-1.2.4.jar",
+      "size": 107183,
+      "sha256": "35022b43b541a4c7d499099f7b302318d8187d8c043c105ba3a45225a2b426b9"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.2.5": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.2.5/calamus-intermediary-gen2-1.2.5.jar",
+      "size": 107287,
+      "sha256": "7f978f7a89998273fbccb5eacc17e73335886616bab5239af6e639901930d53b"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.3.1": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.3.1/calamus-intermediary-gen2-1.3.1.jar",
+      "size": 103486,
+      "sha256": "d1265d9315b16ab7c781e6639dbc1a6bc34760dfe8905e6fd1e66372eb2eed3d"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.3.2": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.3.2/calamus-intermediary-gen2-1.3.2.jar",
+      "size": 103584,
+      "sha256": "2873733913d3d9e144891d57ff4f98ca4663af7bfc74765265518a6d30e71fe1"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.4.2": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.4.2/calamus-intermediary-gen2-1.4.2.jar",
+      "size": 112093,
+      "sha256": "55240bc4a0673f42e4e60be370493f946d6f53198e461a16a53fff99c1a391a2"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.4.4": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.4.4/calamus-intermediary-gen2-1.4.4.jar",
+      "size": 114420,
+      "sha256": "f2900711b2ed695b8c17347b71021bea792d950ceee74276cdc6978d1407105d"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.4.5": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.4.5/calamus-intermediary-gen2-1.4.5.jar",
+      "size": 114404,
+      "sha256": "710cf346b00407a388f18511dd77ffcd1f68a0ea2b4a1ff38b8abd8be974ff23"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.4.6": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.4.6/calamus-intermediary-gen2-1.4.6.jar",
+      "size": 115442,
+      "sha256": "f9ebb4fcf692d29eb96871d16736e3ea4ac0812efbdb05704f71f9b8fb58cb78"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.4.7": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.4.7/calamus-intermediary-gen2-1.4.7.jar",
+      "size": 115442,
+      "sha256": "ded74f70ba7e53277903e633556727003f767efccefc70044034f9135324eca7"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.5": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.5/calamus-intermediary-gen2-1.5.jar",
+      "size": 129045,
+      "sha256": "a014888e42aed26d4988e16a2b43dddf412c4c081cc2c5f5958e472f8fcf0bcc"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.5.1": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.5.1/calamus-intermediary-gen2-1.5.1.jar",
+      "size": 129191,
+      "sha256": "c4be325487c0603afeebddf2e0167219fd2362117836139d08ada9aa790b3e1d"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.5.2": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.5.2/calamus-intermediary-gen2-1.5.2.jar",
+      "size": 129652,
+      "sha256": "524b6f761ad913806b8aa3ad3c1a2dd99b2b11c60bff4c919b8c36fc51bf57f0"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.6.1": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.6.1/calamus-intermediary-gen2-1.6.1.jar",
+      "size": 132833,
+      "sha256": "c79f6def6c46800252cf0d9e0b7b4537ca3a28545905ef8b8ad9f85d59c850b7"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.6.2": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.6.2/calamus-intermediary-gen2-1.6.2.jar",
+      "size": 133307,
+      "sha256": "5ad060b34004dabf158b7d8e6cc65742403539631a7c15bbaab92839ab14797a"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.6.4": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.6.4/calamus-intermediary-gen2-1.6.4.jar",
+      "size": 133534,
+      "sha256": "bcaf9d84daeec6bd47d7a069c37559eb04a3c27cb823c808c3f8879beb70cffa"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.7.10": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.7.10/calamus-intermediary-gen2-1.7.10.jar",
+      "size": 161996,
+      "sha256": "cac86511af679f2f6530e5f37b1e86fae4754dc05fdbf4b859a640037d5ef5e7"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.7.2": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.7.2/calamus-intermediary-gen2-1.7.2.jar",
+      "size": 154763,
+      "sha256": "0e499aaefce6876f3b36d809e1e55459966f5c1a490c8672e9c53939c2c4e9f5"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.7.3": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.7.3/calamus-intermediary-gen2-1.7.3.jar",
+      "size": 160959,
+      "sha256": "82f254e64d3bee5e552a4785847a9c6cbbd07c2782c459a2e1fc286bc6fbc628"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.7.4": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.7.4/calamus-intermediary-gen2-1.7.4.jar",
+      "size": 160991,
+      "sha256": "06ea6ce906d689bad3ef20817a4c86f452ed021b845abc417d8e8f1217a5341a"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.7.5": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.7.5/calamus-intermediary-gen2-1.7.5.jar",
+      "size": 162201,
+      "sha256": "7614022600cb02ff7a383e006fdb5d21fab48117a482fa289bf93cdd2bfe047c"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.7.6": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.7.6/calamus-intermediary-gen2-1.7.6.jar",
+      "size": 165033,
+      "sha256": "b33230e6a96fa63155a21d8a598232161324f94b36e263225e38f24539e352ed"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.7.7": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.7.7/calamus-intermediary-gen2-1.7.7.jar",
+      "size": 165045,
+      "sha256": "2e0c89fa2632387e41eedea76f48a57e83fc21e76af3e7f3cd6727c13f647f27"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.7.8": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.7.8/calamus-intermediary-gen2-1.7.8.jar",
+      "size": 165163,
+      "sha256": "a5275f8e7bb79f80851bbf30a1595ea93fb3e2cba713f83440609c3c9ee9f3af"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.7.9": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.7.9/calamus-intermediary-gen2-1.7.9.jar",
+      "size": 165143,
+      "sha256": "7ae79eb6ca395d8446b0919298282285a9392ad62d6810cb0522d88fccc32925"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.8": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.8/calamus-intermediary-gen2-1.8.jar",
+      "size": 205771,
+      "sha256": "d016365c937ab1620e9d42aaa6404302110d18417e03f1636986e1b37b01db43"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.8.1": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.8.1/calamus-intermediary-gen2-1.8.1.jar",
+      "size": 206709,
+      "sha256": "d89e75f7d4833533d47e6ba573082ceb5e3b368f290caf24ad68a032511dab69"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.8.2": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.8.2/calamus-intermediary-gen2-1.8.2.jar",
+      "size": 211531,
+      "sha256": "fd196285d2718e98e17e4fdcb42580b8633405b37014e5e80488413e19bb6896"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.8.3": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.8.3/calamus-intermediary-gen2-1.8.3.jar",
+      "size": 211532,
+      "sha256": "94f7ac16e76d7919c3acd1cdf38270ed5f9b58af96b9acafac12bcc21ae5542d"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.8.4": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.8.4/calamus-intermediary-gen2-1.8.4.jar",
+      "size": 211607,
+      "sha256": "5600fc0aece76a7d2b8aa5c854bb701f1db97e692acc7a55cd964b7ebb7feae2"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.8.5": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.8.5/calamus-intermediary-gen2-1.8.5.jar",
+      "size": 211666,
+      "sha256": "8ae46f9083d79784ae10ee3b2333690f46cc5fc6ef5776fcafc9e0122619e0c1"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.8.6": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.8.6/calamus-intermediary-gen2-1.8.6.jar",
+      "size": 211618,
+      "sha256": "fcf924ee06fff76fa005c564deb413f587dca8cc8e580d9750f160a04cf5798f"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.8.7": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.8.7/calamus-intermediary-gen2-1.8.7.jar",
+      "size": 211627,
+      "sha256": "d37c34039471a94551736eb4d9b257e87c1ef59628433a2e047ec370dc7cba3d"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.8.8": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.8.8/calamus-intermediary-gen2-1.8.8.jar",
+      "size": 211816,
+      "sha256": "d9c612b23b980403ec9dc0f1648437d5eb094dbcf2d2b126c924228a2fed9899"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.8.9": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.8.9/calamus-intermediary-gen2-1.8.9.jar",
+      "size": 211934,
+      "sha256": "470806c5774277215528e8c0597212498f335907b7678d76b7f6f22a8e007bab"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.9": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.9/calamus-intermediary-gen2-1.9.jar",
+      "size": 244716,
+      "sha256": "9feb31a228271505509a8931dbe1b66f344303e47ae645de916873684b92228e"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.9.1": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.9.1/calamus-intermediary-gen2-1.9.1.jar",
+      "size": 244792,
+      "sha256": "7851a57197d3e03936a5346799683e1c8feb53888da2a9a428cc5fc099e4ef3d"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.9.2": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.9.2/calamus-intermediary-gen2-1.9.2.jar",
+      "size": 244791,
+      "sha256": "f000507984153c2b658bea321fbe33a6b02724d74be497f99cac91b169c4f021"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.9.3": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.9.3/calamus-intermediary-gen2-1.9.3.jar",
+      "size": 244609,
+      "sha256": "6f3ac23f04c9a389c1dfb9055536714e1de54b827ce20d7b6cf3c237f2a405e7"
+    },
+    "net.ornithemc:calamus-intermediary-gen2:1.9.4": {
+      "url": "https://maven.ornithemc.net/releases/net/ornithemc/calamus-intermediary-gen2/1.9.4/calamus-intermediary-gen2-1.9.4.jar",
+      "size": 244609,
+      "sha256": "176c0cb2c49cfcb63e49e3450803c76cfe09cd9fa794f3e2b4cf815d3345a86f"
+    },
+    "net.sf.jopt-simple:jopt-simple:4.5": {
+      "url": "https://repo.maven.apache.org/maven2/net/sf/jopt-simple/jopt-simple/4.5/jopt-simple-4.5.jar",
+      "size": 61311,
+      "sha256": "64335a48be6b142a7d0c13ec5c82a707857aa58c0234e6eda3eaca0e96eea51b"
+    },
+    "org.dimdev:rift:1.0.4-87": {
+      "url": "https://github.com/DimensionalDevelopment/Rift/releases/download/v1.0.4-87/Rift-1.0.4-87.jar",
+      "size": 142432,
+      "sha256": "25957af5092db03b4f365fb74f5b3a21cbcf0f3ba84a924505b6e36cef2c3012"
+    },
+    "org.apache.logging.log4j:log4j-api:2.25.6": {
+      "url": "https://repo.maven.apache.org/maven2/org/apache/logging/log4j/log4j-api/2.25.6/log4j-api-2.25.6.jar",
+      "size": 349916,
+      "sha256": "601f1c52f6a0faf547917a70f488f7207cd18f201f3592b267bea42da7424a54"
+    },
+    "org.apache.logging.log4j:log4j-core:2.25.6": {
+      "url": "https://repo.maven.apache.org/maven2/org/apache/logging/log4j/log4j-core/2.25.6/log4j-core-2.25.6.jar",
+      "size": 2023944,
+      "sha256": "743a2167087f215799e6db0473c2360a1cd9660392215f440ea7d599676970c8"
+    },
+    "org.ow2.asm:asm-all:4.1": {
+      "url": "https://repo.maven.apache.org/maven2/org/ow2/asm/asm-all/4.1/asm-all-4.1.jar",
+      "size": 214592,
+      "sha256": "165b583b0b548405dd97019666f94a86ee1d1e3af227ae4dc82c6e27d6885bb1"
+    },
+    "org.ow2.asm:asm-all:5.0.3": {
+      "url": "https://repo.maven.apache.org/maven2/org/ow2/asm/asm-all/5.0.3/asm-all-5.0.3.jar",
+      "size": 241639,
+      "sha256": "09d44e6adddaab9fd89ea3164c439f71c755769fa8d3a940352ab3d2003b98ff"
+    },
+    "org.ow2.asm:asm-all:5.2": {
+      "url": "https://repo.maven.apache.org/maven2/org/ow2/asm/asm-all/5.2/asm-all-5.2.jar",
+      "size": 247787,
+      "sha256": "7fbffbc1db3422e2101689fd88df8384b15817b52b9b2b267b9f6d2511dc198d"
+    },
+    "org.ow2.asm:asm-analysis:6.2": {
+      "url": "https://repo.maven.apache.org/maven2/org/ow2/asm/asm-analysis/6.2/asm-analysis-6.2.jar",
+      "size": 32041,
+      "sha256": "62b2c0d818fde5c52cf6404aa10836dbb170a2c3fa8466e656f0f991732fa01f"
+    },
+    "org.ow2.asm:asm-analysis:9.10.1": {
+      "url": "https://maven.fabricmc.net/org/ow2/asm/asm-analysis/9.10.1/asm-analysis-9.10.1.jar",
+      "size": 35140,
+      "sha256": "dede75a21306b65974ecd8f87114ff6970f09fb794157a4ca09ab25c888c2bfc"
+    },
+    "org.ow2.asm:asm-commons:6.2": {
+      "url": "https://repo.maven.apache.org/maven2/org/ow2/asm/asm-commons/6.2/asm-commons-6.2.jar",
+      "size": 78919,
+      "sha256": "15545913db06c987aa404f028e33501d9f27f8ced612f73727e3547ac4de878c"
+    },
+    "org.ow2.asm:asm-commons:9.10.1": {
+      "url": "https://maven.fabricmc.net/org/ow2/asm/asm-commons/9.10.1/asm-commons-9.10.1.jar",
+      "size": 74840,
+      "sha256": "6d0abefb7cbf972ea16edb37ec14835372505063a45f976ab7ea889ed9497895"
+    },
+    "org.ow2.asm:asm-tree:6.2": {
+      "url": "https://repo.maven.apache.org/maven2/org/ow2/asm/asm-tree/6.2/asm-tree-6.2.jar",
+      "size": 50370,
+      "sha256": "02317d9ed739dab470a96f44de712fde51a811362ca26852b34324388e61257c"
+    },
+    "org.ow2.asm:asm-tree:9.10.1": {
+      "url": "https://maven.fabricmc.net/org/ow2/asm/asm-tree/9.10.1/asm-tree-9.10.1.jar",
+      "size": 51958,
+      "sha256": "3dfb0d5b6a106cd40b5b250e39935fbf2f927f4477546a5369a3ac609cf0506b"
+    },
+    "org.ow2.asm:asm-util:6.2": {
+      "url": "https://repo.maven.apache.org/maven2/org/ow2/asm/asm-util/6.2/asm-util-6.2.jar",
+      "size": 79778,
+      "sha256": "f2820ea6ef069b83f37d805f5cec58b2872a25650f5f95b4f3cc572156323df0"
+    },
+    "org.ow2.asm:asm-util:9.10.1": {
+      "url": "https://maven.fabricmc.net/org/ow2/asm/asm-util/9.10.1/asm-util-9.10.1.jar",
+      "size": 95628,
+      "sha256": "1bb99d091fba2597dc6d51193e9bbcf0d8447e7ed96bd8f0198b18152f09655c"
+    },
+    "org.ow2.asm:asm:6.2": {
+      "url": "https://repo.maven.apache.org/maven2/org/ow2/asm/asm/6.2/asm-6.2.jar",
+      "size": 111214,
+      "sha256": "917bda888bc543187325d5fbc1034207eed152574ef78df1734ca0aee40b7fc8"
+    },
+    "org.ow2.asm:asm:9.10.1": {
+      "url": "https://maven.fabricmc.net/org/ow2/asm/asm/9.10.1/asm-9.10.1.jar",
+      "size": 126151,
+      "sha256": "ed825d10ab1399c8c0cb669e688cf0c8c82629b4c8399b58352b68e92ca10fcb"
+    },
+    "org.quiltmc:quilt-config:1.3.3": {
+      "url": "https://maven.quiltmc.org/repository/release/org/quiltmc/quilt-config/1.3.3/quilt-config-1.3.3.jar",
+      "size": 155315,
+      "sha256": "891fe9eb45fa8bd83e27925264e75e9b2e592d3ead7e494af9638d3006c51e27"
+    },
+    "org.quiltmc:quilt-json5:1.0.4+final": {
+      "url": "https://maven.quiltmc.org/repository/release/org/quiltmc/quilt-json5/1.0.4+final/quilt-json5-1.0.4+final.jar",
+      "size": 25897,
+      "sha256": "c07d781820af7dc304de7c7fda9c4dd9c479851d451b1cb473851d6af226ac37"
+    },
+    "org.quiltmc:quilt-loader:0.30.2": {
+      "url": "https://maven.quiltmc.org/repository/release/org/quiltmc/quilt-loader/0.30.2/quilt-loader-0.30.2.jar",
+      "size": 3159782,
+      "sha256": "273033b1e92793e87f4800b02c6f3d8a89e14cbb71a8087a1f008837f24ab945"
+    },
+    "org.scala-lang:scala-compiler:2.10.2": {
+      "url": "https://maven.minecraftforge.net/org/scala-lang/scala-compiler/2.10.2/scala-compiler-2.10.2.jar",
+      "size": 14411577,
+      "sha256": "019ae7f9bb54f08d7d8057fb6380c4bf8faaa878e501567913dcb3a3c0f95d9f"
+    },
+    "org.scala-lang:scala-library:2.10.2": {
+      "url": "https://maven.minecraftforge.net/org/scala-lang/scala-library/2.10.2/scala-library-2.10.2.jar",
+      "size": 7121818,
+      "sha256": "9b49ec36ccdea13fbca8d1e1e2a74a8cc94e4fa0a9aced1fc74f8df32c1b1b99"
+    },
+    "org.spongepowered:mixin:0.7.11-SNAPSHOT": {
+      "url": "https://repo.spongepowered.org/maven/org/spongepowered/mixin/0.7.11-SNAPSHOT/mixin-0.7.11-20180703.121122-1.jar",
+      "size": 1017668,
+      "sha256": "da3d6e47b9c12b5a312d89b67bc27e2429d823c09cde8a90299e9fdcc4eefc20"
+    },
+    "risugami:modloader:1.0.0": {
+      "url": "https://maven.wagyourtail.xyz/releases/risugami/modloader/1.0.0/modloader-1.0.0.jar",
+      "size": 88347,
+      "sha256": "0abd012bcfd536522d50ac642080d6164cd6cdc22629386a0e8e1fafa2e7cd99"
+    },
+    "risugami:modloader:1.1": {
+      "url": "https://maven.wagyourtail.xyz/releases/risugami/modloader/1.1/modloader-1.1.jar",
+      "size": 89249,
+      "sha256": "b56d925adc210773e4b2390f8189e16456910da4bcd4276b492bb382ea04f079"
+    },
+    "risugami:modloader:1.2.3": {
+      "url": "https://maven.wagyourtail.xyz/releases/risugami/modloader/1.2.3/modloader-1.2.3.jar",
+      "size": 90401,
+      "sha256": "3d3fbbd5cefe409c9c7328a57c4cd854e72d7a6dce6e829e2120c0ad5e1a5f63"
+    },
+    "risugami:modloader:1.2.4": {
+      "url": "https://maven.wagyourtail.xyz/releases/risugami/modloader/1.2.4/modloader-1.2.4.jar",
+      "size": 107814,
+      "sha256": "0f9bb79149f95061bee539a3120d820043e84ed8747e9ca98756fc34e40b7d7d"
+    },
+    "risugami:modloader:1.2.5": {
+      "url": "https://maven.wagyourtail.xyz/releases/risugami/modloader/1.2.5/modloader-1.2.5.jar",
+      "size": 103347,
+      "sha256": "219370a86a15bfef8ff91f51fdd151e99391b771759183b19f72197452a28b79"
+    },
+    "risugami:modloader:1.3.1": {
+      "url": "https://maven.wagyourtail.xyz/releases/risugami/modloader/1.3.1/modloader-1.3.1.jar",
+      "size": 170691,
+      "sha256": "511881d7432cf740b753180a645ca6abb7cd63d09813e0089485c125d52c09a0"
+    },
+    "risugami:modloader:1.3.2": {
+      "url": "https://maven.wagyourtail.xyz/releases/risugami/modloader/1.3.2/modloader-1.3.2.jar",
+      "size": 178311,
+      "sha256": "01a28a0a3d05634ce8745d34738b0617ddb285ad1584fb668874892c61e489eb"
+    },
+    "risugami:modloader:1.4.2": {
+      "url": "https://maven.wagyourtail.xyz/releases/risugami/modloader/1.4.2/modloader-1.4.2.jar",
+      "size": 182515,
+      "sha256": "861324b55c40e4af622e2a987c3c20ed4eb869ea89a004c93222058e394baec4"
+    },
+    "risugami:modloader:1.4.4": {
+      "url": "https://maven.wagyourtail.xyz/releases/risugami/modloader/1.4.4/modloader-1.4.4.jar",
+      "size": 185718,
+      "sha256": "7d39b6d5e41bcd77edabd0aca3b43a10861a65ee9c2f9b358cedf8382d69c14e"
+    },
+    "risugami:modloader:1.4.5": {
+      "url": "https://maven.wagyourtail.xyz/releases/risugami/modloader/1.4.5/modloader-1.4.5.jar",
+      "size": 185790,
+      "sha256": "885b62bde6231b04d0189a06b082edfa48ea1474f22a5502ab40288563036b42"
+    },
+    "risugami:modloader:1.4.6": {
+      "url": "https://maven.wagyourtail.xyz/releases/risugami/modloader/1.4.6/modloader-1.4.6.jar",
+      "size": 187449,
+      "sha256": "f69b1f99b76c23cc1e076197375996e3b79feb369952ac692630f7b063709d5f"
+    },
+    "risugami:modloader:1.4.7": {
+      "url": "https://maven.wagyourtail.xyz/releases/risugami/modloader/1.4.7/modloader-1.4.7.jar",
+      "size": 191687,
+      "sha256": "685ead73c19531cf24062c7536737663421ed4170cfa582baddbbf6cba1544d2"
+    },
+    "risugami:modloader:1.5": {
+      "url": "https://maven.wagyourtail.xyz/releases/risugami/modloader/1.5/modloader-1.5.jar",
+      "size": 193833,
+      "sha256": "597d4d437a250986da84a9c7aee3ea653739608caf1d4a208f2006d8cbdfbc3d"
+    },
+    "risugami:modloader:1.5.1": {
+      "url": "https://maven.wagyourtail.xyz/releases/risugami/modloader/1.5.1/modloader-1.5.1.jar",
+      "size": 196110,
+      "sha256": "af7d7bca70b8bc08c75e96ec90a25432682dfc825aa4fe35485dcb390b1f7014"
+    },
+    "risugami:modloader:1.5.2": {
+      "url": "https://maven.wagyourtail.xyz/releases/risugami/modloader/1.5.2/modloader-1.5.2.jar",
+      "size": 199825,
+      "sha256": "0c355696c2f3ba405bb1f0f845dc51a6613c121eac25a6c7bc9d8046f2c941df"
+    },
+    "risugami:modloader:1.6.1": {
+      "url": "https://maven.wagyourtail.xyz/releases/risugami/modloader/1.6.1/modloader-1.6.1.jar",
+      "size": 182503,
+      "sha256": "95fc5afdd9cc14d85cb41225fb689d7994f5994287ed9595e192026c06e7b536"
+    },
+    "risugami:modloader:1.6.2": {
+      "url": "https://maven.wagyourtail.xyz/releases/risugami/modloader/1.6.2/modloader-1.6.2.jar",
+      "size": 182824,
+      "sha256": "0b14f5e261c9862989aa74313b59188cce10bea6724bae31130ce1e8e6a1c060"
+    }
+  },
+  "profiles": {
+    "forge": {
+      "1.0": {
+        "version": "1.2.5",
+        "libraries": [
+          "net.minecraftforge:forge:1.0-1.2.5:client",
+          "modloadermp:client:1.0",
+          "risugami:modloader:1.0.0"
+        ]
+      },
+      "1.1": {
+        "version": "1.3.4.29",
+        "libraries": [
+          "net.minecraftforge:forge:1.1-1.3.4.29:client",
+          "modloadermp:client:1.1",
+          "risugami:modloader:1.1"
+        ]
+      },
+      "1.2.3": {
+        "version": "1.4.1.64",
+        "libraries": [
+          "net.minecraftforge:forge:1.2.3-1.4.1.64:client",
+          "modloadermp:client:1.2.3",
+          "risugami:modloader:1.2.3"
+        ]
+      },
+      "1.2.4": {
+        "version": "2.0.0.68",
+        "libraries": [
+          "net.minecraftforge:forge:1.2.4-2.0.0.68:client",
+          "modloadermp:client:1.2.4",
+          "risugami:modloader:1.2.4"
+        ]
+      },
+      "1.2.5": {
+        "version": "3.4.9.171",
+        "libraries": ["net.minecraftforge:forge:1.2.5-3.4.9.171:client"]
+      },
+      "1.3.1": {
+        "version": "4.0.0.187",
+        "libraries": ["net.minecraftforge:forge:1.3.1-4.0.0.187:universal"],
+        "files": ["argo-2.25.jar", "asm-all-4.0.jar", "guava-12.0.1.jar"]
+      },
+      "1.3.2": {
+        "version": "4.3.5.318",
+        "libraries": ["net.minecraftforge:forge:1.3.2-4.3.5.318:universal"],
+        "files": ["argo-2.25.jar", "asm-all-4.0.jar", "guava-12.0.1.jar"]
+      },
+      "1.4.2": {
+        "version": "6.0.1.355",
+        "libraries": ["net.minecraftforge:forge:1.4.2-6.0.1.355:universal"],
+        "files": ["argo-2.25.jar", "asm-all-4.0.jar", "guava-12.0.1.jar"]
+      },
+      "1.4.4": {
+        "version": "6.3.0.378",
+        "libraries": ["net.minecraftforge:forge:1.4.4-6.3.0.378:universal"],
+        "files": ["argo-2.25.jar", "asm-all-4.0.jar", "guava-12.0.1.jar"]
+      },
+      "1.4.5": {
+        "version": "6.4.2.448",
+        "libraries": ["net.minecraftforge:forge:1.4.5-6.4.2.448:universal"],
+        "files": ["argo-2.25.jar", "asm-all-4.0.jar", "bcprov-jdk15on-147.jar", "guava-12.0.1.jar"]
+      },
+      "1.4.6": {
+        "version": "6.5.0.489",
+        "libraries": ["net.minecraftforge:forge:1.4.6-6.5.0.489:universal"],
+        "files": ["argo-2.25.jar", "asm-all-4.0.jar", "bcprov-jdk15on-147.jar", "guava-12.0.1.jar"]
+      },
+      "1.4.7": {
+        "version": "6.6.2.534",
+        "libraries": ["net.minecraftforge:forge:1.4.7-6.6.2.534:universal"],
+        "files": ["argo-2.25.jar", "asm-all-4.0.jar", "bcprov-jdk15on-147.jar", "guava-12.0.1.jar"]
+      },
+      "1.5": {
+        "version": "7.7.0.598",
+        "libraries": ["net.minecraftforge:forge:1.5-7.7.0.598:universal"],
+        "files": [
+          "argo-small-3.2.jar",
+          "asm-all-4.1.jar",
+          "bcprov-jdk15on-148.jar",
+          "deobfuscation_data_1.5.zip",
+          "guava-14.0-rc3.jar",
+          "scala-library.jar"
+        ]
+      },
+      "1.5.1": {
+        "version": "7.7.2.682",
+        "libraries": ["net.minecraftforge:forge:1.5.1-7.7.2.682:universal"],
+        "files": [
+          "argo-small-3.2.jar",
+          "asm-all-4.1.jar",
+          "bcprov-jdk15on-148.jar",
+          "deobfuscation_data_1.5.1.zip",
+          "guava-14.0-rc3.jar",
+          "scala-library.jar"
+        ]
+      },
+      "1.5.2": {
+        "version": "7.8.1.738",
+        "libraries": ["net.minecraftforge:forge:1.5.2-7.8.1.738:universal"],
+        "files": [
+          "argo-small-3.2.jar",
+          "asm-all-4.1.jar",
+          "bcprov-jdk15on-148.jar",
+          "deobfuscation_data_1.5.2.zip",
+          "guava-14.0-rc3.jar",
+          "scala-library.jar"
+        ]
+      },
+      "1.6.1": {
+        "version": "8.9.0.775",
+        "libraries": [
+          "net.minecraftforge:forge:1.6.1-8.9.0.775:universal",
+          "net.minecraft:launchwrapper:1.3",
+          "org.scala-lang:scala-library:2.10.2",
+          "org.scala-lang:scala-compiler:2.10.2",
+          "org.ow2.asm:asm-all:4.1",
+          "lzma:lzma:0.0.1"
+        ]
+      },
+      "1.6.2": {
+        "version": "9.10.1.871",
+        "libraries": [
+          "net.minecraftforge:forge:1.6.2-9.10.1.871:universal",
+          "net.minecraft:launchwrapper:1.3",
+          "org.ow2.asm:asm-all:4.1",
+          "org.scala-lang:scala-library:2.10.2",
+          "org.scala-lang:scala-compiler:2.10.2",
+          "lzma:lzma:0.0.1"
+        ]
+      },
+      "1.6.4": {
+        "version": "9.11.1.1345",
+        "libraries": [
+          "net.minecraftforge:forge:1.6.4-9.11.1.1345:universal",
+          "net.minecraft:launchwrapper:1.8",
+          "org.ow2.asm:asm-all:4.1",
+          "org.scala-lang:scala-library:2.10.2",
+          "org.scala-lang:scala-compiler:2.10.2",
+          "lzma:lzma:0.0.1"
+        ]
+      }
+    },
+    "legacyfabric": {
+      "1.10.2": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.10.2", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.11.2": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.11.2", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.12.2": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.12.2", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.13.2": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.13.2", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.3.1": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.3.1", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.3.2": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.3.2", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.4.2": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.4.2", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.4.4": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.4.4", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.4.5": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.4.5", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.4.6": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.4.6", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.4.7": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.4.7", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.5": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.5", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.5.1": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.5.1", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.5.2": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.5.2", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.6.1": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.6.1", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.6.2": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.6.2", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.6.4": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.6.4", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.7.10": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.7.10", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.7.2": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.7.2", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.7.3": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.7.3", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.7.4": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.7.4", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.7.5": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.7.5", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.7.6": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.7.6", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.7.7": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.7.7", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.7.8": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.7.8", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.8": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.8", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.8.1": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.8.1", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.8.2": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.8.2", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.8.3": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.8.3", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.8.4": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.8.4", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.8.5": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.8.5", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.8.6": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.8.6", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.8.7": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.8.7", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.8.8": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.8.8", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.8.9": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.8.9", "net.fabricmc:fabric-loader:0.20.1"]
+      },
+      "1.9.4": {
+        "version": "0.20.1",
+        "libraries": ["net.legacyfabric:intermediary:1.9.4", "net.fabricmc:fabric-loader:0.20.1"]
+      }
+    },
+    "liteloader": {
+      "1.10": {
+        "version": "1.10-SNAPSHOT",
+        "libraries": [
+          "com.mumfrey:liteloader:1.10-SNAPSHOT",
+          "net.minecraft:launchwrapper:1.12",
+          "org.ow2.asm:asm-all:5.0.3"
+        ]
+      },
+      "1.10.2": {
+        "version": "1.10.2",
+        "libraries": [
+          "com.mumfrey:liteloader:1.10.2",
+          "net.minecraft:launchwrapper:1.12",
+          "org.ow2.asm:asm-all:5.0.3"
+        ]
+      },
+      "1.11": {
+        "version": "1.11-SNAPSHOT",
+        "libraries": [
+          "com.mumfrey:liteloader:1.11-SNAPSHOT",
+          "net.minecraft:launchwrapper:1.12",
+          "org.ow2.asm:asm-all:5.0.3"
+        ]
+      },
+      "1.11.2": {
+        "version": "1.11.2-SNAPSHOT",
+        "libraries": [
+          "com.mumfrey:liteloader:1.11.2-SNAPSHOT",
+          "net.minecraft:launchwrapper:1.12",
+          "org.ow2.asm:asm-all:5.0.3"
+        ]
+      },
+      "1.12": {
+        "version": "1.12-SNAPSHOT",
+        "libraries": [
+          "com.mumfrey:liteloader:1.12-SNAPSHOT",
+          "net.minecraft:launchwrapper:1.12",
+          "org.ow2.asm:asm-all:5.0.3"
+        ]
+      },
+      "1.12.1": {
+        "version": "1.12.1-SNAPSHOT",
+        "libraries": [
+          "com.mumfrey:liteloader:1.12.1-SNAPSHOT",
+          "net.minecraft:launchwrapper:1.12",
+          "org.ow2.asm:asm-all:5.0.3"
+        ]
+      },
+      "1.12.2": {
+        "version": "1.12.2-SNAPSHOT",
+        "libraries": [
+          "com.mumfrey:liteloader:1.12.2-SNAPSHOT",
+          "net.minecraft:launchwrapper:1.12",
+          "org.ow2.asm:asm-all:5.2"
+        ]
+      },
+      "1.5.2": {
+        "version": "1.5.2_01",
+        "libraries": [
+          "com.mumfrey:liteloader:1.5.2_01",
+          "net.minecraft:launchwrapper:1.12",
+          "net.sf.jopt-simple:jopt-simple:4.5",
+          "org.ow2.asm:asm-all:5.0.3",
+          "org.apache.logging.log4j:log4j-api:2.25.6",
+          "org.apache.logging.log4j:log4j-core:2.25.6"
+        ]
+      },
+      "1.6.2": {
+        "version": "1.6.2_04",
+        "libraries": ["com.mumfrey:liteloader:1.6.2_04", "net.minecraft:launchwrapper:1.3"]
+      },
+      "1.6.4": {
+        "version": "1.6.4_01",
+        "libraries": ["com.mumfrey:liteloader:1.6.4_01", "net.minecraft:launchwrapper:1.8"]
+      },
+      "1.7.10": {
+        "version": "1.7.10_04",
+        "libraries": [
+          "com.mumfrey:liteloader:1.7.10_04",
+          "net.minecraft:launchwrapper:1.11",
+          "org.ow2.asm:asm-all:5.0.3"
+        ]
+      },
+      "1.7.2": {
+        "version": "1.7.2_05",
+        "libraries": [
+          "com.mumfrey:liteloader:1.7.2_05",
+          "net.minecraft:launchwrapper:1.9",
+          "org.ow2.asm:asm-all:4.1"
+        ]
+      },
+      "1.8": {
+        "version": "1.8",
+        "libraries": [
+          "com.mumfrey:liteloader:1.8",
+          "net.minecraft:launchwrapper:1.11",
+          "org.ow2.asm:asm-all:5.0.3"
+        ]
+      },
+      "1.8.9": {
+        "version": "1.8.9-SNAPSHOT",
+        "libraries": [
+          "com.mumfrey:liteloader:1.8.9-SNAPSHOT",
+          "net.minecraft:launchwrapper:1.11",
+          "org.ow2.asm:asm-all:5.0.3"
+        ]
+      },
+      "1.9": {
+        "version": "1.9-SNAPSHOT",
+        "libraries": [
+          "com.mumfrey:liteloader:1.9-SNAPSHOT",
+          "net.minecraft:launchwrapper:1.11",
+          "org.ow2.asm:asm-all:5.0.3"
+        ]
+      },
+      "1.9.4": {
+        "version": "1.9.4",
+        "libraries": [
+          "com.mumfrey:liteloader:1.9.4",
+          "net.minecraft:launchwrapper:1.12",
+          "org.ow2.asm:asm-all:5.0.3"
+        ]
+      }
+    },
+    "modloader": {
+      "1.0": { "version": "1.0.0", "libraries": ["risugami:modloader:1.0.0"] },
+      "1.1": { "version": "1.1", "libraries": ["risugami:modloader:1.1"] },
+      "1.2.3": { "version": "1.2.3", "libraries": ["risugami:modloader:1.2.3"] },
+      "1.2.4": { "version": "1.2.4", "libraries": ["risugami:modloader:1.2.4"] },
+      "1.2.5": { "version": "1.2.5", "libraries": ["risugami:modloader:1.2.5"] },
+      "1.3.1": { "version": "1.3.1", "libraries": ["risugami:modloader:1.3.1"] },
+      "1.3.2": { "version": "1.3.2", "libraries": ["risugami:modloader:1.3.2"] },
+      "1.4.2": { "version": "1.4.2", "libraries": ["risugami:modloader:1.4.2"] },
+      "1.4.4": { "version": "1.4.4", "libraries": ["risugami:modloader:1.4.4"] },
+      "1.4.5": { "version": "1.4.5", "libraries": ["risugami:modloader:1.4.5"] },
+      "1.4.6": { "version": "1.4.6", "libraries": ["risugami:modloader:1.4.6"] },
+      "1.4.7": { "version": "1.4.7", "libraries": ["risugami:modloader:1.4.7"] },
+      "1.5": { "version": "1.5", "libraries": ["risugami:modloader:1.5"] },
+      "1.5.1": { "version": "1.5.1", "libraries": ["risugami:modloader:1.5.1"] },
+      "1.5.2": { "version": "1.5.2", "libraries": ["risugami:modloader:1.5.2"] },
+      "1.6.1": { "version": "1.6.1", "libraries": ["risugami:modloader:1.6.1"] },
+      "1.6.2": { "version": "1.6.2", "libraries": ["risugami:modloader:1.6.2"] }
+    },
+    "ornithe": {
+      "1.0": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.0.0",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.1": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.1",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.10": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.10",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.10.1": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.10.1",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.10.2": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.10.2",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.11": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.11",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.11.1": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.11.1",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.11.2": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.11.2",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.12": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.12",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.12.1": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.12.1",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.12.2": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.12.2",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.13": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.13",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.13.1": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.13.1",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.13.2": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.13.2",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.14": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.14",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.14.1": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.14.1",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.14.2": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.14.2",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.14.3": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.14.3",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.14.4": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.14.4",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.2.1": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.2.1",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.2.2": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.2.2",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.2.3": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.2.3",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.2.4": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.2.4",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.2.5": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.2.5",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.3.1": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.3.1",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.3.2": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.3.2",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.4.2": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.4.2",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.4.4": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.4.4",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.4.5": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.4.5",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.4.6": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.4.6",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.4.7": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.4.7",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.5": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.5",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.5.1": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.5.1",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.5.2": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.5.2",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.6.1": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.6.1",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.6.2": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.6.2",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.6.4": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.6.4",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.7.10": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.7.10",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.7.2": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.7.2",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.7.3": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.7.3",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.7.4": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.7.4",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.7.5": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.7.5",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.7.6": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.7.6",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.7.7": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.7.7",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.7.8": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.7.8",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.7.9": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.7.9",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.8": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.8",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.8.1": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.8.1",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.8.2": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.8.2",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.8.3": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.8.3",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.8.4": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.8.4",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.8.5": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.8.5",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.8.6": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.8.6",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.8.7": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.8.7",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.8.8": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.8.8",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.8.9": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.8.9",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.9": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.9",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.9.1": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.9.1",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.9.2": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.9.2",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.9.3": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.9.3",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      },
+      "1.9.4": {
+        "version": "0.20.1",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.9.4",
+          "net.fabricmc:fabric-loader:0.20.1"
+        ]
+      }
+    },
+    "ornithequilt": {
+      "1.10": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.10",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.10.1": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.10.1",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.10.2": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.10.2",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.11": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.11",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.11.1": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.11.1",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.11.2": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.11.2",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.12": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.12",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.12.1": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.12.1",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.12.2": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.12.2",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.13": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.13",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.13.1": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.13.1",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.13.2": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.13.2",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.14": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.14",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.14.1": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.14.1",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.14.2": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.14.2",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.14.3": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.14.3",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.14.4": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.14.4",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.3.1": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.3.1",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.3.2": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.3.2",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.4.2": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.4.2",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.4.4": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.4.4",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.4.5": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.4.5",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.4.6": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.4.6",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.4.7": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.4.7",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.5": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.5",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.5.1": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.5.1",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.5.2": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.5.2",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.6.1": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.6.1",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.6.2": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.6.2",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.6.4": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.6.4",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.7.10": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.7.10",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.7.2": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.7.2",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.7.3": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.7.3",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.7.4": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.7.4",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.7.5": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.7.5",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.7.6": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.7.6",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.7.7": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.7.7",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.7.8": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.7.8",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.7.9": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.7.9",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.8": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.8",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.8.1": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.8.1",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.8.2": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.8.2",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.8.3": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.8.3",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.8.4": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.8.4",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.8.5": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.8.5",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.8.6": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.8.6",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.8.7": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.8.7",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.8.8": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.8.8",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.8.9": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.8.9",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.9": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.9",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.9.1": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.9.1",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.9.2": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.9.2",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.9.3": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.9.3",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      },
+      "1.9.4": {
+        "version": "0.30.2",
+        "libraries": [
+          "net.ornithemc:calamus-intermediary-gen2:1.9.4",
+          "org.quiltmc:quilt-loader:0.30.2"
+        ]
+      }
+    },
+    "rift": {
+      "1.13": {
+        "version": "1.0.4-87",
+        "libraries": [
+          "org.dimdev:rift:1.0.4-87",
+          "org.ow2.asm:asm:6.2",
+          "org.ow2.asm:asm-tree:6.2",
+          "org.ow2.asm:asm-commons:6.2",
+          "org.ow2.asm:asm-util:6.2",
+          "org.ow2.asm:asm-analysis:6.2",
+          "org.spongepowered:mixin:0.7.11-SNAPSHOT",
+          "net.minecraft:launchwrapper:1.12"
+        ]
+      },
+      "1.13.2": {
+        "version": "d4cd7b0",
+        "libraries": [
+          "com.github.Chocohead:rift:d4cd7b00baf9a699356fb7aed036bd0d426cbf30",
+          "org.ow2.asm:asm:6.2",
+          "org.ow2.asm:asm-tree:6.2",
+          "org.ow2.asm:asm-commons:6.2",
+          "org.ow2.asm:asm-util:6.2",
+          "org.ow2.asm:asm-analysis:6.2",
+          "org.spongepowered:mixin:0.7.11-SNAPSHOT",
+          "net.minecraft:launchwrapper:1.12"
+        ]
+      }
+    }
+  }
+}

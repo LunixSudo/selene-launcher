@@ -35,6 +35,7 @@ impl LaunchOptions {
             None => installed.java.clone(),
         };
         let game_dir = instances.game_dir(&instance.id);
+        crate::loader::prepare_fml_files(instance, &dirs.libraries(), instances).await?;
         let world = request.world.filter(|_| request.server.is_none());
         if let Some(folder) = &world {
             let level = saves::world_dir(&game_dir, folder)?.join("level.dat");

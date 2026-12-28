@@ -9,7 +9,10 @@ use tokio::sync::OwnedMutexGuard;
 use crate::loader::LoaderVersion;
 use crate::{Error, Result};
 
+mod fixer;
 pub mod migration;
+
+pub use fixer::LegacyFixer;
 
 const CONFIG_FILE: &str = "instance.json";
 const GAME_DIR: &str = "minecraft";
@@ -181,6 +184,10 @@ impl Instances {
         read_config(&self.root.join(id)).await
     }
 
+    pub(crate) fn check_game_path(&self, id: &str) -> Result<()> {
+        crate::fs::check_unlinked(&self.root, &Path::new(checked_id(id)?).join(GAME_DIR))
+    }
+
     /// Resolve the instance ID from the UI before accessing its files.
     pub fn checked_game_dir(&self, id: &str) -> Result<PathBuf> {
         if !self.exists(id) {
@@ -228,6 +235,9 @@ impl Instances {
         version: &str,
         loader: Option<LoaderVersion>,
     ) -> Result<Instance> {
+        if let Some(loader) = &loader {
+            loader.check_game(version)?;
+        }
         Ok(Instance {
             id: self.free_id(name).await?,
             name: name.trim().to_owned(),
@@ -435,7 +445,7 @@ impl Instances {
         let source = self.game_dir(id);
         let mut instance = self.require_created(id, created_at).await?;
         instance.ensure_pack_ready()?;
-        crate::fs::check_unlinked(&self.root, &Path::new(id).join(GAME_DIR))?;
+        self.check_game_path(id)?;
         instance.id = self.free_id(name).await?;
         name.trim().clone_into(&mut instance.name);
         instance.created_at = Timestamp::now();

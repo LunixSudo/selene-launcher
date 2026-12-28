@@ -4,10 +4,14 @@
   import { catalogs } from "#lib/state/catalogs.svelte.ts";
   import Segmented from "./Segmented.svelte";
 
-  let { value = $bindable(), name }: { value: Source; name: string } = $props();
+  let {
+    value = $bindable(),
+    name,
+    allowCurseForge = true,
+  }: { value: Source; name: string; allowCurseForge?: boolean } = $props();
 </script>
 
-{#if catalogs.curseforge}
+{#if allowCurseForge && catalogs.curseforge}
   <Segmented
     bind:value
     options={[

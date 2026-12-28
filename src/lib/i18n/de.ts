@@ -184,6 +184,8 @@ export const de: Messages = {
       "Das Original konnte nicht entfernt werden. Die Kopie in Selene bleibt erhalten.",
   },
   instances: {
+    installLegacyJavaFixer:
+      "Den Mod aus dem Forge-Repository für diese Instanz installieren und das Spiel starten?",
     pin: "Im Menü anheften",
     unpin: "Aus dem Menü lösen",
     title: "Instanzen",
@@ -996,6 +998,9 @@ export const de: Messages = {
     },
   },
   errors: {
+    legacyJavaFixer: "Forge 1.7.2 benötigt unter Java 8 den Mod LegacyJavaFixer 1.0.",
+    legacyJavaFixerDisabled:
+      "Prüfe LegacyJavaFixer im Ordner mods dieser Instanz. Aktiviere den Mod, falls er deaktiviert ist. Selene überschreibt keine geänderte Datei.",
     invalidJavaArgs:
       "Prüfe, ob die doppelten Anführungszeichen in den Java-Argumenten paarweise stehen.",
     invalidArchive:

@@ -45,6 +45,11 @@ impl<'a> Target<'a> {
                 &["neoforge", "forge"]
             }
             (ContentKind::Mod, Some(Loader::NeoForge)) => &["neoforge"],
+            (ContentKind::Mod, Some(Loader::LegacyFabric)) => &["legacy-fabric"],
+            (ContentKind::Mod, Some(Loader::Ornithe | Loader::OrnitheQuilt)) => &["ornithe"],
+            (ContentKind::Mod, Some(Loader::LiteLoader)) => &["liteloader"],
+            (ContentKind::Mod, Some(Loader::Rift)) => &["rift"],
+            (ContentKind::Mod, Some(Loader::ModLoader)) => &["modloader"],
             (ContentKind::Mod, None) => &[],
             (ContentKind::ResourcePack, _) => &["minecraft"],
             // Iris runs nearly every pack made for OptiFine.

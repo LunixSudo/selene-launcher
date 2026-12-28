@@ -25,6 +25,12 @@ pub enum CommandError {
     #[error("the download was cancelled")]
     Cancelled,
 
+    #[error("Forge for Minecraft 1.7.2 needs LegacyJavaFixer")]
+    LegacyJavaFixer,
+
+    #[error("check the existing copies of LegacyJavaFixer in this instance")]
+    LegacyJavaFixerDisabled,
+
     #[error("{source}")]
     PackInstall {
         instance_id: String,
@@ -86,6 +92,8 @@ impl CommandError {
             Self::ServerEditorOpen => "serverEditorOpen",
             Self::InvalidSettingsFile => "invalidSettingsFile",
             Self::Cancelled => "cancelled",
+            Self::LegacyJavaFixer => "legacyJavaFixer",
+            Self::LegacyJavaFixerDisabled => "legacyJavaFixerDisabled",
             Self::PackInstall { source, .. } => source.kind(),
             #[cfg(windows)]
             Self::Spawn(error)
@@ -187,7 +195,10 @@ impl CommandError {
 
 impl Serialize for CommandError {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if !matches!(self, Self::Cancelled | Self::SignInCancelled) {
+        if !matches!(
+            self,
+            Self::Cancelled | Self::SignInCancelled | Self::LegacyJavaFixer
+        ) {
             log::warn!("{}: {self}", self.kind());
         }
 
@@ -211,6 +222,21 @@ impl Serialize for CommandError {
 mod tests {
     use super::*;
     use selene_core::Error;
+
+    #[test]
+    fn distinguishes_consent_from_a_conflicting_mod() {
+        for (error, kind) in [
+            (CommandError::LegacyJavaFixer, "legacyJavaFixer"),
+            (
+                CommandError::LegacyJavaFixerDisabled,
+                "legacyJavaFixerDisabled",
+            ),
+        ] {
+            let value = serde_json::to_value(error).unwrap();
+            assert_eq!(value["kind"], kind);
+            assert!(value["message"].is_string());
+        }
+    }
 
     #[test]
     fn reports_missing_java_when_the_executable_disappears_before_spawn() {

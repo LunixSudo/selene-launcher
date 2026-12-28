@@ -195,16 +195,24 @@ export class CatalogSessions {
     const owner =
       previous instanceof CatalogActions
         ? previous
-        : new CatalogActions(id, kind, world, onChange, source, (ownInstall) => {
-            const profile = library.byId.get(id);
-            return (
-              filesBusy(id, ownInstall) ||
-              this.reading ||
-              this.waiting.has(key(target)) ||
-              (library.loaded &&
-                (!profile || !sameDestination(target, instanceTarget(profile, null))))
-            );
-          });
+        : new CatalogActions(
+            id,
+            kind,
+            world,
+            onChange,
+            source,
+            (ownInstall) => {
+              const profile = library.byId.get(id);
+              return (
+                filesBusy(id, ownInstall) ||
+                this.reading ||
+                this.waiting.has(key(target)) ||
+                (library.loaded &&
+                  (!profile || !sameDestination(target, instanceTarget(profile, null))))
+              );
+            },
+            profile.loader?.loader,
+          );
     if (!previous) this.watch(target, owner, library.byId.get(id)?.name ?? id);
     if (attach) {
       this.attached.add(owner);

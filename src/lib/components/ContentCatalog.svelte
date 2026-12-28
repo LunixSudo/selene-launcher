@@ -49,11 +49,11 @@
     version: gameVersion,
     loader: loader && loaderVersion !== undefined ? { loader, version: loaderVersion } : null,
   });
-  const search = $derived(new CatalogSearch(previews));
   let categoryField: HTMLDivElement;
   let shownHit = $state.raw<CatalogHit | null>(null);
   let showing = $state(false);
   const kind = $derived(kinds.includes(chosenKind) ? chosenKind : (kinds[0] ?? "resourcePack"));
+  const search = $derived(new CatalogSearch(previews, () => (kind === "mod" ? loader : undefined)));
   const kindOptions = $derived(
     kinds.map((value) => ({ value, label: t(`content.kinds.${value}`) })),
   );
@@ -142,6 +142,7 @@
 <CatalogSearchBar
   bind:query={search.query}
   bind:source={search.source}
+  allowCurseForge={search.allowsCurseForge}
   hint={t("catalog.search")}
 />
 

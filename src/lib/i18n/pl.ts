@@ -179,6 +179,7 @@ export const pl: Messages = {
     recycleFailed: "Nie udało się usunąć oryginału. Kopia w Selene pozostała nienaruszona.",
   },
   instances: {
+    installLegacyJavaFixer: "Zainstalować go z repozytorium Forge w tej instancji i uruchomić grę?",
     pin: "Przypnij w menu",
     unpin: "Odepnij z menu",
     title: "Instancje",
@@ -975,6 +976,9 @@ export const pl: Messages = {
     },
   },
   errors: {
+    legacyJavaFixer: "Forge 1.7.2 wymaga moda LegacyJavaFixer 1.0 do działania na Java 8.",
+    legacyJavaFixerDisabled:
+      "Sprawdź LegacyJavaFixer w folderze mods tej instancji. Jeśli mod jest wyłączony, włącz go. Selene nie nadpisze zmienionego pliku.",
     invalidJavaArgs: "Sprawdź, czy podwójne cudzysłowy w argumentach Javy są zamknięte.",
     invalidArchive:
       "Nie można odczytać kopii. Sprawdź archiwum ZIP i plik level.dat lub wybierz inną kopię.",

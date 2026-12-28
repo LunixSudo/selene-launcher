@@ -52,6 +52,9 @@ pub async fn releases_with_options(
     if game.len() > 128 || !game.split(' ').all(maven::valid_version) {
         return Err(Error::NoLoader);
     }
+    if super::classic::bundled(loader, game) {
+        return Ok(super::classic::releases(loader, game));
+    }
     let path = cache_dir.join(format!(
         "{}-{}.json",
         loader.id(),

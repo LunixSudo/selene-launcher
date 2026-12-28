@@ -64,6 +64,20 @@ test("search reveals collapsed groups temporarily and matches loaders and versio
   expect(view.featured).toBe("Birch");
 });
 
+test("the library finds a renamed instance by its loader's display name and ID", () => {
+  library.instances = [
+    { ...pack("Alder", null, 1), loader: { loader: "ornithequilt", version: "1" } },
+    { ...pack("Elm", null, 2), loader: { loader: "modloader", version: "2" } },
+  ];
+  const view = new InstanceList();
+  for (const query of ["Ornithe (Quilt)", "ornithequilt"]) {
+    view.query = query;
+    expect(view.groups[0]?.[1].map((item) => item.name)).toEqual(["Alder"]);
+  }
+  view.query = "Risugami";
+  expect(view.groups[0]?.[1].map((item) => item.name)).toEqual(["Elm"]);
+});
+
 test("sorting by time played or by name disables the featured tile", () => {
   assert.isDefined(library.instances[0]);
   library.instances[0].playSeconds = 120;

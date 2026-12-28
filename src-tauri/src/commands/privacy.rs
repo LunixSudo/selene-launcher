@@ -5,7 +5,7 @@ use crate::error::CommandResult;
 use crate::state::Launcher;
 
 /// The installer records this revision too. Keep it in sync with `nsis/hooks.nsh`.
-pub const PRIVACY_VERSION: &str = "2026-12-24";
+pub const PRIVACY_VERSION: &str = "2026-12-28";
 
 #[tauri::command]
 pub async fn privacy_status(launcher: State<'_, Launcher>) -> CommandResult<PrivacyStatus> {

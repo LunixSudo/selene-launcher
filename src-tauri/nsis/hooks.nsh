@@ -3,7 +3,7 @@
 !define PRIVACY_DIR "${__FILEDIR__}\privacy"
 
 ; Keep this in sync with PRIVACY_VERSION in src/commands/privacy.rs.
-!define PRIVACY_VERSION "2026-12-24"
+!define PRIVACY_VERSION "2026-12-28"
 
 !define EDITOR_KEY "Software\Classes\*\shell\Selene.Edit"
 

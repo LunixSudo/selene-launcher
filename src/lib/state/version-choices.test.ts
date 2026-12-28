@@ -24,6 +24,39 @@ const current = {
   loader: { loader: "fabric" as const, version: "0.17" },
 };
 const plan: VersionChange = { updated: [], incompatible: ["Previous"], unknown: [] };
+const legacyGames: VersionSummary[] = [
+  ...games,
+  { id: "1.13.2", kind: "release", releaseTime: "", availableLoaders: ["forge", "rift", "rift"] },
+  {
+    id: "1.12.2",
+    kind: "release",
+    releaseTime: "",
+    availableLoaders: ["forge", "legacyfabric", "liteloader"],
+  },
+  {
+    id: "1.7.10",
+    kind: "release",
+    releaseTime: "",
+    availableLoaders: ["forge", "legacyfabric", "ornithe"],
+  },
+];
+const limitedGames: VersionSummary[] = [
+  ...games,
+  {
+    id: "1.14.4",
+    kind: "release",
+    releaseTime: "",
+    availableLoaders: ["fabric", "forge", "quilt", "ornithe", "ornithequilt"],
+  },
+  {
+    id: "1.8.9",
+    kind: "release",
+    releaseTime: "",
+    availableLoaders: ["forge", "legacyfabric", "ornithe", "ornithequilt", "liteloader"],
+  },
+  { id: "1.7.9", kind: "release", releaseTime: "", availableLoaders: ["ornithe", "ornithequilt"] },
+  { id: "1.0", kind: "release", releaseTime: "", availableLoaders: ["ornithe", "modloader"] },
+];
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -64,6 +97,171 @@ test("an existing snapshot is visible even if the manifest no longer lists it", 
   await versions.load();
   expect(versions.options.map(({ value }) => value)).toEqual(["24w15a", "26.4.1", "1.21.4"]);
   expect(versions.unchanged).toBe(true);
+});
+
+test("the loader list follows the game and accepts a commit ID as a build", async () => {
+  vi.mocked(api.versions).mockResolvedValue(legacyGames);
+  vi.mocked(api.loaderVersions).mockResolvedValue([
+    { version: "d4cd7b0", recommended: true, stable: true },
+  ]);
+  const choices = new VersionChoices();
+  await choices.load();
+  expect(choices.loaders).toEqual(["fabric", "neoforge", "forge", "quilt"]);
+  await choices.chooseGame("1.13.2");
+  expect(choices.loaders).toEqual(["forge", "rift"]);
+  await choices.chooseLoader("rift");
+  expect(choices.target?.loader).toEqual({ loader: "rift", version: "d4cd7b0" });
+  await choices.chooseGame("1.12.2");
+  expect(choices.loaders).toEqual(["forge", "legacyfabric", "liteloader"]);
+  expect(choices.loader).toBe("rift");
+  expect(choices.builds).toEqual([]);
+  expect(choices.target).toBeNull();
+  expect(api.loaderVersions).toHaveBeenCalledTimes(1);
+  await choices.chooseLoader(null);
+  expect(choices.target).toEqual({ version: "1.12.2", loader: null });
+});
+
+test("the picker preserves the manifest order even when only two loaders work", async () => {
+  vi.mocked(api.versions).mockResolvedValue(limitedGames);
+  const choices = new VersionChoices();
+  await choices.load();
+  expect(choices.hasLegacyLoaders).toBe(false);
+  for (const game of limitedGames) {
+    if (!game.availableLoaders) continue;
+    await choices.chooseGame(game.id);
+    expect(choices.loaders).toEqual(game.availableLoaders);
+    expect(choices.hasLegacyLoaders).toBe(true);
+    expect(choices.target).toEqual({ version: game.id, loader: null });
+  }
+});
+
+test("an empty loader list allows vanilla only", async () => {
+  vi.mocked(api.versions).mockResolvedValue([
+    { id: "vanilla", kind: "release", releaseTime: "", availableLoaders: [] },
+  ]);
+  const choices = new VersionChoices();
+  await choices.load();
+  expect(choices.loaders).toEqual([]);
+  await choices.chooseLoader("forge");
+  expect(api.loaderVersions).not.toHaveBeenCalled();
+  expect(choices.target).toEqual({ version: "vanilla", loader: null });
+});
+
+test("switching to 1.8.9 never replaces Fabric with Legacy Fabric or vanilla", async () => {
+  vi.mocked(api.versions).mockResolvedValue(limitedGames);
+  const choices = new VersionChoices();
+  await choices.load();
+  await choices.chooseLoader("fabric");
+  await choices.chooseGame("1.8.9");
+  choices.chooseBuild("0.18");
+  expect(choices.loader).toBe("fabric");
+  expect(choices.target).toBeNull();
+  expect(api.loaderVersions).toHaveBeenCalledOnce();
+  await choices.chooseLoader("legacyfabric");
+  expect(choices.target?.loader?.loader).toBe("legacyfabric");
+});
+
+test("an existing Fabric instance skips unsupported games but keeps its current version", async () => {
+  vi.mocked(api.versions).mockResolvedValue(limitedGames);
+  const choices = new VersionChoices({ ...current, version: "1.8.9" });
+  await choices.load();
+  expect(choices.options.map(({ value }) => value)).toEqual([
+    "1.8.9",
+    "26.4.1",
+    "1.21.4",
+    "1.14.4",
+  ]);
+  expect(choices.target).toBeNull();
+  expect(api.loaderVersions).not.toHaveBeenCalled();
+  await choices.chooseGame("1.14.4");
+  expect(choices.target?.loader?.loader).toBe("fabric");
+});
+
+test("leaving a supported game invalidates the pending loader request", async () => {
+  vi.mocked(api.versions).mockResolvedValue(legacyGames);
+  const pending = Promise.withResolvers<LoaderRelease[]>();
+  vi.mocked(api.loaderVersions).mockReturnValueOnce(pending.promise);
+  const choices = new VersionChoices();
+  await choices.load();
+  await choices.chooseGame("1.12.2");
+  const old = choices.chooseLoader("liteloader");
+  await choices.chooseGame("26.4.1");
+  pending.resolve(builds);
+  await old;
+  expect(choices.target).toBeNull();
+  expect(choices.build).toBe("");
+  expect(choices.loader).toBe("liteloader");
+  await choices.chooseLoader("fabric");
+  expect(choices.target?.loader).toEqual({ loader: "fabric", version: "0.18" });
+});
+
+test("changing an existing game keeps the loader and offers only compatible versions", async () => {
+  vi.mocked(api.versions).mockResolvedValue(legacyGames);
+  const choices = new VersionChoices({
+    ...current,
+    version: "1.7.10",
+    loader: { loader: "legacyfabric", version: "0.17" },
+  });
+  await choices.load();
+  expect(choices.options.map(({ value }) => value)).toEqual(["1.12.2", "1.7.10"]);
+  expect(choices.unchanged).toBe(true);
+  await choices.chooseLoader("fabric");
+  await choices.chooseGame("1.12.2");
+  expect(choices.target?.loader).toEqual({ loader: "legacyfabric", version: "0.18" });
+  await choices.chooseGame("1.7.10");
+  expect(choices.unchanged).toBe(true);
+});
+
+test("an unlisted game stays visible without a silent loader replacement", async () => {
+  vi.mocked(api.versions).mockResolvedValue(legacyGames);
+  const choices = new VersionChoices({
+    ...current,
+    version: "1.6.4",
+    loader: { loader: "ornithe", version: "0.17" },
+  });
+  await choices.load();
+  expect(choices.options.map(({ value }) => value)).toEqual(["1.6.4", "1.7.10"]);
+  expect(choices.target).toBeNull();
+  expect(api.loaderVersions).not.toHaveBeenCalled();
+  await choices.chooseGame("1.7.10");
+  expect(choices.target?.loader?.loader).toBe("ornithe");
+});
+
+test("replacing an unlisted loader build needs an explicit choice", async () => {
+  vi.mocked(api.versions).mockResolvedValue(legacyGames);
+  vi.mocked(api.loaderVersions).mockResolvedValue([
+    { version: "d4cd7b0", recommended: true, stable: true },
+  ]);
+  const choices = new VersionChoices({
+    ...current,
+    version: "1.13.2",
+    loader: { loader: "rift", version: "1.0" },
+  });
+  await choices.load();
+  choices.chooseBuild("1.0");
+  await choices.check();
+  expect(api.previewVersionChange).not.toHaveBeenCalled();
+  expect(choices.target).toBeNull();
+  choices.chooseBuild("d4cd7b0");
+  expect(choices.target?.loader).toEqual({ loader: "rift", version: "d4cd7b0" });
+});
+
+test("a legacy instance can switch between supported betas without exposing other games", async () => {
+  vi.mocked(api.versions).mockResolvedValue([
+    { id: "1.21.4", kind: "release", releaseTime: "" },
+    { id: "b1.7.3", kind: "old_beta", releaseTime: "", availableLoaders: ["modloader"] },
+    { id: "b1.7.2", kind: "old_beta", releaseTime: "", availableLoaders: ["modloader"] },
+    { id: "b1.6", kind: "old_beta", releaseTime: "" },
+  ]);
+  const choices = new VersionChoices({
+    ...current,
+    version: "b1.7.2",
+    loader: { loader: "modloader", version: "0.17" },
+  });
+  await choices.load();
+  expect(choices.options.map(({ value }) => value)).toEqual(["b1.7.3", "b1.7.2"]);
+  await choices.chooseGame("b1.7.3");
+  expect(choices.target?.loader?.loader).toBe("modloader");
 });
 
 test("a late loader response never pins the wrong build, even after switching back", async () => {

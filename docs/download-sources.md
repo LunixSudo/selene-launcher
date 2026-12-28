@@ -54,6 +54,30 @@ the local cache. Test the file transfer before marking a new source as working.
   can use bounded ranges after an ordinary resume also breaks. A new source
   starts its own file. No partial data crosses hosts. Every eight complete
   blocks restore one retry, up to three. A stalled offset cannot earn retries.
+- On Windows, [automatic Java selection](../crates/selene-core/src/game/compat.rs)
+  uses Temurin or Zulu for ModLoader and pre-1.6 Forge clients. Mojang's Java 8u51
+  stops on a class signer mismatch. Forge on 1.6.1 through 1.6.4 and 1.7.2 checks
+  the client certificate itself and needs Mojang's runtime. The same rules apply
+  to installed runtimes when updates are off. An explicit Java path wins.
+- Forge on 1.13.2, 1.14.2 and 1.14.3 uses JarSplitter 1.1.0. With Java 8u51 the
+  split JARs lack the extended ZIP timestamps, so the installer rejects both
+  checksums. On Windows, Selene runs these profiles with Temurin or Zulu.
+- On Forge 1.15 through 1.15.2, Selene uses ModLauncher 5.2.0 for the two builds
+  that can hang while loading a world. Forge 1.16.3 and 1.16.4 use 8.1.3 for
+  newer Java 8 updates. [The version list](../crates/selene-core/src/game/compat.rs)
+  pins the size and SHA-1 of each replacement from Forge's Maven repository.
+- For [LiteLoader](../crates/selene-core/src/loader/classic.rs), two requests
+  to BMCLAPI can land on the same unavailable server. Selene can also try
+  the NJU and USTC mirrors directly. It checks the file size and SHA-256
+  for all three sources. Official-only mode skips all three.
+- [LiteLoader on 1.5.2](../crates/selene-core/src/loader/classic.json) uses
+  LaunchWrapper 1.12. This version sets the game folder before Minecraft starts
+  its main thread. With 1.8, the client could save settings and worlds in a
+  second `.minecraft` folder inside the instance.
+- [Forge on 1.6.1 for Windows x64](../crates/selene-core/src/loader/classic/audio.rs)
+  can crash when it starts OpenAL a second time. Selene uses the OpenAL library
+  Mojang ships with Minecraft 26.4.1 for this one profile. It checks the SHA-256
+  of the archive and the DLL and leaves the original game files alone.
 - Temurin and Zulu archives allow eight seconds of network inactivity during
   startup, including the last source and one retry on a new connection.
   Once a MiB has arrived the usual range recovery rules apply. Automatic

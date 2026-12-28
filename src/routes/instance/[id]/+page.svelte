@@ -27,6 +27,7 @@
   import { UI_ICONS } from "#lib/icons.ts";
   import { LOADER_NAMES } from "#lib/loaders.ts";
   import { withErrorToast } from "#lib/notify.ts";
+  import { canExportPack } from "#lib/pack-file.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
   import { CatalogPreviews } from "#lib/state/catalog-search.svelte.ts";
   import { ContentPreviews, InstalledContent } from "#lib/state/installed-content.svelte.ts";
@@ -181,17 +182,19 @@
       >
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.folder} /></svg>
       </button>
-      <button
-        type="button"
-        class="round"
-        disabled={filesBusy(instanceId)}
-        aria-haspopup="dialog"
-        aria-label={t("instance.share")}
-        {@attach tooltip(t("instance.share"))}
-        onclick={() => (sharing = true)}
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.share} /></svg>
-      </button>
+      {#if canExportPack(instance.loader)}
+        <button
+          type="button"
+          class="round"
+          disabled={filesBusy(instanceId)}
+          aria-haspopup="dialog"
+          aria-label={t("instance.share")}
+          {@attach tooltip(t("instance.share"))}
+          onclick={() => (sharing = true)}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d={UI_ICONS.share} /></svg>
+        </button>
+      {/if}
       <LaunchButton
         {instance}
         {launch}

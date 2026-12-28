@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use jiff::{civil::date, tz::TimeZone};
 
 use crate::rules::{self, Environment, Features};
-use crate::version::{Argument, ArgumentValue, VersionInfo};
+use crate::version::{Argument, ArgumentValue, Arguments, VersionInfo};
 use crate::{Error, Result};
 
 pub use natives::extract_natives;
@@ -63,6 +63,7 @@ pub struct LaunchCommand {
     pub program: PathBuf,
     pub args: Vec<String>,
     pub working_dir: PathBuf,
+    isolate_home: bool,
 }
 
 // The command line can contain session credentials and private JVM properties.
@@ -110,6 +111,9 @@ impl LaunchCommand {
     pub fn to_command(&self) -> std::process::Command {
         let mut command = std::process::Command::new(&self.program);
         command.args(&self.args).current_dir(&self.working_dir);
+        if self.isolate_home {
+            command.env("APPDATA", &self.working_dir);
+        }
         command
     }
 }
@@ -144,6 +148,7 @@ fn build_command_for(
         program: options.java.clone(),
         args,
         working_dir: options.game_dir.clone(),
+        isolate_home: version.asset_index.id == "pre-1.6",
     }
 }
 
@@ -156,27 +161,29 @@ fn arguments(
     let substitute = |arg: &str| substitute(arg, variables);
 
     let mut args = jvm_options(options);
-
-    if let Some(arguments) = &version.arguments {
-        args.extend(resolve(&arguments.jvm, env).map(substitute));
-        args.push(version.main_class.clone());
-        args.extend(resolve(&arguments.game, env).map(substitute));
-    } else {
-        args.push(substitute("-Djava.library.path=${natives_directory}"));
-        args.push("-cp".into());
-        args.push(substitute("${classpath}"));
-        args.push(version.main_class.clone());
-        let game = version.minecraft_arguments.as_deref().unwrap_or_default();
-        args.extend(game.split_whitespace().map(substitute));
-        if let Some((width, height)) = options.resolution {
-            args.extend([
-                "--width".into(),
-                width.to_string(),
-                "--height".into(),
-                height.to_string(),
-            ]);
-        }
+    if version.asset_index.id == "pre-1.6" {
+        // Old clients can start writing logs before they read --gameDir.
+        args.push(format!("-Duser.home={}", options.game_dir.display()));
     }
+
+    let legacy;
+    let arguments = if let Some(arguments) = &version.arguments {
+        arguments
+    } else {
+        legacy = Arguments::legacy(version.minecraft_arguments.as_deref().unwrap_or_default());
+        &legacy
+    };
+    args.extend(resolve(&arguments.jvm, env).map(substitute));
+    if version.main_class == "net.minecraftforge.bootstrap.ForgeBootstrap"
+        && crate::game::compat::needs_library_directory(&version.libraries)
+        && !args
+            .iter()
+            .any(|arg| arg.starts_with("-DlibraryDirectory="))
+    {
+        args.push(substitute("-DlibraryDirectory=${library_directory}"));
+    }
+    args.push(version.main_class.clone());
+    args.extend(resolve(&arguments.game, env).map(substitute));
     if let Some(address) = &options.server
         && !args.iter().any(|arg| arg == "--quickPlayMultiplayer")
     {
@@ -765,6 +772,43 @@ mod tests {
     }
 
     #[test]
+    fn early_forge_49_needs_the_shared_library_directory() {
+        let options = options();
+        let env = windows(&options);
+        let mut version: VersionInfo = serde_json::from_str(MODERN).unwrap();
+        version.main_class = "net.minecraftforge.bootstrap.ForgeBootstrap".into();
+        let directories = |version: &VersionInfo| {
+            build_command_for(version, &options, &env)
+                .args
+                .iter()
+                .take_while(|arg| **arg != version.main_class)
+                .filter_map(|arg| arg.strip_prefix("-DlibraryDirectory="))
+                .map(PathBuf::from)
+                .collect::<Vec<_>>()
+        };
+        for build in ["1.20.3-49.0.1", "1.20.3-49.0.2", "1.20.4-49.0.3"] {
+            version.libraries[0].name = format!("net.minecraftforge:fmlloader:{build}");
+            assert_eq!(
+                directories(&version),
+                std::slice::from_ref(&options.libraries_dir),
+                "{build}"
+            );
+        }
+        version.libraries[0].name = "net.minecraftforge:fmlloader:1.20.4-49.0.4".into();
+        assert_eq!(directories(&version), [] as [PathBuf; 0]);
+        version.libraries[0].name = "net.minecraftforge:fmlloader:1.20.3-49.0.2".into();
+        version
+            .arguments
+            .as_mut()
+            .unwrap()
+            .jvm
+            .push(Argument::Plain(
+                "-DlibraryDirectory=custom libraries".into(),
+            ));
+        assert_eq!(directories(&version), [PathBuf::from("custom libraries")]);
+    }
+
+    #[test]
     fn portable_root_can_contain_the_windows_list_separator() {
         let mut options = options();
         let root = tempfile::Builder::new()
@@ -919,6 +963,80 @@ mod tests {
         options.world = Some("Island".into());
 
         assert_eq!(command(LEGACY, &options), ordinary_start);
+    }
+
+    #[test]
+    fn old_clients_write_their_logs_inside_the_instance() {
+        let mut game: VersionInfo = serde_json::from_str(LEGACY).unwrap();
+        let options = options();
+        let modern = build_command(&game, &options);
+        assert!(
+            modern
+                .to_command()
+                .get_envs()
+                .all(|(key, _)| key != "APPDATA")
+        );
+        game.asset_index.id = "pre-1.6".into();
+        let client = build_command(&game, &options);
+        assert!(
+            client
+                .args
+                .contains(&format!("-Duser.home={}", options.game_dir.display()))
+        );
+        assert!(
+            client
+                .to_command()
+                .get_envs()
+                .any(|(key, dir)| key == "APPDATA" && dir == Some(options.game_dir.as_os_str()))
+        );
+    }
+
+    #[test]
+    fn loader_arguments_keep_the_legacy_classpath_and_account() {
+        let version: VersionInfo = serde_json::from_str(LEGACY).unwrap();
+        let patch: crate::loader::VersionPatch = serde_json::from_str(
+            r#"{
+            "inheritsFrom": "1.8.9",
+            "mainClass": "net.minecraft.launchwrapper.Launch",
+            "arguments": {
+                "jvm": ["-Dloader.gameVersion=${version_name}"],
+                "game": ["--tweakClass", "example.Tweaker"]
+            }
+        }"#,
+        )
+        .unwrap();
+        let version = version.with_patch(patch.resolve());
+        let mut options = options();
+        options.resolution = Some((920, 620));
+        let args = build_command_for(&version, &options, &windows(&options)).args;
+        let main = args
+            .iter()
+            .position(|a| a == "net.minecraft.launchwrapper.Launch")
+            .unwrap();
+        let jvm = &args[..main];
+        assert!(jvm.contains(&"-Djava.library.path=natives".into()));
+        assert!(jvm.contains(&"-Dloader.gameVersion=1.8.9".into()));
+        assert!(
+            jvm.windows(2)
+                .any(|p| p[0] == "-cp" && p[1].ends_with("1.8.9.jar"))
+        );
+        assert_eq!(
+            args[main + 1..],
+            [
+                "--username",
+                "Steve",
+                "--session",
+                "token:token:uuid",
+                "--userType",
+                "msa",
+                "--width",
+                "920",
+                "--height",
+                "620",
+                "--tweakClass",
+                "example.Tweaker",
+            ]
+        );
     }
 
     #[test]

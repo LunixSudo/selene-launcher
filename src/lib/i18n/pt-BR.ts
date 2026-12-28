@@ -182,6 +182,8 @@ export const ptBR: Messages = {
     recycleFailed: "Não foi possível remover o original. A cópia no Selene está intacta.",
   },
   instances: {
+    installLegacyJavaFixer:
+      "Instalar o mod do repositório do Forge nesta instância e iniciar o jogo?",
     pin: "Fixar no menu",
     unpin: "Remover do menu",
     title: "Instâncias",
@@ -982,6 +984,9 @@ export const ptBR: Messages = {
     },
   },
   errors: {
+    legacyJavaFixer: "O Forge 1.7.2 precisa do LegacyJavaFixer 1.0 para rodar no Java 8.",
+    legacyJavaFixerDisabled:
+      "Confira o LegacyJavaFixer na pasta mods desta instância. Se estiver desativado, ative-o. O Selene não vai sobrescrever um arquivo modificado.",
     invalidJavaArgs: "Verifique se as aspas duplas nos argumentos do Java estão fechadas.",
     invalidArchive:
       "Não foi possível ler o backup. Verifique o ZIP e o arquivo level.dat ou escolha outro backup.",

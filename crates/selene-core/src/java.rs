@@ -363,47 +363,88 @@ pub async fn install_any<F>(
 where
     F: Fn(Progress) + Sync,
 {
+    install_from(
+        RuntimeSource::Any,
+        client,
+        component,
+        major,
+        runtimes_dir,
+        on_progress,
+    )
+    .await
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RuntimeSource {
+    Any,
+    Mojang,
+    Vendor,
+}
+
+impl RuntimeSource {
+    async fn cached(self, component: &str, major: u32, dir: &Path) -> Option<JavaRuntime> {
+        if self != Self::Vendor
+            && let Some(runtime) = installed_runtime(component, major, dir).await
+        {
+            return Some(runtime);
+        }
+        if self != Self::Mojang {
+            for vendor in VENDORS {
+                if let Some(runtime) = installed_runtime(&vendor.component(major), major, dir).await
+                {
+                    return Some(runtime);
+                }
+            }
+        }
+        None
+    }
+}
+
+pub(crate) async fn install_from<F>(
+    source: RuntimeSource,
+    client: &Client,
+    component: &str,
+    major: u32,
+    runtimes_dir: &Path,
+    on_progress: F,
+) -> Result<JavaRuntime>
+where
+    F: Fn(Progress) + Sync,
+{
     if !crate::fs::is_plain_name(component) {
         return Err(Error::JavaUnavailable {
             component: component.to_owned(),
             platform: platform().unwrap_or("unknown").to_owned(),
         });
     }
-    if !AUTO_UPDATE.load(Ordering::Relaxed) {
-        if let Some(runtime) = installed_runtime(component, major, runtimes_dir).await {
-            return Ok(runtime);
-        }
-        for vendor in VENDORS {
-            if let Some(runtime) =
-                installed_runtime(&vendor.component(major), major, runtimes_dir).await
-            {
-                return Ok(runtime);
-            }
-        }
-    }
-    let official = http::official_only(async {
-        let index = fetch_index(client, runtimes_dir).await?;
-        install(client, &index, component, major, runtimes_dir, &on_progress).await
-    })
-    .await;
-    if official.is_ok() {
-        return official;
-    }
-    // Keep launching with the installed runtime if it's compatible and the update fails.
-    if let Some(runtime) = installed_runtime(component, major, runtimes_dir).await {
+    let update = AUTO_UPDATE.load(Ordering::Relaxed);
+    if !update && let Some(runtime) = source.cached(component, major, runtimes_dir).await {
         return Ok(runtime);
     }
-    for vendor in VENDORS {
-        if let Some(runtime) =
-            installed_runtime(&vendor.component(major), major, runtimes_dir).await
-        {
-            return Ok(runtime);
+    if source != RuntimeSource::Vendor {
+        let official = http::official_only(async {
+            let index = fetch_index(client, runtimes_dir).await?;
+            install(client, &index, component, major, runtimes_dir, &on_progress).await
+        })
+        .await;
+        if official.is_ok() {
+            return official;
         }
     }
-    for vendor in VENDORS {
-        if let Ok(runtime) = install_vendor(client, vendor, major, runtimes_dir, &on_progress).await
-        {
-            return Ok(runtime);
+    // A cached runtime is still usable offline or after a failed update.
+    if update && let Some(runtime) = source.cached(component, major, runtimes_dir).await {
+        return Ok(runtime);
+    }
+    if source != RuntimeSource::Mojang {
+        let mut failure = None;
+        for vendor in VENDORS {
+            match install_vendor(client, vendor, major, runtimes_dir, &on_progress).await {
+                Ok(runtime) => return Ok(runtime),
+                Err(err) => failure = Some(err),
+            }
+        }
+        if source == RuntimeSource::Vendor {
+            return Err(failure.unwrap_or(Error::UnsupportedPlatform));
         }
     }
     http::fallbacks_only(async {
@@ -875,6 +916,54 @@ mod tests {
         assert!(compatible("jdk-21.0.7+6", 21));
         assert!(!compatible("180.0.1", 18));
         assert!(!compatible("invalid", 8));
+    }
+
+    #[tokio::test]
+    async fn cached_java_stays_within_the_loader_requirements() {
+        use RuntimeSource::{Any, Mojang, Vendor};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for (component, version) in [("temurin-8", "jdk8u514-b01"), ("jre-legacy", "8u51")] {
+            let runtime = JavaRuntime {
+                component: component.into(),
+                version: version.into(),
+                home: root.join(component),
+            };
+            fs::create_dir_all(runtime.home.join("bin")).await.unwrap();
+            fs::write(runtime.executable(), b"test").await.unwrap();
+            fs::write(runtime.console_executable(), b"test")
+                .await
+                .unwrap();
+            write_marker(
+                &runtime.home,
+                &InstallMarker {
+                    version: version.into(),
+                    manifest_sha1: "hash".into(),
+                },
+            )
+            .await
+            .unwrap();
+            if component == "temurin-8" {
+                assert!(Mojang.cached("jre-legacy", 8, root).await.is_none());
+            }
+        }
+        for (source, expected) in [
+            (Any, "jre-legacy"),
+            (Mojang, "jre-legacy"),
+            (Vendor, "temurin-8"),
+        ] {
+            assert_eq!(
+                source
+                    .cached("jre-legacy", 8, root)
+                    .await
+                    .unwrap()
+                    .component,
+                expected
+            );
+        }
+        let runtime = Vendor.cached("jre-legacy", 8, root).await.unwrap();
+        fs::remove_file(runtime.console_executable()).await.unwrap();
+        assert!(Vendor.cached("jre-legacy", 8, root).await.is_none());
     }
 
     #[tokio::test]

@@ -89,6 +89,44 @@ pub struct Arguments {
     pub jvm: Vec<Argument>,
 }
 
+impl Arguments {
+    /// Before 1.13 the game only listed its own arguments. A loader can still add JVM flags.
+    pub(crate) fn legacy(line: &str) -> Self {
+        let jvm = [
+            "-Djava.library.path=${natives_directory}",
+            "-cp",
+            "${classpath}",
+        ]
+        .map(|s| Argument::Plain(s.to_owned()))
+        .into();
+        let mut game: Vec<_> = line
+            .split_whitespace()
+            .map(|s| Argument::Plain(s.to_owned()))
+            .collect();
+        game.push(Argument::Conditional {
+            rules: vec![Rule {
+                action: rules::Action::Allow,
+                os: None,
+                features: Some(rules::Features {
+                    has_custom_resolution: Some(true),
+                    ..Default::default()
+                }),
+            }],
+            value: ArgumentValue::Many(
+                [
+                    "--width",
+                    "${resolution_width}",
+                    "--height",
+                    "${resolution_height}",
+                ]
+                .map(str::to_owned)
+                .into(),
+            ),
+        });
+        Self { game, jvm }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum Argument {

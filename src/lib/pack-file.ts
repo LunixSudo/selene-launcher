@@ -1,6 +1,11 @@
-import type { PackFormat } from "#lib/api.ts";
+import type { LoaderVersion, PackFormat } from "#lib/api.ts";
+import { isCommonLoader } from "#lib/loaders.ts";
 
 const device = /^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³]) *(?:\.|$)/i;
+
+export function canExportPack(loader: LoaderVersion | null) {
+  return !loader || isCommonLoader(loader.loader);
+}
 
 export function packSaveOptions(title: string, format: PackFormat) {
   const clean = title.replace(/[\p{Cc}<>:"/\\|?*\s]+/gu, " ").replace(/^[. ]+/, "");

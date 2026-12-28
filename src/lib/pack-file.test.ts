@@ -1,5 +1,22 @@
 import { expect, test } from "vitest";
-import { packSaveOptions } from "./pack-file.ts";
+import { canExportPack, packSaveOptions } from "./pack-file.ts";
+
+test("pack exports are available for vanilla and the four standard loaders", () => {
+  expect(canExportPack(null)).toBe(true);
+  for (const loader of ["fabric", "forge", "quilt", "neoforge"] as const) {
+    expect(canExportPack({ loader, version: "1" })).toBe(true);
+  }
+  for (const loader of [
+    "legacyfabric",
+    "ornithe",
+    "ornithequilt",
+    "liteloader",
+    "rift",
+    "modloader",
+  ] as const) {
+    expect(canExportPack({ loader, version: "1" })).toBe(false);
+  }
+});
 
 test("the archive suffix follows the chosen format", () => {
   expect(packSaveOptions("Зима 1.21 🏔️", "mrpack")).toEqual({

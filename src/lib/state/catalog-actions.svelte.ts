@@ -4,10 +4,12 @@ import {
   type CatalogHit,
   type CatalogItem,
   type ContentKind,
+  type Loader,
   type ManualDownload,
   type Source,
 } from "#lib/api.ts";
 import { describeError } from "#lib/errors.ts";
+import { isCommonLoader } from "#lib/loaders.ts";
 import { CatalogQueue, type PendingSelection } from "./catalog-queue.svelte.ts";
 import { projectKey } from "./catalog-search.svelte.ts";
 
@@ -64,6 +66,7 @@ export class CatalogActions {
     public onChange: () => void,
     source: Source,
     private readonly blocked: (ownInstall: boolean) => boolean = () => false,
+    private readonly loader?: Loader,
   ) {
     this.kind = kind;
     this.world = world;
@@ -164,6 +167,7 @@ export class CatalogActions {
   // Iris is a Modrinth mod even when the shader catalog is set to CurseForge.
   async checkIris(keepSnapshot = false) {
     if (!this.active || this.kind !== "shaderPack") return;
+    if (this.loader && !isCommonLoader(this.loader)) return;
     const revision = ++this.irisRevision;
     if (!keepSnapshot) this.hasIris = null;
     this.irisError = "";

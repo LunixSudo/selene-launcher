@@ -1,13 +1,34 @@
 import type { Loader, LoaderRelease } from "#lib/api.ts";
 import { t } from "#lib/i18n/index.svelte.ts";
 
-export const LOADERS: Loader[] = ["fabric", "neoforge", "forge", "quilt"];
+export const LOADERS = [
+  "fabric",
+  "neoforge",
+  "forge",
+  "quilt",
+] as const satisfies readonly Loader[];
+export type CommonLoader = (typeof LOADERS)[number];
+
+export function isCommonLoader(loader: Loader): loader is CommonLoader {
+  return LOADERS.some((name) => name === loader);
+}
+
+// A missing list keeps the four defaults. An empty list means vanilla only.
+export function loaderOptions(available?: readonly Loader[]): readonly Loader[] {
+  return available?.filter((loader, index) => available.indexOf(loader) === index) ?? LOADERS;
+}
 
 export const LOADER_NAMES: Record<Loader, string> = {
   fabric: "Fabric",
   quilt: "Quilt",
   forge: "Forge",
   neoforge: "NeoForge",
+  legacyfabric: "Legacy Fabric",
+  ornithe: "Ornithe (Fabric)",
+  ornithequilt: "Ornithe (Quilt)",
+  liteloader: "LiteLoader",
+  rift: "Rift",
+  modloader: "Risugami's ModLoader",
 };
 
 /** Use Forge's recommended build by default. Fall back to the latest stable build. */

@@ -114,6 +114,9 @@ async fn install_loader(
 ) -> Result<String> {
     let game = version.id.as_str();
     let loader = engine.loader().ok_or_else(|| invalid("invalidSettings"))?;
+    if loader.uses_installer() && !loader.client_installer(game) {
+        return Err(invalid("noStableBuild"));
+    }
     let releases = loader::releases(client, loader, game, &cache.join("loaders")).await?;
     let release = releases
         .iter()
@@ -181,6 +184,7 @@ async fn install_loader(
             report(InstallStage::Loader.start());
             run_installer(dir, java, &jar, &["--installServer"], &entry).await?;
         }
+        _ => return Err(invalid("invalidSettings")),
     }
     Ok(build.clone())
 }

@@ -168,6 +168,7 @@ export const zhCN: Messages = {
     recycleFailed: "无法移除原始实例。Selene 中的副本仍然完好。",
   },
   instances: {
+    installLegacyJavaFixer: "要从 Forge 仓库为此实例安装该模组并启动游戏吗？",
     pin: "固定到菜单",
     unpin: "从菜单取消固定",
     title: "实例",
@@ -929,6 +930,9 @@ export const zhCN: Messages = {
     },
   },
   errors: {
+    legacyJavaFixer: "Forge 1.7.2 在 Java 8 上运行需要 LegacyJavaFixer 1.0。",
+    legacyJavaFixerDisabled:
+      "请检查此实例的 mods 文件夹中的 LegacyJavaFixer。如果已禁用，请启用它。Selene 不会覆盖已修改的文件。",
     invalidJavaArgs: "请检查 Java 参数中的双引号是否成对。",
     invalidArchive: "无法读取备份。请检查 ZIP 压缩包和其中的 level.dat 文件，或选择其他备份。",
     packIncomplete: "整合包尚未安装完成。",

@@ -3,7 +3,7 @@
   import { api, type Instance, type PackFormat } from "#lib/api.ts";
   import { describeError } from "#lib/errors.ts";
   import { type MessageKey, t } from "#lib/i18n/index.svelte.ts";
-  import { packSaveOptions } from "#lib/pack-file.ts";
+  import { canExportPack, packSaveOptions } from "#lib/pack-file.ts";
   import { catalogs } from "#lib/state/catalogs.svelte.ts";
   import { toast } from "#lib/state/toasts.svelte.ts";
   import Dialog from "./Dialog.svelte";
@@ -28,7 +28,7 @@
   }
 
   async function share() {
-    if (saving) return;
+    if (saving || !canExportPack(instance.loader)) return;
     saving = true;
     error = null;
     const target = instance;
@@ -39,6 +39,10 @@
       if (!path || !open) return;
       if (instance.id !== target.id || instance.createdAt !== target.createdAt) {
         error = t("errors.unknownInstance");
+        return;
+      }
+      if (!canExportPack(instance.loader)) {
+        error = t("errors.unsupportedLoader");
         return;
       }
       await api.exportPack(target, path, folders, kind);
@@ -98,7 +102,7 @@
 
   {#snippet actions()}
     <button type="button" onclick={() => setOpen(false)}>{t("create.cancel")}</button>
-    <button type="submit" class="primary">
+    <button type="submit" class="primary" disabled={!canExportPack(instance.loader)}>
       {saving ? t("instance.shareSaving") : t("instance.shareSave")}
     </button>
   {/snippet}

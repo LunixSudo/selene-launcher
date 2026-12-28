@@ -7,6 +7,7 @@ import {
   type Instance,
 } from "#lib/api.ts";
 import { type LocalServer, local } from "#lib/local-servers.ts";
+import { IRIS } from "./catalog-actions.svelte.ts";
 import { CatalogJournal, type SavedQueue } from "./catalog-journal.ts";
 import type { PendingSelection } from "./catalog-queue.svelte.ts";
 import { CatalogSessions } from "./catalog-sessions.svelte.ts";
@@ -110,6 +111,36 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+test("legacy shader catalogs skip the Iris prompt and still list installed shaders", async () => {
+  const sessions = await start(store());
+  for (const loader of [
+    "legacyfabric",
+    "ornithe",
+    "ornithequilt",
+    "liteloader",
+    "rift",
+    "modloader",
+  ] as const) {
+    const game = { ...profile, loader: { loader, version: "1" } };
+    library.instances = [game];
+    const actions = sessions.instance(game, "shaderPack", null, "curseforge", vi.fn());
+    await actions.refresh();
+    expect(actions.hasIris).toBeNull();
+    expect(actions.canChange).toBe(true);
+    await actions.requestInstall(IRIS, "mod");
+    expect(api.previewInstall).not.toHaveBeenCalled();
+    sessions.release(actions);
+  }
+  expect(api.installedProjects).toHaveBeenCalledTimes(6);
+  expect(api.installedProjects).toHaveBeenCalledWith("sky", "shaderPack", null, "curseforge");
+  library.instances = [profile];
+  const fabric = sessions.instance(profile, "shaderPack", null, "curseforge", vi.fn());
+  await fabric.refresh();
+  expect(fabric.hasIris).toBe(false);
+  expect(api.installedProjects).toHaveBeenCalledWith("sky", "mod", null, "modrinth");
+  sessions.release(fabric);
 });
 
 test("checkpoint writes stay ordered even when older disk writes are slow", async () => {

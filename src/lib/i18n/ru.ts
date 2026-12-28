@@ -178,6 +178,7 @@ export const ru = {
     recycleFailed: "Не удалось убрать оригинал. Копия в Selene на месте.",
   },
   instances: {
+    installLegacyJavaFixer: "Установить его из репозитория Forge для этой сборки и запустить игру?",
     pin: "Закрепить в меню",
     unpin: "Открепить из меню",
     title: "Сборки",
@@ -962,6 +963,9 @@ export const ru = {
     },
   },
   errors: {
+    legacyJavaFixer: "Для запуска Forge 1.7.2 на Java 8 нужен LegacyJavaFixer 1.0.",
+    legacyJavaFixerDisabled:
+      "Проверьте LegacyJavaFixer в папке mods этой сборки. Если он отключён, включите его. Selene не перезапишет изменённый файл.",
     invalidJavaArgs: "Проверьте парные двойные кавычки в аргументах Java.",
     invalidArchive:
       "Не удалось прочитать копию. Проверьте ZIP-архив и файл level.dat или выберите другую копию.",

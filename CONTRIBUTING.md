@@ -13,9 +13,13 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-On Windows and Linux, CI tests Rust and checks that Selene refuses to import or recycle
-a world while Java holds its `session.lock`. To run this check with JDK 11 or later on
-your PATH, use `cargo test -p selene-core --lib --locked java_world_lock -- --ignored`.
+Use JDK 21 or 25 to build the launcher. Cargo calls `javac` and `jar` from `JAVA_HOME/bin`,
+or from `PATH` if `JAVA_HOME` is unset. The small client for early Minecraft versions
+targets Java 8. The launcher includes it, so players only need the game runtime.
+
+On Windows and Linux, CI checks that Selene refuses to import or recycle a world while Java
+holds its `session.lock`. With Java on your PATH, run the same check locally with
+`cargo test -p selene-core --lib --locked java_world_lock -- --ignored`.
 
 CI also tests and builds the frontend, audits the entire npm lockfile, and checks the
 following before packaging the launcher.

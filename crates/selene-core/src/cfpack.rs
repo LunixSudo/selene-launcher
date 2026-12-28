@@ -193,6 +193,11 @@ pub async fn export(
     options: &ExportOptions,
     out: &Path,
 ) -> Result<()> {
+    if let Some(loader) = &options.loader
+        && loader.loader.is_historical()
+    {
+        return Err(Error::UnsupportedLoader(loader.loader.id().to_owned()));
+    }
     let mut fingerprinted = Vec::new();
     for file in mods::list(game_dir, ContentKind::Mod)
         .await?
@@ -223,17 +228,9 @@ pub async fn export(
     let mod_loaders = options
         .loader
         .iter()
-        .map(|loader| {
-            let name = match loader.loader {
-                Loader::Fabric => "fabric",
-                Loader::Quilt => "quilt",
-                Loader::Forge => "forge",
-                Loader::NeoForge => "neoforge",
-            };
-            ModLoader {
-                id: format!("{name}-{}", loader.version),
-                primary: true,
-            }
+        .map(|loader| ModLoader {
+            id: format!("{}-{}", loader.loader.id(), loader.version),
+            primary: true,
         })
         .collect();
     let manifest = PackManifest {

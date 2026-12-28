@@ -7,9 +7,20 @@ export interface VersionSummary {
   id: string;
   kind: VersionKind;
   releaseTime: string;
+  availableLoaders?: Loader[];
 }
 
-export type Loader = "fabric" | "quilt" | "forge" | "neoforge";
+export type Loader =
+  | "fabric"
+  | "quilt"
+  | "forge"
+  | "neoforge"
+  | "legacyfabric"
+  | "ornithe"
+  | "ornithequilt"
+  | "liteloader"
+  | "rift"
+  | "modloader";
 
 export type OptifineState = "available" | "installed" | "unavailable";
 
@@ -535,8 +546,18 @@ export const api = {
   uninstallLauncher: () => invoke<void>("uninstall_launcher"),
   prepareInstance: (id: string) => invoke<void>("prepare_instance", { id }),
   prefetchJava: () => invoke<void>("prefetch_java"),
-  launchInstance: (id: string, server: string | null = null, world: string | null = null) =>
-    invoke<void>("launch_instance", { id, server, world }),
+  launchInstance: (
+    id: string,
+    server: string | null = null,
+    world: string | null = null,
+    legacyFixerFor?: string,
+  ) =>
+    invoke<void>("launch_instance", {
+      id,
+      server,
+      world,
+      ...(legacyFixerFor ? { legacyFixerFor } : {}),
+    }),
   stopInstance: (id: string) => invoke<boolean>("stop_instance", { id }),
   cancelLaunch: (id: string) => invoke<void>("cancel_launch", { id }),
   worlds: (instanceId: string) => invoke<World[]>("worlds", { instanceId }),

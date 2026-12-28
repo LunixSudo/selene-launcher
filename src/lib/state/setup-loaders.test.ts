@@ -24,7 +24,12 @@ test("a slow service does not block the recommended loader", async () => {
   expect(loaders.pending("quilt")).toBe(true);
   expect(loaders.target).toEqual({ loader: "fabric", version: "fast" });
   loaders.load("1.21.4");
-  expect(versions).toHaveBeenCalledTimes(4);
+  expect(versions.mock.calls.map(([loader]) => loader)).toEqual([
+    "fabric",
+    "neoforge",
+    "forge",
+    "quilt",
+  ]);
   slow.resolve(list("late"));
   await vi.waitFor(() => expect(loaders.loading).toBe(false));
   expect(loaders.target?.loader).toBe("fabric");
@@ -43,6 +48,41 @@ test("a late recommendation cannot change a choice already made", async () => {
   slow.resolve(list("later"));
   await slow.promise;
   expect(loaders.target).toEqual({ loader: "forge", version: "ready" });
+});
+
+test("setup checks only supported standard loaders and never waits for a missing one", async () => {
+  versions.mockResolvedValue(list("recommended"));
+  const loaders = new SetupLoaders();
+  loaders.load("1.8.9", ["forge", "legacyfabric", "ornithe", "ornithequilt", "liteloader"]);
+  await Promise.resolve();
+  expect(versions).toHaveBeenCalledOnce();
+  expect(versions).toHaveBeenCalledWith("forge", "1.8.9");
+  expect(loaders.options).toEqual(["forge"]);
+  expect(loaders.pending("fabric")).toBe(false);
+  expect(loaders.loading).toBe(false);
+  expect(loaders.target?.loader).toBe("forge");
+  loaders.load("1.0", ["ornithe", "modloader"]);
+  expect(loaders.options).toEqual([]);
+  expect(loaders.loading).toBe(false);
+  expect(loaders.target).toBeNull();
+  expect(versions).toHaveBeenCalledOnce();
+  loaders.load("1.21.4");
+  await Promise.resolve();
+  expect(loaders.target?.loader).toBe("fabric");
+});
+
+test("an updated list for the same game invalidates earlier requests", async () => {
+  const slow = Promise.withResolvers<LoaderRelease[]>();
+  versions.mockReturnValue(slow.promise);
+  const loaders = new SetupLoaders();
+  loaders.load("1.8.9");
+  versions.mockResolvedValue(list("current"));
+  loaders.load("1.8.9", ["forge", "liteloader"]);
+  slow.resolve(list("old"));
+  await slow.promise;
+  expect(loaders.target).toEqual({ loader: "forge", version: "current" });
+  expect(loaders.available("fabric")).toBe(false);
+  expect(loaders.loading).toBe(false);
 });
 
 test("changing versions drops stale results, even after switching back", async () => {

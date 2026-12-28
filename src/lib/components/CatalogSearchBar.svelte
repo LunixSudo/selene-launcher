@@ -5,11 +5,13 @@
   let {
     query = $bindable(),
     source = $bindable(),
+    allowCurseForge = true,
     hint,
     maxlength,
   }: {
     query: string;
     source: Source;
+    allowCurseForge?: boolean;
     hint: string;
     maxlength?: number;
   } = $props();
@@ -26,7 +28,7 @@
     {maxlength}
     spellcheck="false"
   >
-  <CatalogSource bind:value={source} name="catalog-source" />
+  <CatalogSource bind:value={source} name="catalog-source" {allowCurseForge} />
 </div>
 
 <style>

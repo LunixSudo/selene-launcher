@@ -183,6 +183,8 @@ export const es: Messages = {
     recycleFailed: "No se pudo quitar el original. La copia de Selene sigue intacta.",
   },
   instances: {
+    installLegacyJavaFixer:
+      "¿Quieres instalarlo desde el repositorio de Forge para esta instancia e iniciar el juego?",
     pin: "Fijar en el menú",
     unpin: "Quitar del menú",
     title: "Instancias",
@@ -991,6 +993,9 @@ export const es: Messages = {
     },
   },
   errors: {
+    legacyJavaFixer: "Forge 1.7.2 necesita LegacyJavaFixer 1.0 para funcionar con Java 8.",
+    legacyJavaFixerDisabled:
+      "Revisa LegacyJavaFixer en la carpeta mods de esta instancia. Si está desactivado, actívalo. Selene no sobrescribirá un archivo modificado.",
     invalidJavaArgs: "Comprueba que las comillas dobles de los argumentos de Java estén cerradas.",
     invalidArchive:
       "No se pudo leer la copia. Revisa el ZIP y el archivo level.dat o elige otra copia.",

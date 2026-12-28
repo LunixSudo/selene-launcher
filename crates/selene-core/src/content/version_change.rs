@@ -107,7 +107,7 @@ impl Content<'_> {
                 instance.ensure_pack_ready()?;
                 let loader = instance.loader.as_mut().ok_or(Error::NoCompatibleVersion)?;
                 loader.version = version;
-                Ok(())
+                loader.check_game(&instance.version)
             })
             .await
     }
@@ -119,6 +119,9 @@ impl Content<'_> {
         loader: Option<&LoaderVersion>,
         skip: &[String],
     ) -> Result<ChangePlan> {
+        if let Some(loader) = loader {
+            loader.check_game(version)?;
+        }
         let mut plan = ChangePlan {
             updates: Vec::new(),
             incompatible: Vec::new(),

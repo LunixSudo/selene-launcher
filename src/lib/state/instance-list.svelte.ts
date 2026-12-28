@@ -1,6 +1,7 @@
 import type { Instance } from "#lib/api.ts";
 import { playTime } from "#lib/format.ts";
 import { locale, t } from "#lib/i18n/index.svelte.ts";
+import { LOADER_NAMES } from "#lib/loaders.ts";
 import { library } from "./instances.svelte.ts";
 import { type SortOrder, settings } from "./settings.svelte.ts";
 
@@ -34,6 +35,7 @@ export function matchesInstance(instance: Instance, needle: string) {
     instance.group?.toLowerCase().includes(needle) ||
     (instance.loader
       ? instance.loader.loader.includes(needle) ||
+        LOADER_NAMES[instance.loader.loader].toLowerCase().includes(needle) ||
         instance.loader.version.toLowerCase().includes(needle)
       : vanilla.includes(needle) || "vanilla".includes(needle))
   );

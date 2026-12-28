@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { api, type CatalogPage, type Instance } from "#lib/api.ts";
+import { api, type CatalogPage, type Instance, type Loader } from "#lib/api.ts";
 import { clearCatalogCache } from "./catalog-cache.ts";
 import { CatalogPreviews, CatalogSearch } from "./catalog-search.svelte.ts";
 import { catalogs, loadCatalogs } from "./catalogs.svelte.ts";
@@ -70,6 +70,40 @@ test("a failed catalog check leaves Modrinth usable", async () => {
   await loadCatalogs();
   expect(catalogs.curseforge).toBe(false);
   expect(new CatalogSearch().source).toBe("modrinth");
+});
+
+test("unsupported mod loaders fall back to Modrinth without replacing the preferred catalog", async () => {
+  const setItem = vi.fn();
+  vi.stubGlobal("window", {});
+  vi.stubGlobal("localStorage", { getItem: () => "curseforge", setItem });
+  vi.mocked(api.catalogCategories).mockResolvedValue([]);
+  vi.mocked(api.searchCatalog).mockResolvedValue(result("one"));
+  const previews = new CatalogPreviews();
+  let loader: Loader | undefined = "rift";
+  const search = new CatalogSearch(previews, () => loader);
+  const rift = { ...target, loader: { loader, version: "d4cd7b0" } };
+  await search.readCategories("mod");
+  search.schedule(rift, "mod")();
+  expect(api.catalogCategories).toHaveBeenCalledWith("mod", "modrinth");
+  expect(api.searchCatalog).toHaveBeenCalledWith(
+    "local",
+    "mod",
+    "modrinth",
+    "",
+    [],
+    "relevance",
+    0,
+  );
+  const reopened = new CatalogSearch(previews, () => loader);
+  for (loader of ["rift", "ornithe", "ornithequilt", "legacyfabric", "modloader"] as const) {
+    expect(reopened.allowsCurseForge).toBe(false);
+    expect(reopened.source).toBe("modrinth");
+  }
+  for (loader of ["liteloader", "fabric", "quilt", "forge", "neoforge", undefined] as const) {
+    expect(reopened.allowsCurseForge).toBe(true);
+    expect(reopened.source).toBe("curseforge");
+  }
+  expect(setItem).not.toHaveBeenCalled();
 });
 
 test("returning to a category reuses the first page but requests the next page again", async () => {

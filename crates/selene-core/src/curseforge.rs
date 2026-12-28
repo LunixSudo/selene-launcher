@@ -243,12 +243,14 @@ pub fn kind_of_class(class_id: u32) -> ContentKind {
     }
 }
 
-fn loader_type(loader: Loader) -> u32 {
+fn loader_type(loader: Loader) -> Option<u32> {
     match loader {
-        Loader::Fabric => 4,
-        Loader::Quilt => 5,
-        Loader::Forge => 1,
-        Loader::NeoForge => 6,
+        Loader::Fabric => Some(4),
+        Loader::Quilt => Some(5),
+        Loader::Forge => Some(1),
+        Loader::NeoForge => Some(6),
+        Loader::LiteLoader => Some(3),
+        _ => None,
     }
 }
 
@@ -331,7 +333,7 @@ impl CurseForge {
         class: u32,
     ) -> Result<SearchResults> {
         let response: Response<Vec<ServerMatch>> = self.search_class(query, class).await?;
-        let loader = query.loader.map(loader_type);
+        let loader = query.loader.and_then(loader_type);
         let mut mods = Vec::new();
         let mut ids = Vec::new();
         for item in response.data {
@@ -381,7 +383,13 @@ impl CurseForge {
             ("pageSize", query.limit.to_string()),
         ];
         if let Some(loader) = query.loader.filter(|_| query.kind == ContentKind::Mod) {
-            params.push(("modLoaderType", loader_type(loader).to_string()));
+            let Some(id) = loader_type(loader) else {
+                return Ok(Response {
+                    data: Vec::new(),
+                    pagination: None,
+                });
+            };
+            params.push(("modLoaderType", id.to_string()));
         }
         if !query.categories.is_empty() {
             params.push(("categoryIds", serde_json::to_string(query.categories)?));
@@ -462,7 +470,10 @@ impl CurseForge {
     ) -> Result<Vec<File>> {
         let mut params = vec![("gameVersion", game_version.to_owned())];
         if let Some(loader) = loader {
-            params.push(("modLoaderType", loader_type(loader).to_string()));
+            let Some(id) = loader_type(loader) else {
+                return Ok(Vec::new());
+            };
+            params.push(("modLoaderType", id.to_string()));
         }
         let response: Response<Vec<File>> = http::catalog_json(
             &self.client,
@@ -811,6 +822,42 @@ pub(crate) fn fingerprint_owned(mut data: Vec<u8>) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_missing_loader_filter_does_not_return_unrelated_mods() {
+        let client = Client::builder()
+            .proxy(reqwest::Proxy::all("http://127.0.0.1:1").unwrap())
+            .build()
+            .unwrap();
+        let api = CurseForge::new(client, None).unwrap();
+        assert_eq!(loader_type(Loader::LiteLoader), Some(3));
+        for loader in [
+            Loader::LegacyFabric,
+            Loader::Ornithe,
+            Loader::OrnitheQuilt,
+            Loader::ModLoader,
+            Loader::Rift,
+        ] {
+            let query = SearchQuery {
+                text: "map",
+                kind: ContentKind::Mod,
+                game_version: "1.8.9",
+                loader: Some(loader),
+                categories: &[],
+                sort: CatalogSort::Relevance,
+                offset: 0,
+                limit: 10,
+            };
+            let results = api.search(&query).await.unwrap();
+            assert!(results.mods.is_empty());
+            assert_eq!(results.total, 0);
+            let files = api
+                .compatible_files(1, "1.8.9", Some(loader))
+                .await
+                .unwrap();
+            assert!(files.is_empty());
+        }
+    }
 
     #[tokio::test]
     async fn a_curseforge_pack_requests_its_mod_with_the_instances_loader_only_once() {

@@ -68,7 +68,9 @@ jobs:
           & $python -B scripts/paper-completions.py --download --javac $javac
       - name: Build the launcher
         shell: pwsh
-        run: pnpm tauri build --features bundled-paper --bundles "$env:SELENE_BUNDLES"
+        run: |
+          $env:JAVA_HOME = $env:JAVA_HOME_21_X64
+          pnpm tauri build --features bundled-paper --bundles "$env:SELENE_BUNDLES"
         env:
           SELENE_BUNDLES: ${{ matrix.bundles }}
           CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}

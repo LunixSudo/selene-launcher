@@ -1,7 +1,7 @@
 <script lang="ts">
   import { open as openFile } from "@tauri-apps/plugin-dialog";
   import { onMount } from "svelte";
-  import { api, type Loader, type VersionSummary } from "#lib/api.ts";
+  import { api, type VersionSummary } from "#lib/api.ts";
   import { COVERS } from "#lib/appearance.ts";
   import LocaleSelect from "#lib/components/LocaleSelect.svelte";
   import MoonPhase from "#lib/components/MoonPhase.svelte";
@@ -13,7 +13,7 @@
   import { detectGpu } from "#lib/gpu.ts";
   import { instanceHref } from "#lib/history.ts";
   import { type MessageKey, t } from "#lib/i18n/index.svelte.ts";
-  import { LOADER_NAMES, LOADERS } from "#lib/loaders.ts";
+  import { type CommonLoader, LOADER_NAMES } from "#lib/loaders.ts";
   import {
     activeAccount,
     cancelSignIn,
@@ -41,7 +41,7 @@
   /** Few mods are available for releases this new. */
   const FRESH_DAYS = 60;
   /** Modrinth performance mods by loader. Skip missing projects. */
-  const FPS_MODS: Record<Loader, string[]> = {
+  const FPS_MODS: Record<CommonLoader, string[]> = {
     fabric: ["sodium", "lithium", "iris", "ferrite-core"],
     quilt: ["sodium", "lithium", "iris", "ferrite-core"],
     neoforge: ["sodium", "lithium", "iris", "ferrite-core"],
@@ -88,6 +88,7 @@
       : [],
   );
   const other = $derived(Boolean(version) && !chips.includes(version));
+  const availableLoaders = $derived(releases.find(({ id }) => id === version)?.availableLoaders);
   const versionHint = $derived.by(() => {
     if (version === latest?.id) {
       const days = (Date.now() - new Date(latest.releaseTime).getTime()) / 86_400_000;
@@ -141,13 +142,13 @@
   function chooseVersion(next: string) {
     version = next;
     error = null;
-    if (pick === "fps") loaders.load(version);
+    if (pick === "fps") loaders.load(version, availableLoaders);
   }
 
   function choosePack(next: Pick) {
     pick = next;
     error = null;
-    if (pick === "fps") loaders.load(version);
+    if (pick === "fps") loaders.load(version, availableLoaders);
   }
 
   function retryOptions() {
@@ -482,7 +483,7 @@
               {/if}
             </div>
             <div class="chips">
-              {#each LOADERS as name (name)}
+              {#each loaders.options as name (name)}
                 <button
                   type="button"
                   class="chip"

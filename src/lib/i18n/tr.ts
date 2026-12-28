@@ -181,6 +181,8 @@ export const tr: Messages = {
     recycleFailed: "Orijinal kaldırılamadı. Selene’deki kopya yerinde.",
   },
   instances: {
+    installLegacyJavaFixer:
+      "Bu profil için modu Forge deposundan yükleyip oyunu başlatmak ister misiniz?",
     pin: "Menüye sabitle",
     unpin: "Menüden kaldır",
     title: "Profiller",
@@ -984,6 +986,9 @@ export const tr: Messages = {
     },
   },
   errors: {
+    legacyJavaFixer: "Forge 1.7.2, Java 8 ile çalışmak için LegacyJavaFixer 1.0 gerektirir.",
+    legacyJavaFixerDisabled:
+      "Bu profilin mods klasöründeki LegacyJavaFixer dosyasını kontrol edin. Mod devre dışıysa etkinleştirin. Selene değiştirilmiş bir dosyanın üzerine yazmaz.",
     invalidJavaArgs:
       "Java bağımsız değişkenlerindeki çift tırnakların kapalı olduğundan emin olun.",
     invalidArchive:

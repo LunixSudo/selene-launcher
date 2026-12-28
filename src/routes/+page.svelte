@@ -18,6 +18,7 @@
   import { t } from "#lib/i18n/index.svelte.ts";
   import { UI_ICONS } from "#lib/icons.ts";
   import { fold } from "#lib/list-motion.ts";
+  import { canExportPack } from "#lib/pack-file.ts";
   import { revealView } from "#lib/page-motion.ts";
   import { scrollFade } from "#lib/scroll-fade.ts";
   import { selectionMotion } from "#lib/selection-motion.ts";
@@ -110,12 +111,16 @@
         disabled: busy,
         action: () => duplicateInstance(instance, t("instances.copyName", { name: instance.name })),
       },
-      {
-        label: t("instance.share"),
-        icon: UI_ICONS.share,
-        disabled: busy,
-        action: () => (sharing = true),
-      },
+      ...(canExportPack(instance.loader)
+        ? [
+            {
+              label: t("instance.share"),
+              icon: UI_ICONS.share,
+              disabled: busy,
+              action: () => (sharing = true),
+            },
+          ]
+        : []),
       {
         label: t("instances.shortcut"),
         icon: UI_ICONS.shortcut,

@@ -55,7 +55,14 @@ impl Artifact<'_> {
         if response.status() != StatusCode::OK {
             return Err(invalid("an incomplete response"));
         }
-        if is_page(&response) {
+        let checked = self.has_checksum::<D>();
+        // Mojang ships Welcome.html with Java 8. Only accept it at the exact size and
+        // checksum from the runtime manifest.
+        let welcome_page = checked
+            && size.start() == size.end()
+            && *size.start() > 0
+            && self.path.ends_with("Welcome.html");
+        if is_page(&response) && !welcome_page {
             return Err(invalid("a web page"));
         }
         let limit = *size.end();
@@ -70,7 +77,6 @@ impl Artifact<'_> {
         } else {
             response.content_length().unwrap_or_default()
         };
-        let checked = self.has_checksum::<D>();
         let mut body = http::Body::new(client, response, checked);
         let mut buffered = None;
         if probe {

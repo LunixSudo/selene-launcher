@@ -179,6 +179,7 @@ export const uk: Messages = {
     recycleFailed: "Не вдалося прибрати оригінал. Копія в Selene на місці.",
   },
   instances: {
+    installLegacyJavaFixer: "Установити його з репозиторію Forge для цієї збірки й запустити гру?",
     pin: "Закріпити в меню",
     unpin: "Відкріпити з меню",
     title: "Збірки",
@@ -966,6 +967,9 @@ export const uk: Messages = {
     },
   },
   errors: {
+    legacyJavaFixer: "Для запуску Forge 1.7.2 на Java 8 потрібен LegacyJavaFixer 1.0.",
+    legacyJavaFixerDisabled:
+      "Перевірте LegacyJavaFixer у папці mods цієї збірки. Якщо він вимкнений, увімкніть його. Selene не перезапише змінений файл.",
     invalidJavaArgs: "Перевірте парні подвійні лапки в аргументах Java.",
     invalidArchive:
       "Не вдалося прочитати копію. Перевірте ZIP-архів і файл level.dat або виберіть іншу копію.",

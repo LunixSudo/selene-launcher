@@ -208,6 +208,18 @@ pub async fn export(
     options: &ExportOptions,
     out: &Path,
 ) -> Result<()> {
+    let mut dependencies = HashMap::from([("minecraft".to_owned(), options.game_version.clone())]);
+    if let Some(loader) = &options.loader {
+        let key = match loader.loader {
+            Loader::Fabric => "fabric-loader",
+            Loader::Quilt => "quilt-loader",
+            Loader::Forge => "forge",
+            Loader::NeoForge => "neoforge",
+            other => return Err(Error::UnsupportedLoader(other.id().to_owned())),
+        };
+        dependencies.insert(key.to_owned(), loader.version.clone());
+    }
+
     let enabled: Vec<mods::ModFile> = mods::list(game_dir, ContentKind::Mod)
         .await?
         .into_iter()
@@ -242,16 +254,6 @@ pub async fn export(
         }
     }
 
-    let mut dependencies = HashMap::from([("minecraft".to_owned(), options.game_version.clone())]);
-    if let Some(loader) = &options.loader {
-        let key = match loader.loader {
-            Loader::Fabric => "fabric-loader",
-            Loader::Quilt => "quilt-loader",
-            Loader::Forge => "forge",
-            Loader::NeoForge => "neoforge",
-        };
-        dependencies.insert(key.to_owned(), loader.version.clone());
-    }
     let index = PackIndex {
         format_version: 1,
         game: "minecraft".into(),

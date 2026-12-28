@@ -9,7 +9,11 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - Sign-in with a Microsoft account; the refresh token is kept in the system credential store.
-- Instances for any game version with Fabric or Quilt, with automatic Java and memory.
+- Instances with automatic Java and memory settings.
+- Choose a Minecraft version to see its loaders. Older releases can also use Legacy Fabric,
+  Ornithe with Fabric or Quilt, LiteLoader, Rift and Risugami's ModLoader.
+- On Risugami's ModLoader, switching on one copy of a mod disables the other copy.
+  Selene keeps both files so you can switch back.
 - Mod, resource pack, shader and data pack catalog from Modrinth and CurseForge, with
   several categories at once, sorting, project pages and required dependencies added
   automatically. Data packs go into a chosen world.
@@ -105,9 +109,9 @@ All notable changes to this project are documented here. The format follows
   recommended build is marked in every list.
 - An "Uninstall Selene Launcher" button at the bottom of the settings, which opens the Windows
   uninstaller. The portable version does not show it.
-- Forge and NeoForge instances, including Forge and NeoForge modpacks. Their official installer
-  runs in the background without windows, with its progress on the instance card; Forge
-  suggests its recommended build. Forge goes back to 1.12.2 and NeoForge to 1.20.1.
+- Forge and NeoForge instances and modpacks. Selene shows the installer's progress on
+  the instance card and suggests the recommended Forge build when one is available.
+  Early Forge clients can use the original files without running an installer.
 - A new or imported instance downloads its game, Java and mod loader right away when an
   account is signed in, so the first start is quick.
 - Required dependencies of another kind are installed too, for example a mod that a resource
@@ -125,6 +129,8 @@ All notable changes to this project are documented here. The format follows
 - Quilt now requests the version record first to get library checksums. Selene
   downloads verified Quilt libraries for both clients and servers. Forge and NeoForge
   can reuse libraries that Selene fetched before running their installers.
+  If setup stopped before the installer finished patching the client, Selene
+  runs it again the next time you play.
   Server downloads show separate stages for the installer, libraries and installation.
 - Paper starts with the latest build record. If it is unavailable or experimental,
   Selene uses the full index to find the newest stable server.
@@ -335,6 +341,21 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Java 8 from Mojang installs even when the server sends `Welcome.html` as a web page.
+  Selene checks its size and checksum against the runtime manifest.
+- Selene picks Java 8 for the loader as well as the game. On Windows, all ModLoader
+  builds and Forge up to Minecraft 1.5.2 use Temurin or Zulu. Forge on 1.6.1 through 1.6.4
+  and 1.7.2 stays on Mojang's Java. A Java path you set yourself still takes priority.
+- A loader that supplies modern arguments no longer drops the account or classpath
+  from an older Minecraft profile. Early clients keep their files inside the instance.
+- Older clients use compatible Log4j libraries. Selene updates ModLauncher on Forge
+  1.15 through 1.15.2 to fix a hang when joining a world, and on 1.16.3 and 1.16.4
+  to support newer Java 8 updates. On 1.7.2, Selene offers to install
+  LegacyJavaFixer before starting the game.
+- On Windows, Selene picks a newer Java 8 for Forge 1.13.2, 1.14.2 and 1.14.3.
+  This fixes the installer's checksum errors on the two JARs it creates.
+- Forge 49.0.1 through 49.0.3 can now find the shared libraries on Minecraft 1.20.3
+  and 1.20.4. Selene also checks the files Forge 48 creates before reusing an install.
 - Resource packs now recognize required mods in the instance's mods folder.
   If a mod is disabled, Selene prompts you to enable it.
 - On Windows, Selene retries saving the catalog queue when another program
@@ -589,8 +610,8 @@ All notable changes to this project are documented here. The format follows
   free and the date of the next allowed change.
 - The mod list marks two enabled copies of one mod, found by project or by the mod id in
   the file, so mods added by hand count too.
-- Forge for 1.7.10 to 1.12.2, including the 1.12.2 builds before 14.23.5.2851: the old
-  installers are unpacked instead of run, since they only work with a window.
+- Selene unpacks older Forge installers for Minecraft 1.7.2 through 1.12.2, including
+  1.12.2 builds before 14.23.5.2851. Those installers need a window to run.
 - Changing the player name asks once more before it goes through, as the next change is 30
   days away.
 - Fullscreen games open as large as the screen and switch to fullscreen from their own

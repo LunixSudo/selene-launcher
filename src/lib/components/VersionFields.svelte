@@ -1,6 +1,7 @@
 <script lang="ts">
+  import type { Loader } from "#lib/api.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
-  import { hasHiddenBetas, LOADER_NAMES, LOADERS, releaseOptions } from "#lib/loaders.ts";
+  import { hasHiddenBetas, LOADER_NAMES, releaseOptions } from "#lib/loaders.ts";
   import type { VersionChoices } from "#lib/state/version-choices.svelte.ts";
   import Segmented from "./Segmented.svelte";
   import Select from "./Select.svelte";
@@ -10,8 +11,12 @@
   let showBetas = $state(false);
   const loaders = $derived([
     { value: "vanilla" as const, label: t("create.vanilla") },
-    ...LOADERS.map((value) => ({ value, label: LOADER_NAMES[value] })),
+    ...choices.loaders.map((value) => ({ value, label: LOADER_NAMES[value] })),
   ]);
+
+  function chooseLoader(value: Loader | "vanilla") {
+    void choices.chooseLoader(value === "vanilla" ? null : value);
+  }
 </script>
 
 {#snippet retry(message: string, action: () => void)}
@@ -56,18 +61,27 @@
     </label>
   </div>
 
-  <div class="form-field loaders">
-    <span>{t("create.loader")}</span>
-    <Segmented
-      name="{id}-loader"
-      label={t("create.loader")}
-      options={loaders}
-      bind:value={
-        () => choices.loader ?? "vanilla",
-        (value) => choices.chooseLoader(value === "vanilla" ? null : value)
-      }
-    />
-  </div>
+  {#if choices.hasLegacyLoaders}
+    <div class="form-field">
+      <label for="{id}-loader">{t("create.loader")}</label>
+      <Select
+        id="{id}-loader"
+        options={loaders}
+        placeholder="—"
+        bind:value={() => choices.loader ?? "vanilla", chooseLoader}
+      />
+    </div>
+  {:else}
+    <div class="form-field loaders">
+      <span>{t("create.loader")}</span>
+      <Segmented
+        name="{id}-loader"
+        label={t("create.loader")}
+        options={loaders}
+        bind:value={() => choices.loader ?? "vanilla", chooseLoader}
+      />
+    </div>
+  {/if}
 {/if}
 
 {#if choices.loader && choices.game}
@@ -83,10 +97,19 @@
     {:else if !choices.builds}
       <div class="placeholder" role="status">{t("create.loadingLoader")}</div>
     {:else if choices.builds.length === 0}
-      <p class="hint reveal">{t("create.loaderUnsupported", { loader })}</p>
+      {#if choices.current?.loader && choices.current.version === choices.game}
+        <output id="{id}-build" class="placeholder">{choices.current.loader.version}</output>
+      {:else}
+        <p class="hint reveal" role="status">
+          {choices.current
+            ? t("errors.unsupportedLoader")
+            : t("create.loaderUnsupported", { loader })}
+        </p>
+      {/if}
     {:else}
       <Select
         id="{id}-build"
+        placeholder={choices.current?.loader?.version}
         bind:value={() => choices.build, (value) => choices.chooseBuild(value)}
         options={releaseOptions(choices.builds, showBetas, choices.build)}
       />

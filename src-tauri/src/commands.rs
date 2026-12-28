@@ -26,7 +26,7 @@ use jiff::Timestamp;
 use selene_core::crash::{self, CrashReport};
 use selene_core::download;
 use selene_core::game::{self, Installed, Stage};
-use selene_core::instance::Instance;
+use selene_core::instance::{Instance, LegacyFixer};
 use selene_core::java;
 use selene_core::launch::{self, LaunchAccount, LaunchOptions, LaunchRequest};
 use selene_core::loader::{self, Loader, LoaderRelease, LoaderVersion};
@@ -66,6 +66,8 @@ pub struct VersionSummary {
     id: String,
     kind: VersionKind,
     release_time: Timestamp,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    available_loaders: Vec<Loader>,
 }
 
 /// Sizes in megabytes.
@@ -235,8 +237,14 @@ pub async fn versions(launcher: State<'_, Launcher>) -> CommandResult<Vec<Versio
         .iter()
         .map(|entry| VersionSummary {
             id: entry.id.clone(),
-            kind: entry.kind,
+            // The manifest still lists the final 1.5 build as a snapshot.
+            kind: if entry.id == "1.5" {
+                VersionKind::Release
+            } else {
+                entry.kind
+            },
             release_time: entry.release_time,
+            available_loaders: loader::historical_loaders(&entry.id),
         })
         .collect())
 }
@@ -441,6 +449,7 @@ pub async fn launch_instance(
     id: String,
     server: Option<String>,
     world: Option<String>,
+    legacy_fixer_for: Option<Timestamp>,
 ) -> CommandResult<()> {
     // Stop this instance's background download. The launch will fetch the remaining files at full
     // speed.
@@ -449,7 +458,16 @@ pub async fn launch_instance(
         return Err(CommandError::AlreadyRunning(id));
     };
 
-    let result = start_game(&app, &launcher, &id, server, world, cancelled).await;
+    let result = start_game(
+        &app,
+        &launcher,
+        &id,
+        server,
+        world,
+        legacy_fixer_for,
+        cancelled,
+    )
+    .await;
     if result.is_err() {
         launcher.stop_running(&id);
         // The player may have closed the window while the game was getting ready.
@@ -532,13 +550,26 @@ async fn start_game(
     id: &str,
     server: Option<String>,
     world: Option<String>,
+    legacy_fixer_for: Option<Timestamp>,
     mut cancelled: oneshot::Receiver<()>,
 ) -> CommandResult<()> {
     // Read this after reserving the instance. A pack update could have started while we waited.
     let instance = launcher.instances.require(id).await?;
     instance.ensure_pack_ready()?;
+    if legacy_fixer_for.is_some_and(|stamp| stamp != instance.created_at) {
+        return Err(CommandError::Cancelled);
+    }
     let prepare = async {
         let account = launcher.accounts.launch_account(&launcher.client).await?;
+        match launcher
+            .instances
+            .legacy_java_fixer(&launcher.client, &instance, legacy_fixer_for)
+            .await?
+        {
+            LegacyFixer::Ready => {}
+            LegacyFixer::Ask => return Err(CommandError::LegacyJavaFixer),
+            LegacyFixer::Conflict => return Err(CommandError::LegacyJavaFixerDisabled),
+        }
         let installed = prepare_game(app, launcher, &instance).await?;
         Ok::<_, CommandError>((account, installed))
     };

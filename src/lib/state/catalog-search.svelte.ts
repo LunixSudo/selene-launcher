@@ -6,9 +6,11 @@ import {
   type CategoryTag,
   type ContentKind,
   type Instance,
+  type Loader,
   type Source,
 } from "#lib/api.ts";
 import { describeError } from "#lib/errors.ts";
+import { isCommonLoader } from "#lib/loaders.ts";
 import { CatalogRequest, categoryTags, type LoadPage, MAX_SAVED_HITS } from "./catalog-cache.ts";
 import { catalogAvailable } from "./catalogs.svelte.ts";
 
@@ -20,6 +22,7 @@ export class CatalogPreviews {
     id: string;
     kind: ContentKind;
     source: Source;
+    preferred: Source;
     query: string;
     sort: CatalogSort;
     categories: string[];
@@ -159,13 +162,21 @@ export class CatalogSearch extends CatalogPages {
   selected = $state<string[]>([]);
   private categoryRevision = 0;
 
-  constructor(private readonly previews = new CatalogPreviews()) {
+  constructor(
+    private readonly previews = new CatalogPreviews(),
+    private readonly modLoader: () => Loader | undefined = () => undefined,
+  ) {
     super();
-    if (previews.filters) this.preferred = previews.filters.source;
+    if (previews.filters) this.preferred = previews.filters.preferred ?? previews.filters.source;
+  }
+
+  get allowsCurseForge() {
+    const loader = this.modLoader();
+    return !loader || loader === "liteloader" || isCommonLoader(loader);
   }
 
   get source(): Source {
-    return catalogAvailable(this.preferred) ? this.preferred : "modrinth";
+    return this.allowsCurseForge && catalogAvailable(this.preferred) ? this.preferred : "modrinth";
   }
 
   set source(value: Source) {
@@ -219,7 +230,16 @@ export class CatalogSearch extends CatalogPages {
     const load = (page: number) =>
       api.searchCatalog(id, kind, source, query, categories, sort, page);
     const leave = this.start(load, this.queryDelay(query), key);
-    this.previews.filters = { id, kind, source, query, sort, categories, position: this.position };
+    this.previews.filters = {
+      id,
+      kind,
+      source,
+      preferred: this.preferred,
+      query,
+      sort,
+      categories,
+      position: this.position,
+    };
     return leave;
   }
 }

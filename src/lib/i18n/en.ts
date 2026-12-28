@@ -179,6 +179,8 @@ export const en: Messages = {
     recycleFailed: "Couldn’t remove the original. The copy in Selene is safe.",
   },
   instances: {
+    installLegacyJavaFixer:
+      "Install it from the Forge repository for this instance and start the game?",
     pin: "Pin to menu",
     unpin: "Unpin from menu",
     title: "Instances",
@@ -969,6 +971,9 @@ export const en: Messages = {
     },
   },
   errors: {
+    legacyJavaFixer: "Forge 1.7.2 needs LegacyJavaFixer 1.0 to run on Java 8.",
+    legacyJavaFixerDisabled:
+      "Check LegacyJavaFixer in this instance’s mods folder. Enable it if it’s disabled. Selene won’t overwrite a modified file.",
     invalidJavaArgs: "Check for unmatched double quotes in the Java arguments.",
     invalidArchive:
       "Could not read the backup. Check the ZIP and its level.dat file or choose another backup.",

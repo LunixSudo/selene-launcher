@@ -509,19 +509,42 @@ pub async fn sha1_file(path: &Path) -> Result<String> {
 }
 
 pub(crate) fn hash_file(path: &Path, buffer: &mut Vec<u8>) -> Result<String> {
-    use std::io::Read;
-
-    let mut file = std::fs::File::open(path).map_err(|err| Error::io(path, err))?;
-    let mut hasher = Sha1::new();
+    let file = std::fs::File::open(path).map_err(|err| Error::io(path, err))?;
     buffer.resize(HASH_BUFFER_SIZE, 0);
+    hash_reader::<Sha1>(file, buffer).map_err(|e| Error::io(path, e))
+}
+
+fn hash_reader<D: Digest>(
+    mut reader: impl std::io::Read,
+    buffer: &mut [u8],
+) -> std::io::Result<String> {
+    let mut hasher = D::new();
     loop {
-        let read = file.read(buffer).map_err(|err| Error::io(path, err))?;
+        let read = reader.read(buffer)?;
         if read == 0 {
-            break;
+            return Ok(hex(&hasher.finalize()));
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(hex(&hasher.finalize()))
+}
+
+/// Read at most one byte past the expected end, even if the file grows during the check.
+pub(crate) async fn matches_sha256(path: &Path, size: u64, expected: &str) -> Result<bool> {
+    use std::io::Read;
+
+    let owned = path.to_owned();
+    let (remaining, digest) = tokio::task::spawn_blocking(move || {
+        let file = std::fs::File::open(&owned)?;
+        let mut reader = file.take(size.saturating_add(1));
+        let capacity = usize::try_from(size).unwrap_or(HASH_BUFFER_SIZE);
+        let mut buffer = vec![0; capacity.clamp(1, HASH_BUFFER_SIZE)];
+        let digest = hash_reader::<sha2::Sha256>(&mut reader, &mut buffer)?;
+        Ok::<_, std::io::Error>((reader.limit(), digest))
+    })
+    .await
+    .map_err(|err| Error::io(path, std::io::Error::other(err)))?
+    .map_err(|err| Error::io(path, err))?;
+    Ok(remaining == 1 && digest.eq_ignore_ascii_case(expected))
 }
 
 pub fn sha1_bytes(bytes: &[u8]) -> String {
@@ -1472,6 +1495,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_legacy_runtime_includes_a_checksummed_welcome_page() {
+        let client = Client::builder().no_proxy().build().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let sources = [serve(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: 13\r\n\r\n<html></html>",
+        )
+        .await];
+        let digest = sha1_bytes(b"<html></html>");
+        for (name, checksum) in [
+            ("game.jar", digest.as_str()),
+            ("setup.exe", &digest),
+            ("Welcome.html", ""),
+            ("Welcome.html", ABC_SHA1),
+        ] {
+            let path = dir.path().join(name);
+            let result = Artifact::exact(&path, 13, checksum)
+                .fetch::<Sha1>(&client, &sources, |_| {})
+                .await;
+            assert!(result.is_err());
+            assert!(!path.exists());
+        }
+        let path = dir.path().join("Welcome.html");
+        assert!(
+            Artifact::new(&path, 13, &digest)
+                .fetch::<Sha1>(&client, &sources, |_| {})
+                .await
+                .is_err()
+        );
+        Artifact::exact(&path, 13, &digest)
+            .fetch::<Sha1>(&client, &sources, |_| {})
+            .await
+            .unwrap();
+        assert_eq!(fs::read(path).await.unwrap(), b"<html></html>");
+    }
+
+    #[tokio::test]
     async fn refuses_a_web_page_without_a_checksum() {
         let url = serve(
             b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 13\r\n\r\n<html></html>",
@@ -1536,6 +1595,26 @@ mod tests {
     }
 
     const ABC_SHA1: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
+
+    #[tokio::test]
+    async fn pinned_files_must_match_size_and_sha256() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.jar");
+        let digest = hex(&sha2::Sha256::digest(b"abc"));
+        fs::write(&path, b"abc").await.unwrap();
+        assert!(matches_sha256(&path, 3, &digest).await.unwrap());
+        assert!(!matches_sha256(&path, 4, &digest).await.unwrap());
+        assert!(!matches_sha256(&path, 2, &digest).await.unwrap());
+        fs::write(&path, b"xyz").await.unwrap();
+        assert!(!matches_sha256(&path, 3, &digest).await.unwrap());
+
+        for size in [0, HASH_BUFFER_SIZE + 1] {
+            let bytes = vec![42; size];
+            let digest = hex(&sha2::Sha256::digest(&bytes));
+            fs::write(&path, bytes).await.unwrap();
+            assert!(matches_sha256(&path, size as u64, &digest).await.unwrap());
+        }
+    }
 
     #[test]
     fn hashes_bytes() {

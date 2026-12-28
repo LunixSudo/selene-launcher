@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use tokio::fs;
 
 use crate::download::{self, Download, Progress};
+use crate::loader::Loader;
 use crate::{Error, Result};
 
 pub(crate) mod changes;
@@ -61,18 +62,14 @@ impl ContentKind {
             path.extension()
                 .is_some_and(|extension| extension.eq_ignore_ascii_case(wanted))
         };
-        let extension = match self {
-            Self::Mod => "jar",
-            Self::ResourcePack | Self::ShaderPack | Self::DataPack => "zip",
+        let matches = |file: &Path| match self {
+            Self::Mod => has_extension(file, "jar") || has_extension(file, "litemod"),
+            Self::ResourcePack | Self::ShaderPack | Self::DataPack => has_extension(file, "zip"),
         };
-        if has_extension(path, extension) {
-            Some(true)
-        } else if has_extension(path, "disabled")
-            && has_extension(&path.with_extension(""), extension)
-        {
-            Some(false)
+        if has_extension(path, "disabled") {
+            matches(&path.with_extension("")).then_some(false)
         } else {
-            None
+            matches(path).then_some(true)
         }
     }
 }
@@ -179,6 +176,14 @@ async fn mod_is_file(entry: &fs::DirEntry) -> std::io::Result<bool> {
 
 /// Lists all files of this type by name, including disabled ones.
 pub async fn list(game_dir: &Path, kind: ContentKind) -> Result<Vec<ModFile>> {
+    list_for_loader(game_dir, kind, None).await
+}
+
+pub(crate) async fn list_for_loader(
+    game_dir: &Path,
+    kind: ContentKind,
+    loader: Option<Loader>,
+) -> Result<Vec<ModFile>> {
     let dir = kind.dir(game_dir);
     let Some(mut entries) = open_folder(&dir).await? else {
         return Ok(Vec::new());
@@ -218,7 +223,7 @@ pub async fn list(game_dir: &Path, kind: ContentKind) -> Result<Vec<ModFile>> {
                 Err(err) => return Err(err),
             };
             let info = if kind == ContentKind::Mod {
-                cached_mod_info(&path, &sha1).await
+                cached_mod_info(&path, &sha1, loader == Some(Loader::ModLoader)).await
             } else {
                 ModInfo::default()
             };
@@ -287,7 +292,11 @@ impl ModInfo {
             return;
         };
         match path {
-            "fabric.mod.json" => self.add_json(&value, "id", "/name"),
+            "fabric.mod.json" | "riftmod.json" => self.add_json(&value, "id", "/name"),
+            "litemod.json" => {
+                self.add_json(&value, "modid", "/name");
+                self.set_title(value["name"].as_str());
+            }
             "quilt.mod.json" => self.add_json(&value["quilt_loader"], "id", "/metadata/name"),
             "mcmod.info" => {
                 if let Some(list) = value.get("modList").unwrap_or(&value).as_array() {
@@ -320,22 +329,31 @@ impl ModInfo {
     }
 }
 
-async fn cached_mod_info(path: &Path, sha1: &str) -> ModInfo {
+async fn cached_mod_info(path: &Path, sha1: &str, modloader: bool) -> ModInfo {
+    use std::borrow::Cow;
+
     static INFO: OnceLock<Mutex<HashMap<String, ModInfo>>> = OnceLock::new();
+    let key = if modloader {
+        Cow::Owned(format!("modloader:{sha1}"))
+    } else {
+        Cow::Borrowed(sha1)
+    };
     let cache = INFO.get_or_init(Mutex::default);
     let lock = || cache.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(known) = lock().get(sha1) {
+    if let Some(known) = lock().get(key.as_ref()) {
         return known.clone();
     }
     let path = path.to_owned();
-    let Ok(Some(found)) = tokio::task::spawn_blocking(move || read_mod_info(&path)).await else {
+    let Ok(Some(found)) =
+        tokio::task::spawn_blocking(move || read_mod_info(&path, modloader)).await
+    else {
         return ModInfo::default();
     };
-    lock().insert(sha1.to_owned(), found.clone());
+    lock().insert(key.into_owned(), found.clone());
     found
 }
 
-fn read_mod_info(path: &Path) -> Option<ModInfo> {
+fn read_mod_info(path: &Path, modloader: bool) -> Option<ModInfo> {
     use std::io::Read;
 
     const LIMIT: u64 = 1024 * 1024;
@@ -343,6 +361,8 @@ fn read_mod_info(path: &Path) -> Option<ModInfo> {
     let mut info = ModInfo::default();
     for name in [
         "fabric.mod.json",
+        "litemod.json",
+        "riftmod.json",
         "quilt.mod.json",
         "META-INF/mods.toml",
         "META-INF/neoforge.mods.toml",
@@ -368,9 +388,39 @@ fn read_mod_info(path: &Path) -> Option<ModInfo> {
             info.read_json(name, &text);
         }
     }
+    if modloader && info.ids.is_empty() {
+        info.ids.extend(modloader_id(&mut archive));
+    }
     info.ids.sort();
     info.ids.dedup();
     Some(info)
+}
+
+// ModLoader starts each mod_ class in the root of the JAR. Leave bundles alone.
+fn modloader_id(archive: &mut zip::ZipArchive<std::fs::File>) -> Option<String> {
+    use std::io::Read;
+    let mut found = None;
+    for path in archive.file_names() {
+        let path = path.ok()?;
+        let Some(class) = path.strip_suffix(".class") else {
+            continue;
+        };
+        let Some(name) = class.strip_prefix("mod_") else {
+            continue;
+        };
+        if name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+            continue;
+        }
+        if found.is_some() {
+            return None;
+        }
+        found = Some(class.to_owned());
+    }
+    let class = found?;
+    let mut entry = archive.by_name(&format!("{class}.class")).ok()?;
+    let mut magic = [0; 4];
+    entry.read_exact(&mut magic).ok()?;
+    (magic == *b"\xca\xfe\xba\xbe").then(|| format!("modloader:{class}"))
 }
 
 type HashCache = HashMap<PathBuf, ((u64, Option<SystemTime>), String)>;
@@ -476,6 +526,85 @@ fn safe_file_name(file_name: &str) -> Result<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn modloader_jar(path: &Path, entries: &[&str]) {
+        use std::io::Write;
+        let mut jar = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        for &name in entries {
+            jar.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            jar.write_all(b"\xca\xfe\xba\xbe\x00\x00\x00\x34").unwrap();
+        }
+        jar.finish().unwrap();
+    }
+
+    #[tokio::test]
+    async fn only_modloader_uses_the_class_in_the_root_of_the_jar() {
+        let temp = tempfile::tempdir().unwrap();
+        let game = temp.path();
+        let dir = mods_dir(game);
+        std::fs::create_dir_all(&dir).unwrap();
+        modloader_jar(
+            &dir.join("old.jar"),
+            &["mod_Map.class", "mod_Map$Key.class"],
+        );
+        modloader_jar(
+            &dir.join("new.jar.disabled"),
+            &["mod_Map.class", "other/Map.class"],
+        );
+        modloader_jar(
+            &dir.join("helper.jar"),
+            &["dir/mod_Map.class", "mod_Map$Key.class"],
+        );
+        modloader_jar(
+            &dir.join("bundle.jar"),
+            &["mod_Map.class", "mod_Tools.class"],
+        );
+        let scan = async |loader| {
+            list_for_loader(game, ContentKind::Mod, Some(loader))
+                .await
+                .unwrap()
+        };
+        for loader in [Loader::Forge, Loader::ModLoader, Loader::Fabric] {
+            let files = scan(loader).await;
+            assert_eq!(files.len(), 4);
+            for file in files {
+                if loader == Loader::ModLoader
+                    && matches!(file.file_name.as_str(), "old.jar" | "new.jar.disabled")
+                {
+                    assert_eq!(file.mod_ids, ["modloader:mod_Map"]);
+                } else {
+                    assert_eq!(file.mod_ids, Vec::<String>::new());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn liteloader_files_can_be_disabled_like_jars() {
+        for (file, state) in [
+            ("map.litemod", Some(true)),
+            ("map.LITEMOD.disabled", Some(false)),
+            ("map.litemod.zip", None),
+            ("map.litemod.disabled.disabled", None),
+        ] {
+            assert_eq!(ContentKind::Mod.state(Path::new(file)), state, "{file}");
+        }
+        assert_eq!(
+            ContentKind::ResourcePack.state(Path::new("x.litemod")),
+            None
+        );
+    }
+
+    #[test]
+    fn reads_names_from_liteloader_and_rift() {
+        for (file, id) in [("litemod.json", "modid"), ("riftmod.json", "id")] {
+            let mut info = ModInfo::default();
+            info.read_json(file, &format!(r#"{{"{id}":"map","name":"Map"}}"#));
+            assert_eq!(info.ids, ["map"]);
+            assert_eq!(info.title.as_deref(), Some("Map"));
+        }
+    }
 
     #[test]
     fn reads_mod_ids_from_forge_metadata() {

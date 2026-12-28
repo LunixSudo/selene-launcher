@@ -13,7 +13,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Command;
 
 use crate::download::{self, Progress};
-use crate::game::GameDirs;
+use crate::game::{GameDirs, compat};
 use crate::loader::{self, Loader, LoaderRelease, LoaderVersion, ResolvedPatch};
 use crate::rules::{Environment, Features};
 use crate::version::{self, Arguments, Library};
@@ -443,8 +443,9 @@ pub async fn install<F>(
 where
     F: Fn(Progress) + Sync,
 {
+    let cached = async |id: &str| read_installed(dirs, id, game_version, loader.loader).await;
     let id = version_id(loader, game_version);
-    if let Some(installed) = read_installed(dirs, &id).await {
+    if let Some(installed) = cached(&id).await {
         return Ok(installed.into());
     }
     let branched = LoaderVersion {
@@ -452,14 +453,14 @@ where
         version: format!("{}-{game_version}", loader.version),
     };
     if loader.loader == Loader::Forge
-        && let Some(installed) = read_installed(dirs, &version_id(&branched, game_version)).await
+        && let Some(installed) = cached(&version_id(&branched, game_version)).await
     {
         return Ok(installed.into());
     }
     let loader = &with_branch(client, loader, game_version).await;
     let id = version_id(loader, game_version);
     let _guard = INSTALLING.lock().await;
-    if let Some(installed) = read_installed(dirs, &id).await {
+    if let Some(installed) = cached(&id).await {
         return Ok(installed.into());
     }
 
@@ -511,31 +512,136 @@ where
     let _ = tokio::fs::remove_dir(&work_dir).await;
     let id = result?;
 
-    read_installed(dirs, &id)
+    cached(&id)
         .await
         .map(Into::into)
         .ok_or_else(|| Error::LoaderInstaller(format!("no version {id} after installing")))
 }
 
-/// Returns the installed version only if its JSON and every listed library are on disk.
+/// Reads the version profile the installer wrote.
 async fn read_version(dirs: &GameDirs, id: &str) -> Option<InstalledVersion> {
     let path = dirs.versions().join(id).join(format!("{id}.json"));
     let bytes = tokio::fs::read(path).await.ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
-async fn read_installed(dirs: &GameDirs, id: &str) -> Option<InstalledVersion> {
-    let version = read_version(dirs, id).await?;
+async fn read_installed(
+    dirs: &GameDirs,
+    id: &str,
+    game: &str,
+    loader: Loader,
+) -> Option<InstalledVersion> {
     let libraries = dirs.libraries();
-    let complete = version
-        .libraries
-        .iter()
-        .filter_map(|library| library.downloads.artifact.as_ref()?.path.as_ref())
-        .all(|path| {
-            std::fs::metadata(libraries.join(path))
-                .is_ok_and(|file| file.is_file() && file.len() > 0)
-        });
-    complete.then_some(version)
+    let ready = |version: &InstalledVersion| {
+        libraries_present(version, &libraries, game, loader)
+            && installer_outputs_present(version, &libraries, id, game, loader)
+    };
+    if let Some(version) = read_version(dirs, id).await.filter(ready) {
+        return Some(version);
+    }
+    // Early Forge 49 installers write IDs like 1.20.3-forge49.0.2.
+    if matches!(game, "1.20.3" | "1.20.4") && loader == Loader::Forge {
+        let build = id.strip_prefix(&format!("{game}-forge-"))?;
+        return read_version(dirs, &format!("{game}-forge{build}"))
+            .await
+            .filter(ready);
+    }
+    None
+}
+
+fn nonempty_file(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|file| file.is_file() && file.len() > 0)
+}
+
+fn libraries_present(
+    version: &InstalledVersion,
+    libraries: &Path,
+    game: &str,
+    loader: Loader,
+) -> bool {
+    version.libraries.iter().all(|library| {
+        let Some(path) = library
+            .downloads
+            .artifact
+            .as_ref()
+            .and_then(|a| a.path.as_ref())
+        else {
+            return true;
+        };
+        // Selene downloads replacements separately. Running Forge again won't supply them.
+        nonempty_file(&libraries.join(path))
+            || compat::replacement(&library.name, game, Some(loader)).is_some()
+    })
+}
+
+// The installer writes version.json before it patches Minecraft. The game loads the
+// patched JARs at startup even when they aren't in the profile's list of libraries.
+fn installer_outputs_present(
+    version: &InstalledVersion,
+    libraries: &Path,
+    id: &str,
+    game: &str,
+    loader: Loader,
+) -> bool {
+    let main = version.main_class.as_str();
+    if !matches!(
+        main,
+        "cpw.mods.modlauncher.Launcher"
+            | "cpw.mods.bootstraplauncher.BootstrapLauncher"
+            | "net.minecraftforge.bootstrap.BootstrapLauncher"
+            | "net.minecraftforge.bootstrap.ForgeBootstrap"
+            | "net.neoforged.fml.startup.Client"
+    ) {
+        return true;
+    }
+    let present = |name: &str| {
+        loader::maven_path(name).is_some_and(|path| nonempty_file(&libraries.join(path)))
+    };
+    let module = if let Some(build) = id.strip_prefix("neoforge-") {
+        if main == "net.neoforged.fml.startup.Client"
+            && present(&format!("net.neoforged:minecraft-client-patched:{build}"))
+        {
+            return present(&format!("net.neoforged:neoforge:{build}:universal"));
+        }
+        format!("net.neoforged:neoforge:{build}")
+    } else {
+        let Some(build) = id.strip_prefix(&format!("{game}-forge")) else {
+            return false;
+        };
+        let build = build.strip_prefix('-').unwrap_or(build);
+        let group = if loader == Loader::NeoForge {
+            "net.neoforged"
+        } else {
+            "net.minecraftforge"
+        };
+        format!("{group}:forge:{game}-{build}")
+    };
+    if !present(&format!("{module}:universal")) || !present(&format!("{module}:client")) {
+        return false;
+    }
+    if main == "net.minecraftforge.bootstrap.ForgeBootstrap" {
+        return true;
+    }
+    let minor = game.strip_prefix("1.").and_then(|v| v.split('.').next());
+    if matches!(minor, Some("13" | "14" | "15")) {
+        return present(&format!("net.minecraft:client:{game}:extra"))
+            || (game == "1.14.4" && present("net.minecraft:client:1.14.4:extra-stable"));
+    }
+    // From 1.16 on, two builds for the same game can use different mappings.
+    let Some(args) = &version.arguments else {
+        return false;
+    };
+    args.game.windows(2).any(|pair| {
+        let [
+            version::Argument::Plain(key),
+            version::Argument::Plain(mapping),
+        ] = pair
+        else {
+            return false;
+        };
+        matches!(key.as_str(), "--fml.mcpVersion" | "--fml.neoFormVersion")
+            && present(&format!("net.minecraft:client:{game}-{mapping}:extra"))
+    })
 }
 
 /// Runs the installer without a window and returns the installed version ID.
@@ -798,6 +904,167 @@ impl From<InstalledVersion> for ResolvedPatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn write_profile(dirs: &GameDirs, id: &str, main: &str) {
+        let folder = dirs.versions().join(id);
+        std::fs::create_dir_all(&folder).unwrap();
+        let profile = serde_json::json!({ "mainClass": main });
+        std::fs::write(folder.join(format!("{id}.json")), profile.to_string()).unwrap();
+    }
+
+    fn write_library(dirs: &GameDirs, name: &str, data: &[u8]) {
+        let jar = dirs.libraries().join(loader::maven_path(name).unwrap());
+        std::fs::create_dir_all(jar.parent().unwrap()).unwrap();
+        std::fs::write(jar, data).unwrap();
+    }
+
+    #[tokio::test]
+    async fn forge_can_write_the_profile_before_it_finishes_patching_the_client() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = GameDirs::new(root.path());
+        let id = "1.13.2-forge-25.0.223";
+        write_profile(&dirs, id, "cpw.mods.modlauncher.Launcher");
+        let cached = async || read_installed(&dirs, id, "1.13.2", Loader::Forge).await;
+        write_library(
+            &dirs,
+            "net.minecraftforge:forge:1.13.2-25.0.223:universal",
+            b"forge",
+        );
+        assert!(cached().await.is_none());
+        let client = "net.minecraftforge:forge:1.13.2-25.0.223:client";
+        write_library(&dirs, client, b"");
+        write_library(&dirs, "net.minecraft:client:1.13.2:extra", b"extra");
+        assert!(cached().await.is_none());
+        write_library(&dirs, client, b"client");
+        assert!(cached().await.is_some());
+        write_library(&dirs, "net.minecraft:client:1.13.2:extra", b"");
+        assert!(cached().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn forge_needs_the_extra_jar_for_its_mappings() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = GameDirs::new(root.path());
+        let id = "1.16.4-forge-35.1.37";
+        let profile = serde_json::json!({
+            "mainClass": "cpw.mods.modlauncher.Launcher",
+            "arguments": { "game": ["--fml.mcpVersion", "20201102.104115"] }
+        });
+        let folder = dirs.versions().join(id);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(format!("{id}.json")), profile.to_string()).unwrap();
+        for classifier in ["client", "universal"] {
+            let name = format!("net.minecraftforge:forge:1.16.4-35.1.37:{classifier}");
+            write_library(&dirs, &name, b"forge");
+        }
+        let cached = async || read_installed(&dirs, id, "1.16.4", Loader::Forge).await;
+        write_library(&dirs, "net.minecraft:client:1.16.4:extra", b"old");
+        assert!(cached().await.is_none());
+        write_library(
+            &dirs,
+            "net.minecraft:client:1.16.4-20201102.104115:extra",
+            b"extra",
+        );
+        assert!(cached().await.is_some());
+    }
+
+    #[tokio::test]
+    async fn forge_49_can_leave_out_the_dash_before_the_build_number() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = GameDirs::new(root.path());
+        for (game, build) in [("1.20.3", "49.0.2"), ("1.20.4", "49.0.3")] {
+            write_profile(
+                &dirs,
+                &format!("{game}-forge{build}"),
+                "net.minecraftforge.bootstrap.ForgeBootstrap",
+            );
+            let id = format!("{game}-forge-{build}");
+            let cached = async || read_installed(&dirs, &id, game, Loader::Forge).await;
+            let name = format!("net.minecraftforge:forge:{game}-{build}");
+            write_library(&dirs, &format!("{name}:client"), b"client");
+            assert!(cached().await.is_none());
+            write_library(&dirs, &format!("{name}:universal"), b"forge");
+            assert!(cached().await.is_some(), "{game}");
+        }
+    }
+
+    #[tokio::test]
+    async fn forge_48_needs_the_client_and_its_matching_extra_jar() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = GameDirs::new(root.path());
+        let id = "1.20.2-forge-48.1.0";
+        let profile = serde_json::json!({
+            "mainClass": "net.minecraftforge.bootstrap.BootstrapLauncher",
+            "arguments": { "game": ["--fml.mcpVersion", "20230921.100330"] }
+        });
+        let folder = dirs.versions().join(id);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(format!("{id}.json")), profile.to_string()).unwrap();
+        let cached = async || read_installed(&dirs, id, "1.20.2", Loader::Forge).await;
+        let name = "net.minecraftforge:forge:1.20.2-48.1.0";
+        write_library(&dirs, &format!("{name}:universal"), b"forge");
+        assert!(cached().await.is_none());
+        write_library(&dirs, &format!("{name}:client"), b"client");
+        assert!(cached().await.is_none());
+        write_library(
+            &dirs,
+            "net.minecraft:client:1.20.2-20230921.100330:extra",
+            b"extra",
+        );
+        assert!(cached().await.is_some());
+    }
+
+    #[tokio::test]
+    async fn neoforge_can_put_the_patched_client_in_its_own_artifact() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = GameDirs::new(root.path());
+        let id = "neoforge-21.10.64";
+        write_profile(&dirs, id, "net.neoforged.fml.startup.Client");
+        let cached = async || read_installed(&dirs, id, "1.21.10", Loader::NeoForge).await;
+        write_library(
+            &dirs,
+            "net.neoforged:neoforge:21.10.64:universal",
+            b"neoforge",
+        );
+        assert!(cached().await.is_none());
+        write_library(
+            &dirs,
+            "net.neoforged:minecraft-client-patched:21.10.64",
+            b"client",
+        );
+        assert!(cached().await.is_some());
+    }
+
+    #[tokio::test]
+    async fn reopening_forge_does_not_require_the_libraries_selene_replaced() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = GameDirs::new(root.path());
+        let id = "1.7.2-forge-10.12.2.1161-mc172";
+        let folder = dirs.versions().join(id);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(dirs.libraries()).unwrap();
+        let library = |name: &str, path: &str| {
+            serde_json::json!({
+                "name": name,
+                "downloads": { "artifact": { "path": path, "url": "", "sha1": "", "size": 0 } }
+            })
+        };
+        let profile = serde_json::json!({
+            "mainClass": "net.minecraft.launchwrapper.Launch",
+            "libraries": [
+                library("net.minecraftforge:forge:1.7.2-10.12.2.1161-mc172", "forge.jar"),
+                library("org.apache.logging.log4j:log4j-core:2.0-beta9", "log4j-core-2.0-beta9.jar")
+            ]
+        });
+        std::fs::write(folder.join(format!("{id}.json")), profile.to_string()).unwrap();
+        let jar = dirs.libraries().join("forge.jar");
+        let cached = async || read_installed(&dirs, id, "1.7.2", Loader::Forge).await;
+        assert!(cached().await.is_none());
+        std::fs::write(&jar, []).unwrap();
+        assert!(cached().await.is_none());
+        std::fs::write(&jar, b"forge").unwrap();
+        assert!(cached().await.is_some());
+    }
 
     #[test]
     fn both_official_indexes_produce_the_same_forge_builds() {

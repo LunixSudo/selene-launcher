@@ -11,9 +11,13 @@ use tokio::sync::OnceCell;
 use crate::version::{Arguments, Artifact, Library, LibraryDownloads, VersionInfo};
 use crate::{Error, Result, forge, fs, http};
 
+mod classic;
 mod index;
 mod quilt;
 
+pub(crate) use classic::audio::prepare_legacy_audio;
+pub(crate) use classic::fml::prepare_fml_files;
+pub use classic::historical_loaders;
 pub use index::{ReleaseOptions, releases, releases_with_options};
 
 pub(crate) use quilt::{
@@ -33,6 +37,12 @@ pub enum Loader {
     Quilt,
     Forge,
     NeoForge,
+    LegacyFabric,
+    Ornithe,
+    OrnitheQuilt,
+    LiteLoader,
+    Rift,
+    ModLoader,
 }
 
 /// Loader and pinned version saved in the instance.
@@ -81,9 +91,25 @@ struct LoaderInfo {
 }
 
 impl Loader {
-    /// Forge and NeoForge need their installers. Other loaders only add a profile.
+    /// Forge and NeoForge have installers. Early Forge clients use a profile instead.
     pub fn uses_installer(self) -> bool {
         matches!(self, Self::Forge | Self::NeoForge)
+    }
+
+    pub(crate) fn client_installer(self, game: &str) -> bool {
+        self.uses_installer() && !classic::bundled(self, game)
+    }
+
+    pub(crate) fn is_historical(self) -> bool {
+        matches!(
+            self,
+            Self::LegacyFabric
+                | Self::Ornithe
+                | Self::OrnitheQuilt
+                | Self::LiteLoader
+                | Self::Rift
+                | Self::ModLoader
+        )
     }
 
     pub(crate) fn id(self) -> &'static str {
@@ -92,6 +118,12 @@ impl Loader {
             Self::Quilt => "quilt",
             Self::Forge => "forge",
             Self::NeoForge => "neoforge",
+            Self::LegacyFabric => "legacyfabric",
+            Self::Ornithe => "ornithe",
+            Self::OrnitheQuilt => "ornithequilt",
+            Self::LiteLoader => "liteloader",
+            Self::Rift => "rift",
+            Self::ModLoader => "modloader",
         }
     }
 
@@ -100,6 +132,15 @@ impl Loader {
             Self::Quilt => QUILT_META_URL,
             _ => FABRIC_META_URL,
         }
+    }
+}
+
+impl LoaderVersion {
+    pub(crate) fn check_game(&self, game: &str) -> Result<()> {
+        if classic::bundled(self.loader, game) {
+            classic::validate(self, game)?;
+        }
+        Ok(())
     }
 }
 
@@ -191,12 +232,16 @@ pub(crate) async fn resolved_patch(
     client: &Client,
     loader: &LoaderVersion,
     game: &VersionInfo,
-    versions_dir: &Path,
+    dirs: &crate::game::GameDirs,
 ) -> Result<ResolvedPatch> {
-    let path =
-        versions_dir
-            .join(&game.id)
-            .join(format!("{}-{}.json", loader.loader.id(), loader.version));
+    if classic::bundled(loader.loader, &game.id) {
+        return classic::patch(client, loader, game, &dirs.libraries()).await;
+    }
+    let path = dirs.versions().join(&game.id).join(format!(
+        "{}-{}.json",
+        loader.loader.id(),
+        loader.version
+    ));
     let url = format!(
         "{}/versions/loader/{}/{}",
         loader.loader.meta_url(),
@@ -312,7 +357,7 @@ pub(crate) fn matches_versions(
     let prefix = match loader {
         Loader::Quilt => "org.quiltmc:quilt-loader:",
         Loader::Fabric => "net.fabricmc:fabric-loader:",
-        Loader::Forge | Loader::NeoForge => return false,
+        _ => return false,
     };
     let mut found = false;
     for lib in libraries {
@@ -485,13 +530,11 @@ impl VersionInfo {
             self.minecraft_arguments = patch.minecraft_arguments;
         }
         if let Some(extra) = patch.arguments {
-            match &mut self.arguments {
-                Some(arguments) => {
-                    arguments.jvm.extend(extra.jvm);
-                    arguments.game.extend(extra.game);
-                }
-                None => self.arguments = Some(extra),
-            }
+            let arguments = self.arguments.get_or_insert_with(|| {
+                Arguments::legacy(self.minecraft_arguments.as_deref().unwrap_or_default())
+            });
+            arguments.jvm.extend(extra.jvm);
+            arguments.game.extend(extra.game);
         }
         self
     }
@@ -516,6 +559,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn historical_loaders_keep_the_same_ids_in_instances_and_search() {
+        use crate::modrinth::Target;
+        use crate::mods::ContentKind;
+        for (id, tag) in [
+            ("legacyfabric", "legacy-fabric"),
+            ("ornithe", "ornithe"),
+            ("ornithequilt", "ornithe"),
+            ("liteloader", "liteloader"),
+            ("rift", "rift"),
+            ("modloader", "modloader"),
+        ] {
+            let loader: Loader = serde_json::from_value(id.into()).unwrap();
+            assert!(!loader.uses_installer());
+            assert_eq!(loader.id(), id);
+            assert_eq!(serde_json::to_value(loader).unwrap(), id);
+            let target = Target::new(ContentKind::Mod, "1.12.2", Some(loader));
+            assert_eq!(target.loaders, [tag]);
+        }
+    }
+
+    #[test]
     fn incomplete_maven_coordinates_are_not_paths() {
         for invalid in [
             "lib::1.0",
@@ -525,6 +589,38 @@ mod tests {
         ] {
             assert!(maven_path(invalid).is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn historical_releases_only_offer_available_combinations_offline() {
+        let client = Client::builder()
+            .proxy(reqwest::Proxy::all("http://127.0.0.1:1").unwrap())
+            .timeout(Duration::from_millis(100))
+            .build()
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        for (loader, game, wanted) in [
+            (Loader::LegacyFabric, "1.8.9", Some("0.20.1")),
+            (Loader::LegacyFabric, "1.7.9", None),
+            (Loader::Ornithe, "1.0", Some("0.20.1")),
+            (Loader::OrnitheQuilt, "1.2.5", None),
+            (Loader::OrnitheQuilt, "1.3.1", Some("0.30.2")),
+            (Loader::LiteLoader, "1.12.2", Some("1.12.2-SNAPSHOT")),
+            (Loader::ModLoader, "1.2.5", Some("1.2.5")),
+            (Loader::ModLoader, "1.2.1", None),
+            (Loader::Rift, "1.13.1", None),
+            (Loader::Rift, "1.13.2", Some("d4cd7b0")),
+            (Loader::Ornithe, "26.4.1", None),
+        ] {
+            let list = releases(&client, loader, game, dir.path()).await.unwrap();
+            assert_eq!(
+                list.len(),
+                usize::from(wanted.is_some()),
+                "{loader:?} {game}"
+            );
+            assert_eq!(list.first().map(|b| b.version.as_str()), wanted);
+        }
+        assert_eq!(dir.path().read_dir().unwrap().count(), 0);
     }
 
     #[tokio::test]

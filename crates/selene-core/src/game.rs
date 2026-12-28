@@ -1,4 +1,5 @@
 mod assets;
+pub(crate) mod compat;
 
 use std::path::{Path, PathBuf};
 
@@ -106,14 +107,20 @@ where
     let assets = dirs.assets();
     let mut version = VersionInfo::fetch(client, entry, &versions).await?;
     let index = fetch_asset_index(client, &version, &assets);
-    let index = if let Some(loader) = loader.filter(|loader| !loader.loader.uses_installer()) {
-        let patch = loader::resolved_patch(client, loader, &version, &versions);
-        let (index, patch) = tokio::try_join!(index, patch)?;
-        version = version.with_patch(patch);
-        index
-    } else {
-        index.await?
-    };
+    let index =
+        if let Some(loader) = loader.filter(|loader| !loader.loader.client_installer(&entry.id)) {
+            let patch = loader::resolved_patch(client, loader, &version, dirs);
+            let (index, patch) = tokio::try_join!(index, patch)?;
+            compat::deduplicate_asm(&mut version.libraries, loader.loader, &patch.libraries);
+            version = version.with_patch(patch);
+            loader::prepare_legacy_audio(client, &dirs.libraries(), loader.loader, &mut version)
+                .await?;
+            index
+        } else {
+            index.await?
+        };
+    let kind = loader.map(|build| build.loader);
+    compat::apply(&mut version.libraries, &entry.id, kind);
     let env = Environment::current(Features::default());
     let mut downloads = version.downloads(&env, &versions, &dirs.libraries());
     downloads.extend(index.downloads(&assets));
@@ -134,8 +141,9 @@ where
 
     let (component, major) = java_of(&version);
     let runtimes = dirs.runtimes();
+    let source = compat::runtime(&entry.id, &version.asset_index.id, kind);
     let managed_java = || {
-        java::install_any(client, component, major, &runtimes, |progress| {
+        java::install_from(source, client, component, major, &runtimes, |progress| {
             on_progress(Stage::Java, progress);
         })
     };
@@ -146,8 +154,8 @@ where
         (runtime.executable(), Some(runtime.console_executable()))
     };
 
-    if let Some(loader) = loader.filter(|loader| loader.loader.uses_installer()) {
-        let patch = forge::install(
+    if let Some(loader) = loader.filter(|loader| loader.loader.client_installer(&entry.id)) {
+        let mut patch = forge::install(
             client,
             dirs,
             loader,
@@ -168,6 +176,7 @@ where
             },
         )
         .await?;
+        compat::apply(&mut patch.libraries, &entry.id, Some(loader.loader));
         let libraries = patch
             .libraries
             .iter()

@@ -1,3 +1,4 @@
+import { ask } from "@tauri-apps/plugin-dialog";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import {
   api,
@@ -31,6 +32,7 @@ export type LaunchState =
       transfer?: LaunchProgress["transfer"];
       cancelling?: boolean;
       cancelQueuedPlay?: boolean;
+      askingFixer?: boolean;
     }
   | { status: "running"; since: number; stopping?: boolean }
   | {
@@ -531,7 +533,22 @@ async function start(id: string, server: string | null, world: string | null, ma
     preparing.delete(id);
     library.setLaunch(id, { status: "preparing", stage: null, percent: 0 });
     library.crashes.delete(id);
-    await api.launchInstance(id, server, world);
+    const launch = library.launches.get(id);
+    try {
+      await api.launchInstance(id, server, world);
+    } catch (error) {
+      if (
+        !isCommandError(error) ||
+        error.kind !== "legacyJavaFixer" ||
+        (error.instanceId !== undefined && error.instanceId !== id) ||
+        target?.version !== "1.7.2" ||
+        target.loader?.loader !== "forge" ||
+        launch?.status !== "preparing"
+      )
+        throw error;
+      maySignIn = false;
+      await offerLegacyFixer(target, player, launch, server, world);
+    }
   } catch (error) {
     if (isCommandError(error) && error.kind === "cancelled") {
       library.launches.delete(id);
@@ -559,12 +576,59 @@ async function start(id: string, server: string | null, world: string | null, ma
   }
 }
 
+async function offerLegacyFixer(
+  { id, createdAt, name, version, loader }: Instance,
+  player: string | null,
+  launch: Extract<LaunchState, { status: "preparing" }>,
+  server: string | null,
+  world: string | null,
+) {
+  const build = loader?.version;
+  const canRetry = () => {
+    const instance = library.byId.get(id);
+    return (
+      !!player &&
+      !!createdAt &&
+      session.active === player &&
+      !session.changing &&
+      !session.signingIn &&
+      library.launches.get(id) === launch &&
+      !launch.cancelQueuedPlay &&
+      instance?.id === id &&
+      instance.createdAt === createdAt &&
+      instance.version === version &&
+      instance.loader?.loader === "forge" &&
+      instance.loader.version === build
+    );
+  };
+  let approved = false;
+  if (canRetry()) {
+    launch.askingFixer = true;
+    try {
+      approved = await ask(
+        `${t("errors.legacyJavaFixer")}\n\n${t("instances.installLegacyJavaFixer")}`,
+        { title: name, okLabel: t("project.install"), cancelLabel: t("create.cancel") },
+      );
+    } catch (error) {
+      if (canRetry()) throw error;
+    } finally {
+      launch.askingFixer = false;
+    }
+  }
+  if (!approved || !canRetry()) {
+    if (library.launches.get(id) === launch) library.launches.delete(id);
+    return;
+  }
+  await api.launchInstance(id, server, world, createdAt);
+}
+
 /** Cancel the download during launch and restore the Play button. */
 export async function cancelStart(id: string) {
   const launch = library.launches.get(id);
   if (launch?.status !== "preparing" || launch.cancelling) return;
   launch.cancelling = true;
-  if (preparing.has(id) && starting.has(id)) launch.cancelQueuedPlay = true;
+  if (starting.has(id)) launch.cancelQueuedPlay = true;
+  if (launch.askingFixer) return;
   try {
     await api.cancelLaunch(id);
   } catch (error) {

@@ -143,7 +143,8 @@ impl Content<'_> {
     ) -> Result<Inspection> {
         let instance = self.instances.require(instance_id).await?;
         let game_dir = self.content_dir(instance_id, kind, world)?;
-        let files = mods::list(&game_dir, kind).await?;
+        let loader = instance.loader.as_ref().map(|version| version.loader);
+        let files = mods::list_for_loader(&game_dir, kind, loader).await?;
         if let Some(send) = preview
             && !files.is_empty()
         {
@@ -290,7 +291,9 @@ impl Content<'_> {
     ) -> Result<()> {
         let game_dir = self.content_dir(instance_id, kind, world)?;
         if enabled && kind == ContentKind::Mod {
-            return enable_without_twins(&game_dir, file_name).await;
+            let instance = self.instances.require(instance_id).await?;
+            let loader = instance.loader.map(|version| version.loader);
+            return enable_without_twins(&game_dir, file_name, loader).await;
         }
         mods::set_enabled(&game_dir, kind, file_name, enabled).await
     }
@@ -647,8 +650,12 @@ fn issues(
 
 /// Enabling one copy disables the others. That way a player can switch back to an older version and
 /// keep it enabled.
-async fn enable_without_twins(game_dir: &Path, file_name: &str) -> Result<()> {
-    let files = mods::list(game_dir, ContentKind::Mod).await?;
+async fn enable_without_twins(
+    game_dir: &Path,
+    file_name: &str,
+    loader: Option<Loader>,
+) -> Result<()> {
+    let files = mods::list_for_loader(game_dir, ContentKind::Mod, loader).await?;
     let chosen = files
         .iter()
         .find(|file| file.file_name == file_name)
