@@ -138,25 +138,66 @@ fn installed(name: &str, relative: String, size: u64) -> Library {
     }
 }
 
-async fn classic_client(root: &Path) -> Result<Library> {
-    const JAR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/selene-classic.jar"));
-    let digest = download::hex(&Sha256::digest(JAR));
-    let relative = format!("selene-classic/{}/selene-classic.jar", &digest[..16]);
-    let dest = root.join(&relative);
+async fn cache_helper(root: &Path, relative: &str, bytes: &[u8]) -> Result<()> {
+    let dest = root.join(relative);
     let _guard = fs::lock_directory(&dest).await;
-    fs::check_unlinked(root, Path::new(&relative))?;
+    fs::check_unlinked(root, Path::new(relative))?;
     if !tokio::fs::metadata(&dest)
         .await
-        .is_ok_and(|m| m.len() == JAR.len() as u64)
-        || !tokio::fs::read(&dest).await.is_ok_and(|data| data == JAR)
+        .is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
+        || !tokio::fs::read(&dest).await.is_ok_and(|data| data == bytes)
     {
-        fs::write_atomic(&dest, JAR).await?;
+        fs::write_atomic(&dest, bytes).await?;
     }
+    Ok(())
+}
+
+async fn classic_client(root: &Path, loader: Option<Loader>) -> Result<Library> {
+    const JAR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/selene-classic.jar"));
+    const CLASSPATH: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/classpath.jar"));
+    let digest = download::hex(&Sha256::digest(JAR));
+    let folder = format!("selene-classic/{}", &digest[..16]);
+    let helper = format!("{folder}/selene-classic.jar");
+    cache_helper(root, &helper, JAR).await?;
+    let (relative, size) = if loader == Some(Loader::Forge) {
+        let entry = format!("{folder}/classpath.jar");
+        cache_helper(root, &entry, CLASSPATH).await?;
+        (entry, CLASSPATH.len())
+    } else {
+        (helper, JAR.len())
+    };
     Ok(installed(
         "io.github.lunixsudo:selene-classic:1",
         relative,
-        JAR.len() as u64,
+        size as u64,
     ))
+}
+
+// Alpha 1.1.2_01 switched to an XML index and can already load sounds from disk.
+pub(crate) async fn prepare_alpha_resources(root: &Path, game: &mut VersionInfo) -> Result<()> {
+    if game.kind == crate::manifest::VersionKind::OldAlpha
+        && game.asset_index.id == "pre-1.6"
+        && game.main_class == "net.minecraft.launchwrapper.Launch"
+        && matches!(
+            game.id.as_str(),
+            "c0.30_01c"
+                | "inf-20100618"
+                | "a1.0.4"
+                | "a1.0.5_01"
+                | "a1.0.11"
+                | "a1.0.14"
+                | "a1.0.15"
+                | "a1.0.16"
+                | "a1.0.17_02"
+                | "a1.0.17_04"
+                | "a1.1.0"
+                | "a1.1.2"
+        )
+    {
+        game.libraries.insert(0, classic_client(root, None).await?);
+        game.main_class = "io.github.lunixsudo.selene.AlphaResources".into();
+    }
+    Ok(())
 }
 
 impl Pin {
@@ -362,7 +403,7 @@ pub(super) async fn patch(
     let mut libraries: Vec<_> = stream::iter(tasks).buffered(6).try_collect().await?;
     fml::cache(client, root, p).await?;
     if needs_directory_helper(build.loader, game) {
-        libraries.insert(0, classic_client(root).await?);
+        libraries.insert(0, classic_client(root, Some(build.loader)).await?);
     }
     launch(build.loader, game, libraries)
 }
@@ -452,6 +493,76 @@ mod tests {
         })).unwrap()
     }
 
+    #[tokio::test]
+    async fn only_clients_that_read_the_text_resource_list_use_the_local_index() {
+        use crate::manifest::VersionKind;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut game = applet_game();
+        game.kind = VersionKind::OldAlpha;
+        for id in ["c0.30_01c", "inf-20100618", "a1.0.4", "a1.1.2"] {
+            let mut client = game.clone();
+            client.id = id.into();
+            prepare_alpha_resources(dir.path(), &mut client)
+                .await
+                .unwrap();
+            assert_eq!(
+                client.main_class,
+                "io.github.lunixsudo.selene.AlphaResources"
+            );
+            assert_eq!(client.minecraft_arguments, game.minecraft_arguments);
+            assert_eq!(client.libraries.len(), 1);
+            let helper = client.libraries[0].downloads.artifact.as_ref().unwrap();
+            let path = dir.path().join(helper.path.as_ref().unwrap());
+            let mut jar = crate::archive::open(&path).unwrap();
+            assert!(
+                jar.by_name("io/github/lunixsudo/selene/AlphaResources.class")
+                    .is_ok()
+            );
+        }
+
+        for id in [
+            "rd-132211",
+            "c0.0.13a",
+            "a1.1.2_01",
+            "a1.2.6",
+            "b1.0",
+            "1.0",
+        ] {
+            let mut client = game.clone();
+            client.id = id.into();
+            prepare_alpha_resources(dir.path(), &mut client)
+                .await
+                .unwrap();
+            assert_eq!(client.main_class, game.main_class);
+            assert!(client.libraries.is_empty());
+        }
+
+        game.id = "a1.0.4".into();
+        for (kind, assets, main) in [
+            (
+                VersionKind::Release,
+                "pre-1.6",
+                "net.minecraft.launchwrapper.Launch",
+            ),
+            (
+                VersionKind::OldAlpha,
+                "legacy",
+                "net.minecraft.launchwrapper.Launch",
+            ),
+            (VersionKind::OldAlpha, "pre-1.6", "example.CustomClient"),
+        ] {
+            game.kind = kind;
+            game.asset_index.id = assets.into();
+            game.main_class = main.into();
+            prepare_alpha_resources(dir.path(), &mut game)
+                .await
+                .unwrap();
+            assert_eq!(game.main_class, main);
+            assert!(game.libraries.is_empty());
+        }
+    }
+
     #[test]
     fn forge_pins_the_early_client_builds() {
         for (game, version) in [
@@ -529,6 +640,135 @@ mod tests {
         let game = applet_game();
         let patch = launch(Loader::ModLoader, &game, Vec::new()).unwrap();
         assert_eq!(patch.main_class, "io.github.lunixsudo.selene.ClassicClient");
+    }
+
+    #[tokio::test]
+    async fn sound_reload_keeps_the_loader_entry_point_and_arguments() {
+        use Loader::*;
+
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client::new();
+        for (loader, id, affected) in [
+            (ModLoader, "1.6.1", true),
+            (ModLoader, "1.6.2", true),
+            (Forge, "1.6.2", true),
+            (LiteLoader, "1.6.2", true),
+            (LiteLoader, "1.6.4", true),
+            (Forge, "1.6.4", false),
+            (Forge, "1.7.2", false),
+            (Ornithe, "1.6.2", false),
+            (LegacyFabric, "1.6.1", false),
+            (LiteLoader, "1.5.2", false),
+        ] {
+            let mut game = applet_game();
+            game.id = id.into();
+            if id != "1.5.2" {
+                game.asset_index.id = "legacy".into();
+                game.main_class = "net.minecraft.client.main.Main".into();
+                game.minecraft_arguments = Some("--gameDir demo".into());
+            }
+            let patch = launch(loader, &game, Vec::new()).unwrap();
+            let mut game = game.with_patch(patch);
+            let original = game.main_class.clone();
+            let args = serde_json::to_value(&game.arguments.as_ref().unwrap().game).unwrap();
+            audio::prepare_legacy_audio(&client, dir.path(), loader, &mut game)
+                .await
+                .unwrap();
+            if !affected {
+                assert_eq!(game.main_class, original);
+                assert!(game.libraries.is_empty());
+                continue;
+            }
+            assert_eq!(game.main_class, "io.github.lunixsudo.selene.SoundReload");
+            let after = game.arguments.unwrap().game;
+            assert!(matches!(&after[0], Argument::Plain(name) if name == &original));
+            assert_eq!(serde_json::to_value(&after[1..]).unwrap(), args);
+            assert_eq!(game.libraries.len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn forge_repairs_both_helper_jars_and_uses_the_games_launchwrapper() {
+        let dir = tempfile::tempdir().unwrap();
+        let entry = classic_client(dir.path(), Some(Loader::Forge))
+            .await
+            .unwrap();
+        let path = dir
+            .path()
+            .join(entry.downloads.artifact.unwrap().path.unwrap());
+        assert!(path.ends_with("classpath.jar"));
+        let helper = path.with_file_name("selene-classic.jar");
+        {
+            let jar = crate::archive::open(&helper).unwrap();
+            let names = jar
+                .file_names()
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .unwrap();
+            assert!(
+                names
+                    .iter()
+                    .all(|name| name.starts_with("io/github/lunixsudo/selene/"))
+            );
+            assert!(names.iter().any(|name| name.ends_with("/ForgeSound.class")));
+        }
+        let manifest = std::fs::read(&path).unwrap();
+        let classes = std::fs::read(&helper).unwrap();
+        std::fs::write(&path, vec![0; manifest.len()]).unwrap();
+        std::fs::write(&helper, vec![0; classes.len()]).unwrap();
+        classic_client(dir.path(), Some(Loader::Forge))
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), manifest);
+        assert_eq!(std::fs::read(&helper).unwrap(), classes);
+    }
+
+    #[tokio::test]
+    async fn forge_initializes_its_own_tweaker_before_the_sound_helper() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client::new();
+        let mut game = applet_game();
+        game.minecraft_arguments =
+            Some("--tweakClass cpw.mods.fml.common.launcher.FMLTweaker".into());
+        game.libraries.push(installed(
+            "org.apache.logging.log4j:log4j-core:2.0-beta9-fixed",
+            "log4j-core.jar".into(),
+            1,
+        ));
+        for id in ["1.7.2", "1.7.10"] {
+            let mut profile = game.clone();
+            profile.id = id.into();
+            profile.asset_index.id = if id == "1.7.2" { "legacy" } else { id }.into();
+            audio::prepare_legacy_audio(&client, dir.path(), Loader::Forge, &mut profile)
+                .await
+                .unwrap();
+            assert_eq!(profile.main_class, game.main_class);
+            assert_eq!(profile.libraries.len(), 2);
+            let args = profile.arguments.unwrap();
+            let names: Vec<_> = args
+                .game
+                .iter()
+                .filter_map(|arg| match arg {
+                    Argument::Plain(name) => Some(name.as_str()),
+                    Argument::Conditional { .. } => None,
+                })
+                .collect();
+            assert_eq!(
+                names,
+                [
+                    "--tweakClass",
+                    "cpw.mods.fml.common.launcher.FMLTweaker",
+                    "--tweakClass",
+                    "io.github.lunixsudo.selene.ForgeSound",
+                ]
+            );
+        }
+        game.id = "1.7.10".into();
+        game.asset_index.id = game.id.clone();
+        game.libraries.clear();
+        audio::prepare_legacy_audio(&client, dir.path(), Loader::Forge, &mut game)
+            .await
+            .unwrap();
+        assert!(game.arguments.is_none() && game.libraries.is_empty());
     }
 
     #[tokio::test]

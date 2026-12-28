@@ -15,7 +15,20 @@ impl Installed {
     pub async fn game_assets(&self, dirs: &GameDirs, game_dir: &Path) -> Result<PathBuf> {
         let index = &self.asset_index;
         let personal = index.map_to_resources;
-        let target = if personal {
+        let target = if personal
+            && self.version.kind == crate::manifest::VersionKind::OldAlpha
+            && self.version.asset_index.id == "pre-1.6"
+            && self.version.id == "c0.30_01c"
+        {
+            // Classic builds its own home under APPDATA or user.home even with --gameDir.
+            let folder = if cfg!(target_os = "macos") {
+                "Library/Application Support/minecraft/resources"
+            } else {
+                ".minecraft/resources"
+            };
+            fs::check_unlinked(game_dir, Path::new(folder))?;
+            game_dir.join(folder)
+        } else if personal {
             game_dir.join("resources")
         } else if index.is_virtual {
             dirs.assets()

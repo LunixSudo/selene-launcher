@@ -1,10 +1,20 @@
 use std::env;
+use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
-    const SOURCE: &str = "src/loader/ClassicClient.java";
-    println!("cargo::rerun-if-changed={SOURCE}");
+    const SOURCES: [&str; 6] = [
+        "src/loader/ClassicClient.java",
+        "src/loader/AlphaResources.java",
+        "src/loader/SoundReload.java",
+        "src/loader/ForgeSound.java",
+        "src/loader/compile-only/ITweaker.java",
+        "src/loader/compile-only/LaunchClassLoader.java",
+    ];
+    for source in SOURCES {
+        println!("cargo::rerun-if-changed={source}");
+    }
     println!("cargo::rerun-if-env-changed=JAVA_HOME");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let compile = tool("javac")
@@ -19,26 +29,50 @@ fn main() {
             "-d",
         ])
         .arg(&out)
-        .arg(SOURCE)
+        .args(SOURCES)
         .status()
-        .expect("Install JDK 21 or 25 to build the ModLoader client");
-    assert!(compile.success(), "Couldn't compile {SOURCE}");
+        .expect("Install JDK 21 or 25 to build the classic client helpers");
+    assert!(
+        compile.success(),
+        "Couldn't compile the classic client helpers"
+    );
 
-    // Keep the JAR identical when only the build date or time zone changes.
-    let package = tool("jar")
-        .current_dir(out)
-        .args([
-            "--create",
-            "--file",
-            "selene-classic.jar",
-            "--no-manifest",
-            "--no-compress",
-            "--date=2000-01-01T00:00:00Z",
+    // Old Forge tries to read every class on the command line as a mod. Its ASM
+    // predates Java 8. Let Java resolve the helper through a manifest instead.
+    fs::create_dir_all(out.join("META-INF")).unwrap();
+    fs::write(
+        out.join("META-INF/MANIFEST.MF"),
+        "Manifest-Version: 1.0\r\nClass-Path: selene-classic.jar\r\n\r\n",
+    )
+    .unwrap();
+    let package = |name: &str, entries: &[&str]| {
+        let status = tool("jar")
+            .current_dir(&out)
+            .args([
+                "--create",
+                "--file",
+                name,
+                "--no-manifest",
+                "--no-compress",
+                "--date=2000-01-01T00:00:00Z",
+            ])
+            .args(entries)
+            .status()
+            .expect("Couldn't run the JDK jar tool");
+        assert!(status.success(), "Couldn't package {name}");
+    };
+    package("classpath.jar", &["META-INF/MANIFEST.MF"]);
+    package(
+        "selene-classic.jar",
+        &[
             "io/github/lunixsudo/selene/ClassicClient.class",
-        ])
-        .status()
-        .expect("Couldn't run the JDK jar tool");
-    assert!(package.success(), "Couldn't package ClassicClient");
+            "io/github/lunixsudo/selene/AlphaResources.class",
+            "io/github/lunixsudo/selene/AlphaResources$Index.class",
+            "io/github/lunixsudo/selene/AlphaResources$Sounds.class",
+            "io/github/lunixsudo/selene/SoundReload.class",
+            "io/github/lunixsudo/selene/ForgeSound.class",
+        ],
+    );
 }
 
 fn tool(name: &str) -> Command {

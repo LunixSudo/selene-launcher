@@ -18,6 +18,7 @@ mod quilt;
 pub(crate) use classic::audio::prepare_legacy_audio;
 pub(crate) use classic::fml::prepare_fml_files;
 pub use classic::historical_loaders;
+pub(crate) use classic::prepare_alpha_resources;
 pub use index::{ReleaseOptions, releases, releases_with_options};
 
 pub(crate) use quilt::{

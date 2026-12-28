@@ -14,8 +14,11 @@ cargo test --workspace
 ```
 
 Use JDK 21 or 25 to build the launcher. Cargo calls `javac` and `jar` from `JAVA_HOME/bin`,
-or from `PATH` if `JAVA_HOME` is unset. The small client for early Minecraft versions
-targets Java 8. The launcher includes it, so players only need the game runtime.
+or from `PATH` if `JAVA_HOME` is unset. The helpers for early Minecraft versions
+target Java 8. Selene bundles them, so players only need the game runtime.
+The two files in `src/loader/compile-only` give `javac` the LaunchWrapper
+signatures that Forge 1.7 expects. Keep them out of the helper JAR. The game
+loads its own copy of LaunchWrapper.
 
 On Windows and Linux, CI checks that Selene refuses to import or recycle a world while Java
 holds its `session.lock`. With Java on your PATH, run the same check locally with

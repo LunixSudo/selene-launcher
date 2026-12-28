@@ -113,8 +113,6 @@ where
             let (index, patch) = tokio::try_join!(index, patch)?;
             compat::deduplicate_asm(&mut version.libraries, loader.loader, &patch.libraries);
             version = version.with_patch(patch);
-            loader::prepare_legacy_audio(client, &dirs.libraries(), loader.loader, &mut version)
-                .await?;
             index
         } else {
             index.await?
@@ -187,6 +185,13 @@ where
         })
         .await?;
         version = version.with_patch(patch);
+    }
+
+    // Forge 1.7 supplies its launch arguments through the installer.
+    if let Some(kind) = kind {
+        loader::prepare_legacy_audio(client, &dirs.libraries(), kind, &mut version).await?;
+    } else if index.map_to_resources {
+        loader::prepare_alpha_resources(&dirs.libraries(), &mut version).await?;
     }
 
     Ok(Installed {
@@ -327,6 +332,50 @@ mod tests {
             );
             assert!(!dirs.runtimes().exists());
         }
+    }
+
+    #[tokio::test]
+    async fn classic_looks_for_sounds_inside_its_own_minecraft_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = GameDirs::new(root.path().join("shared"));
+        let game = root.path().join("instance");
+        let mut client = installed(r#"{"map_to_resources":true,"objects":{}}"#);
+        client.version.kind = crate::manifest::VersionKind::OldAlpha;
+        client.version.id = "c0.30_01c".into();
+        let hash = download::sha1_bytes(b"step");
+        let file = dirs.assets().join("objects").join(&hash[..2]).join(&hash);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"step").unwrap();
+        let name = "sound/step/grass1.ogg";
+        client
+            .asset_index
+            .objects
+            .insert(name.into(), version::AssetObject { hash, size: 4 });
+        let target = client.game_assets(&dirs, &game).await.unwrap();
+        let home = if cfg!(target_os = "macos") {
+            "Library/Application Support/minecraft"
+        } else {
+            ".minecraft"
+        };
+        assert_eq!(target, game.join(home).join("resources"));
+        assert_eq!(std::fs::read(target.join(name)).unwrap(), b"step");
+        assert!(!game.join("resources").exists());
+        #[cfg(unix)]
+        {
+            let other = root.path().join("other instance");
+            let outside = root.path().join("outside");
+            let link = other.join(home);
+            std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::fs::create_dir(&outside).unwrap();
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            assert!(client.game_assets(&dirs, &other).await.is_err());
+            assert!(!outside.join("resources").exists());
+        }
+        client.version.id = "inf-20100618".into();
+        assert_eq!(
+            client.game_assets(&dirs, &game).await.unwrap(),
+            game.join("resources")
+        );
     }
 
     #[tokio::test]

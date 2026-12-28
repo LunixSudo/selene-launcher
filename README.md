@@ -59,6 +59,9 @@ and there is no cracked mode.
   On Windows, Selene picks Temurin or Zulu for Risugami's ModLoader and for Forge
   on Minecraft 1.5.2 and earlier, 1.13.2, 1.14.2 and 1.14.3. Forge on 1.6.1 through
   1.6.4 and 1.7.2 needs Mojang's Java 8. You can pick your own Java for each instance.
+- Classic 0.30_01c, Infdev and early Alpha can play sounds even when the old
+  Minecraft resource page returns an empty response. Selene builds the list
+  from the sounds in the instance folder.
 
 ### Instances
 

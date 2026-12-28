@@ -341,6 +341,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Classic 0.30_01c, Infdev and Alpha up to a1.1.2 can play local sounds when the
+  old resource list comes back empty. Classic uses its own folder inside the instance.
+- Sound could cut out on some 1.6 builds with Forge, LiteLoader or ModLoader and
+  on Forge 1.7.2 and 1.7.10. Selene lets OpenAL finish starting before the
+  game reloads its resources.
 - Java 8 from Mojang installs even when the server sends `Welcome.html` as a web page.
   Selene checks its size and checksum against the runtime manifest.
 - Selene picks Java 8 for the loader as well as the game. On Windows, all ModLoader

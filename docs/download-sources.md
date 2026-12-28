@@ -74,6 +74,20 @@ the local cache. Test the file transfer before marking a new source as working.
   LaunchWrapper 1.12. This version sets the game folder before Minecraft starts
   its main thread. With 1.8, the client could save settings and worlds in a
   second `.minecraft` folder inside the instance.
+- Classic 0.30_01c, Infdev 20100618 and Alpha through a1.1.2 expect a text list
+  from `www.minecraft.net/resources/`. An empty response leaves the game silent.
+  [AlphaResources](../crates/selene-core/src/loader/AlphaResources.java) answers
+  that one request in the game JVM using the files in the instance. It reads
+  their actual sizes so the game keeps custom sounds. The next Alpha build,
+  a1.1.2_01, already knows how to read the folder on its own.
+- ModLoader on 1.6.1 and 1.6.2, Forge on 1.6.2 and LiteLoader on 1.6.2 and
+  1.6.4 can reload resources while the sound system is still starting.
+  [SoundReload](../crates/selene-core/src/loader/SoundReload.java) waits up to
+  three seconds for that worker. It leaves the log messages and game files intact.
+- Forge on 1.7.2 and 1.7.10 can hit the same problem. Selene starts
+  [ForgeSound](../crates/selene-core/src/loader/ForgeSound.java) after FML.
+  It listens for resource reloads through the game's own Log4j on builds
+  that use `2.0-beta9-fixed`.
 - [Forge on 1.6.1 for Windows x64](../crates/selene-core/src/loader/classic/audio.rs)
   can crash when it starts OpenAL a second time. Selene uses the OpenAL library
   Mojang ships with Minecraft 26.4.1 for this one profile. It checks the SHA-256
