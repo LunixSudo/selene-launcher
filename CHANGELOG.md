@@ -341,6 +341,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Forge 1.7.10 can save its splash screen settings the first time you start an instance.
 - Classic 0.30_01c, Infdev and Alpha up to a1.1.2 can play local sounds when the
   old resource list comes back empty. Classic uses its own folder inside the instance.
 - Sound could cut out on some 1.6 builds with Forge, LiteLoader or ModLoader and

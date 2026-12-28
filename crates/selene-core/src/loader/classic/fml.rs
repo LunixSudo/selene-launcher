@@ -26,11 +26,15 @@ pub(crate) async fn prepare_fml_files(
     let Some(build) = instance.loader.as_ref() else {
         return Ok(());
     };
-    if build.loader != Loader::Forge || super::profile(Loader::Forge, &instance.version).is_none() {
+    if build.loader != Loader::Forge {
         return Ok(());
     }
-    let profile = chosen(build, &instance.version)?;
-    if profile.files.is_empty() {
+    let files = match super::profile(Loader::Forge, &instance.version) {
+        Some(_) => chosen(build, &instance.version)?.files.as_slice(),
+        None => &[],
+    };
+    let needs_splash_dir = instance.version == "1.7.10";
+    if files.is_empty() && !needs_splash_dir {
         return Ok(());
     }
 
@@ -46,14 +50,23 @@ pub(crate) async fn prepare_fml_files(
     instances.check_game_path(&instance.id)?;
     tokio::task::spawn_blocking(move || {
         let _guard = guard;
-        for name in &profile.files {
+        if needs_splash_dir {
+            // Forge 1.7.10 saves config/splash.properties before it creates config.
+            let dir = game.join("config");
+            if let Err(e) = std::fs::create_dir(&dir)
+                && e.kind() != io::ErrorKind::AlreadyExists
+            {
+                return Err(Error::io(dir, e));
+            }
+        }
+        for name in files {
             let pin = CATALOG.fml.get(name).ok_or(Error::NoLoader)?;
             place(&root, &game, name, pin)?;
         }
         Ok(())
     })
     .await
-    .map_err(|e| Error::io("lib", io::Error::other(e)))?
+    .map_err(|e| Error::io(instances.game_dir(&instance.id), io::Error::other(e)))?
 }
 
 fn place(root: &Path, game: &Path, name: &str, pin: &Pin) -> Result<()> {
@@ -94,7 +107,53 @@ fn verify(path: &Path, pin: &Pin) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::loader::LoaderVersion;
     use std::fs as disk;
+
+    #[tokio::test]
+    async fn forge_1_7_10_can_save_its_splash_settings_on_the_first_run() {
+        let tmp = tempfile::tempdir().unwrap();
+        let instances = Instances::new(tmp.path().join("instances"));
+        let libraries = tmp.path().join("libraries");
+        for (game, version) in [
+            ("1.7.10", Some("10.13.4.1614-1.7.10")),
+            ("1.7.10", None),
+            ("1.7.2", Some("10.12.2.1161-mc172")),
+        ] {
+            let build = version.map(|v| LoaderVersion {
+                loader: Loader::Forge,
+                version: v.to_owned(),
+            });
+            let instance = instances.create("test", game, build).await.unwrap();
+            let config = instances.game_dir(&instance.id).join("config");
+            if version.is_none() {
+                let mut stale = instance.clone();
+                stale.loader = Some(LoaderVersion {
+                    loader: Loader::Forge,
+                    version: "10.13.4.1614-1.7.10".into(),
+                });
+                assert!(matches!(
+                    prepare_fml_files(&stale, &libraries, &instances).await,
+                    Err(Error::ContentChanged)
+                ));
+            }
+            prepare_fml_files(&instance, &libraries, &instances)
+                .await
+                .unwrap();
+            if game != "1.7.10" || version.is_none() {
+                assert!(!config.exists());
+                continue;
+            }
+            assert!(config.is_dir());
+            let splash = config.join("splash.properties");
+            assert!(!splash.exists());
+            disk::write(&splash, "enabled=false").unwrap();
+            prepare_fml_files(&instance, &libraries, &instances)
+                .await
+                .unwrap();
+            assert_eq!(disk::read_to_string(splash).unwrap(), "enabled=false");
+        }
+    }
 
     #[test]
     fn only_place_the_files_needed_by_this_client() {
